@@ -171,6 +171,13 @@ static ScType *sc_runtime_type(ScArena *arena, ScStructInfo *record) {
     return t;
 }
 
+/* A pointer that the callee does not keep. */
+static ScType *sc_make_lent_ptr(ScArena *arena, ScType *inner) {
+    ScType *t = sc_make_ptr(arena, inner, false, false);
+    t->ptr.is_noescape = true;
+    return t;
+}
+
 /* Some type of the row depends on the arguments, so each call has its own. */
 static bool sc_builtin_is_generic(const ScBuiltin *row) {
     for (uint8_t i = 0; i < row->sig.param_count; ++i) {
@@ -195,11 +202,11 @@ static ScType *sc_builtin_ctype(ScArena *arena, const ScSemaContext *ctx, ScBuil
     case SC_BT_CSTR: return sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_CHAR, true), false, false);
     case SC_BT_MUTEX_PTR: return sc_make_ptr(arena, sc_runtime_type(arena, ctx->mutex_record), false, false);
     case SC_BT_GUARD: return sc_runtime_type(arena, ctx->lock_guard_record);
-    case SC_BT_GUARD_PTR: return sc_make_ptr(arena, sc_runtime_type(arena, ctx->lock_guard_record), false, false);
+    case SC_BT_GUARD_PTR: return sc_make_lent_ptr(arena, sc_runtime_type(arena, ctx->lock_guard_record));
     case SC_BT_HANDLE: return sc_runtime_type(arena, ctx->join_handle_record);
     case SC_BT_HANDLE_PTR: return sc_make_ptr(arena, sc_runtime_type(arena, ctx->join_handle_record), false, false);
     case SC_BT_SCOPE: return sc_runtime_type(arena, ctx->thread_scope_record);
-    case SC_BT_SCOPE_PTR: return sc_make_ptr(arena, sc_runtime_type(arena, ctx->thread_scope_record), false, false);
+    case SC_BT_SCOPE_PTR: return sc_make_lent_ptr(arena, sc_runtime_type(arena, ctx->thread_scope_record));
     case SC_BT_ANY: break;
     }
     abort(); /* a call of such a row has its own type */
@@ -1721,6 +1728,35 @@ static bool sc_require_cstr(ScTypeChecker *tc, const ScExpr *e, bool crt_only) {
 }
 
 
+/* ADR 0010: a mutex stays where it was initialized. A copy would be a second
+ * mutex, or bring a locked state along; a write would release a held one. */
+static void sc_mutex_moves(ScTypeChecker *tc, const ScType *type, ScSpan span) {
+    if (!sc_type_holds_mutex(type)) return;
+    sc_diag_emit(tc->ctx->diag, SC_DIAG_ERROR, "SC0703", span,
+                 "a value that holds a ScMutex cannot be copied, moved or overwritten", nullptr, 0,
+                 "a mutex protects data only while it stays the same object",
+                 "initialize it in place with a brace initializer and pass its address");
+}
+
+/* A manual lock or unlock is followed by the name of its mutex (check/lockck.c),
+ * so it must be clear here which mutex that is. A field is never the global
+ * mutex that a contract names. */
+static bool sc_names_mutex(const ScTypeChecker *tc, const ScExpr *arg) {
+    if (arg->kind != SC_EXPR_UNARY || arg->unary.op != SC_TOK_AMP) return false;
+    const ScExpr *mutex = arg->unary.operand;
+    if (mutex->kind == SC_EXPR_MEMBER) return true;
+    return mutex->kind == SC_EXPR_IDENT && sc_lookup_sym_scoped(tc, mutex->ident) != nullptr;
+}
+
+static void sc_check_manual_lock(ScTypeChecker *tc, const ScExpr *call, const ScBuiltin *row) {
+    if (call->call.arg_count == 0 || sc_names_mutex(tc, call->call.args[0])) return;
+    char msg[128];
+    snprintf(msg, sizeof msg, "%s needs the address of a named mutex, such as &mutex or &object.mutex", row->name);
+    sc_diag_emit(tc->ctx->diag, SC_DIAG_ERROR, "SC0703", call->call.args[0]->span, msg, nullptr, 0,
+                 "through a pointer it could lock or release a mutex that a caller holds",
+                 "use `ScLockGuard guard = sc_lock_acquire(pointer);`, which releases only what it acquired");
+}
+
 /*
  * M5d: the operand of `=`, every compound assignment and `++`/`--` must be a
  * modifiable lvalue (C 6.5.16p2, 6.5.2.4p1), checked after the operand is
@@ -1737,6 +1773,7 @@ static bool sc_require_cstr(ScTypeChecker *tc, const ScExpr *e, bool crt_only) {
  */
 static void sc_check_write_target(ScTypeChecker *tc, const ScExpr *t, ScSpan span) {
     if (t == nullptr || t->ty == nullptr || t->ty == tc->ctx->ty_error) return;
+    sc_mutex_moves(tc, t->ty, span);
     bool lvalue = sc_is_lvalue(t);
     if (t->kind == SC_EXPR_IDENT) {
         const ScSymEntry *sym = sc_lookup_sym_scoped(tc, t->ident);
@@ -1982,6 +2019,10 @@ static void sc_check_call_args(ScTypeChecker *tc, const ScExpr *call, const ScTy
                       call->call.arg_count < fty->func.param_count
                           ? "too few arguments in function call"
                           : "too many arguments in function call");
+    }
+    for (size_t i = 0; i < call->call.arg_count; ++i) {
+        const ScType *type = call->call.args[i]->ty;
+        if (type != nullptr && type->kind == SC_TY_STRUCT) sc_mutex_moves(tc, type, call->call.args[i]->span);
     }
     for (size_t i = 0; i < call->call.arg_count && i < fty->func.param_count; ++i) {
         const ScExpr *arg = call->call.args[i];
@@ -2334,6 +2375,7 @@ static ScType *sc_auto_type(ScTypeChecker *tc, const ScExpr *init, ScType *type)
 static ScType *sc_check_initializer(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
     ScType *type = sc_check_expr_as(tc, e, init_type);
     if (e != nullptr) type = sc_adopt_text(tc, e, init_type);
+    if (e != nullptr && e->kind != SC_EXPR_INIT_LIST) sc_mutex_moves(tc, type, e->span);
     if (init_type == nullptr || sc_type_is_owned(init_type)) sc_plan_temporary_move(tc, e);
     if (tc->initializing_static && !tc->unevaluated && e != nullptr && type != nullptr) {
         const ScType *slot = init_type != nullptr ? init_type : sc_auto_type(tc, e, type);
@@ -3117,7 +3159,10 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             ScType *tty = sc_check_expr(tc, e->ternary.then_expr);
             ScType *ety = sc_check_expr(tc, e->ternary.else_expr);
             if (tty->kind == SC_TY_STRUCT || ety->kind == SC_TY_STRUCT) {
-                if (tty->kind == ety->kind && tty->record == ety->record) return tty;
+                if (tty->kind == ety->kind && tty->record == ety->record) {
+                    sc_mutex_moves(tc, tty, e->span);
+                    return tty;
+                }
                 if (tty != tc->ctx->ty_error && ety != tc->ctx->ty_error) {
                     sc_diag_error(tc->ctx->diag, "SC0214", e->span, "conditional branches have incompatible struct types");
                 }
@@ -3233,6 +3278,10 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 type->record != nullptr && type->record->is_thread_scope) {
                 sc_diag_error(tc->ctx->diag, "SC0703", e->span,
                               "ScThreadScope can only be created via sc_thread_scope");
+                return tc->ctx->ty_error;
+            }
+            if (type != nullptr && type->kind == SC_TY_STRUCT && type->record->is_mutex && e->init_list.count > 0) {
+                sc_diag_error(tc->ctx->diag, "SC0703", e->span, "a ScMutex is initialized with an empty brace list, {}");
                 return tc->ctx->ty_error;
             }
             if (type != nullptr && type->kind == SC_TY_ARRAY && type->array.elem != nullptr &&
@@ -4109,6 +4158,10 @@ static ScType *sc_check_builtin_call(ScTypeChecker *tc, ScExpr *e, const ScBuilt
     case SC_BI_CKD_ADD:
     case SC_BI_CKD_SUB:
     case SC_BI_CKD_MUL: return sc_check_ckd_call(tc, e, row);
+    case SC_BI_MUTEX_LOCK:
+    case SC_BI_MUTEX_UNLOCK:
+        sc_check_manual_lock(tc, e, row);
+        return e->call.callee->ty;
     default:
         sc_check_builtin_contract(tc, e, row);
         return e->call.callee->ty;
@@ -4307,6 +4360,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             }
             if (s->ret.expr != nullptr) {
                 ScType *rty = sc_check_expr(tc, s->ret.expr);
+                sc_mutex_moves(tc, rty, s->ret.expr->span);
                 if (want != nullptr) rty = sc_adopt_text(tc, s->ret.expr, want);
                 if (want != nullptr && sc_type_is_owned(want)) sc_plan_temporary_move(tc, s->ret.expr);
                 if (want != nullptr && rty != tc->ctx->ty_error) {
@@ -4463,6 +4517,15 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
     sc_finish_full_exprs(tc, s);
 }
 
+/* What a guard or a thread scope refers to: the borrow and region checks read it from the type
+ * (ADR 0010). It has no name, so a program cannot reach it. */
+static void sc_runtime_holds(ScArena *a, ScStructInfo *record, ScType *referenced) {
+    record->field_count = 1;
+    record->fields = sc_arena_alloc_array(a, ScStructField, 1);
+    record->fields[0] = (ScStructField){ .name = SC_SYM_NONE, .type = sc_make_ptr(a, referenced, false, false) };
+    record->has_reference_fields = true;
+}
+
 static void sc_register_builtins(ScTypeChecker *tc) {
     ScArena *a = tc->ctx->arena;
     ScInterner *in = tc->ctx->intern;
@@ -4505,6 +4568,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     mtx_rec->byte_align = 8;
     mtx_rec->layout_computed = true;
     mtx_rec->is_mutex = true;
+    mtx_rec->holds_mutex = true;
     mtx_rec->is_runtime_builtin = true;
     tc->ctx->mutex_record = mtx_rec;
 
@@ -4516,6 +4580,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     guard_rec->layout_computed = true;
     guard_rec->is_lock_guard = true;
     guard_rec->is_runtime_builtin = true;
+    sc_runtime_holds(a, guard_rec, sc_runtime_type(a, mtx_rec));
     guard_rec->drop_fn = sc_intern(in, SC_BUILTINS[SC_BI_LOCK_RELEASE].name);
     guard_rec->reaches_destructor = true;
     tc->ctx->lock_guard_record = guard_rec;
@@ -4540,6 +4605,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     scope_rec->layout_computed = true;
     scope_rec->is_thread_scope = true;
     scope_rec->is_runtime_builtin = true;
+    sc_runtime_holds(a, scope_rec, tc->ctx->ty_void);
     scope_rec->drop_fn = sc_intern(in, SC_BUILTINS[SC_BI_THREAD_SCOPE_DROP].name);
     scope_rec->reaches_destructor = true;
     tc->ctx->thread_scope_record = scope_rec;
@@ -4680,6 +4746,11 @@ static void sc_check_global(ScTypeChecker *tc, ScDecl *d) {
     if (d->global.is_atomic && type->kind != SC_TY_ERROR && !sc_type_is_atomic_scalar(type)) {
         sc_diag_error(tc->ctx->diag, "SC0702", d->span,
                       "_Atomic globals are restricted to lock-free scalar integer and bool types");
+    }
+    if (d->global.is_thread_local && sc_type_holds_mutex(type)) {
+        sc_diag_emit(tc->ctx->diag, SC_DIAG_ERROR, "SC0703", d->span, "a ScMutex cannot be thread_local", nullptr, 0,
+                     "each thread would lock its own copy, so it would protect nothing",
+                     "declare the mutex without thread_local");
     }
     d->global.resolved_type = type;
     sc_check_array_storage(tc, type, d->span);
@@ -4924,6 +4995,7 @@ bool sc_typecheck(ScArena *arena,
                                       "owned pointer or an owned slice, so the destructor can release it");
                     }
                     si->has_reference_fields |= sc_type_contains_reference(ft);
+                    si->holds_mutex |= sc_type_holds_mutex(ft);
                     const ScType *leaf = ft;
                     while (leaf->kind == SC_TY_ARRAY && leaf->array.elem != nullptr) leaf = leaf->array.elem;
                     si->has_const_member |= sc_type_quals(ft).is_const ||

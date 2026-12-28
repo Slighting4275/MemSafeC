@@ -269,6 +269,58 @@ bool sc_types_equal(const ScType *a, const ScType *b) {
     return sc_types_match((ScTypeRules){}, a, b);
 }
 
+/* The records already searched. A larger graph counts as reaching the type. */
+typedef struct ScTypeSearch {
+    const ScStructInfo *seen[128];
+    size_t count;
+} ScTypeSearch;
+
+static const ScType *sc_type_element(const ScType *t) {
+    while (t != nullptr && t->kind == SC_TY_ARRAY) t = t->array.elem;
+    return t;
+}
+
+static bool sc_type_part_is(ScTypeSearch *search, const ScType *part, const ScType *want) {
+    part = sc_type_element(part);
+    if (part == nullptr || sc_types_equal(part, want)) return true;
+    if (sc_type_is_owned(part)) {
+        const ScType *owned = part->kind == SC_TY_STRUCT ? nullptr : sc_type_pointee(part);
+        if (owned != nullptr) return sc_type_part_is(search, owned, want);
+    }
+    if (part->kind == SC_TY_PRIM) return part->prim == SC_PRIM_VOID;
+    if (part->kind != SC_TY_STRUCT) return false;
+    const ScStructInfo *record = part->record;
+    if (record->is_cell || (record->field_count == 0 && record->completion_order == SIZE_MAX)) return true;
+    for (size_t i = 0; i < search->count; ++i) {
+        if (search->seen[i] == record) return false;
+    }
+    if (search->count == sizeof search->seen / sizeof *search->seen) return true;
+    search->seen[search->count++] = record;
+    for (size_t i = 0; i < record->field_count; ++i) {
+        if (sc_type_part_is(search, record->fields[i].type, want)) return true;
+    }
+    return false;
+}
+
+ScRefRelation sc_type_ref_relation(const ScType *from, const ScType *to) {
+    from = sc_type_element(from);
+    to = sc_type_element(to);
+    if (from == nullptr || to == nullptr || (to->kind == SC_TY_PRIM && to->prim == SC_PRIM_VOID)) {
+        return (ScRefRelation){ .copied = true, .derived = true };
+    }
+    ScTypeSearch search = {};
+    if (!sc_types_equal(from, to)) return (ScRefRelation){ .derived = sc_type_part_is(&search, from, to) };
+    ScRefRelation relation = { .copied = true };
+    if (from->kind == SC_TY_STRUCT) {
+        for (size_t i = 0; i < from->record->field_count && !relation.derived; ++i) {
+            relation.derived = sc_type_part_is(&search, from->record->fields[i].type, to);
+        }
+    } else if (sc_type_is_owned(from)) {
+        relation.derived = sc_type_part_is(&search, sc_type_pointee(from), to);
+    }
+    return relation;
+}
+
 bool sc_typedef_types_same(const ScType *a, const ScType *b) {
     return sc_objects_match((ScTypeRules){ .return_quals = true, .param_quals = true }, a, b);
 }

@@ -28,17 +28,18 @@ static int filter(int fd, const struct ImgInfo *info, int mode, struct ImgStats 
     if (!img_write_header(info)) return IMG_IO;
     arena Scratch {
         struct ImgTile *tile = arena_alloc(Scratch, struct ImgTile);
+        struct ImgBytes *bytes = arena_alloc(Scratch, struct ImgBytes);
         for (size_t row = 0; row < info->height; ++row) {
             size_t left = info->width;
             while (left != 0) {
                 size_t pixels = left < IMG_TILE_PIXELS ? left : IMG_TILE_PIXELS;
-                size_t bytes = pixels * info->channels;
-                int status = img_read_exact(fd, tile->input[0..bytes]);
+                size_t length = pixels * info->channels;
+                int status = img_read_exact(fd, bytes->input[0..length]);
                 if (status != IMG_OK) return status;
-                img_unpack(tile, tile->input[0..bytes], pixels, info);
+                img_unpack(tile, bytes->input[0..length], pixels, info);
                 img_transform(tile, pixels, info->alpha, mode);
-                img_pack(tile, tile->output[0..bytes], pixels, info, stats);
-                if (!img_write_exact(tile->output[0..bytes])) return IMG_IO;
+                img_pack(tile, bytes->output[0..length], pixels, info, stats);
+                if (!img_write_exact(bytes->output[0..length])) return IMG_IO;
                 left -= pixels;
             }
         }

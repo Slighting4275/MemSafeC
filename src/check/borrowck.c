@@ -1,6 +1,7 @@
 #include "check/check.h"
 #include "check/regionck.h"
 #include "common/bitset.h"
+#include "sema/ctype.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +31,7 @@ typedef struct ScLoan {
     ScBitSet parents; /* Direct edges retain the projection coordinate system. */
     ScMirPlace place;
     const ScMirPlace *through; /* The place in the coordinates of its parents, if they differ. */
+    const ScType *base; /* What that path starts from, or nullptr if the loan has no path. */
     bool is_mut;
     bool is_two_phase;
     const ScStmt *arena_region;
@@ -38,6 +40,7 @@ typedef struct ScLoan {
 
 typedef struct ScBorrowState {
     uint8_t *roots; /* Immutable site index on scratch only. Bit 1 marks mutable sites. */
+    const ScType **types; /* What each holder refers to, on scratch only. */
     bool derived_mutable;
     bool output_changed;
     ScBitSet *loans;          /* [n_locals], each bitset has n_loans bits */
@@ -62,26 +65,34 @@ static bool sc_extend_ancestry(ScLoan *loans, uint32_t site, const ScBitSet *par
     return changed;
 }
 
+/* One step from a parent to a loan, against an access through a reference to
+ * `type` that shares the parent. Two references to one type refer to the same
+ * object or to disjoint ones, so equal types compare their paths. */
+static bool sc_step_conflict(const ScLoan *step, const ScType *type, ScMirPlace access) {
+    if (step->base != nullptr && type != nullptr && step->base != type) {
+        ScRefRelation in = sc_type_ref_relation(type, step->base);
+        if (!in.copied) return in.derived || sc_type_ref_relation(step->base, type).derived;
+    }
+    ScMirPlace path = step->through != nullptr ? *step->through : step->place;
+    path.local = access.local;
+    return sc_place_conflicts(path, access);
+}
+
 /* A copied parent supplies the same coordinate system. Test each
  * possible first step out of that parent. An abstract edge can contribute
  * excess hits, but a disjoint final step cannot hide an earlier hit.
  * Return sites have no projection and cover the whole parent. */
 static bool sc_projected_conflict(const ScLoan *loans, const ScLoan *child,
-                                  const ScBitSet *parents, ScMirPlace access) {
-    if (child->parents.words == nullptr || sc_bitset_intersects(&child->parents, parents)) {
-        ScMirPlace path = child->through != nullptr ? *child->through : child->place;
-        path.local = access.local;
-        if (sc_place_conflicts(path, access)) return true;
-    }
+                                  const ScBitSet *parents, const ScType *type, ScMirPlace access) {
+    if ((child->parents.words == nullptr || sc_bitset_intersects(&child->parents, parents)) &&
+        sc_step_conflict(child, type, access)) return true;
     for (uint32_t w = 0; w < child->ancestors.num_words; ++w) {
         uint64_t pending = child->ancestors.words[w];
         for (uint32_t k = 64 * w; pending != 0; ++k, pending >>= 1) {
             if (!(pending & 1)) continue;
             const ScBitSet *row = &loans[k].parents;
             if (row->words == nullptr || !sc_bitset_intersects(row, parents)) continue;
-            ScMirPlace path = loans[k].through != nullptr ? *loans[k].through : loans[k].place;
-            path.local = access.local;
-            if (sc_place_conflicts(path, access)) return true;
+            if (sc_step_conflict(&loans[k], type, access)) return true;
         }
     }
     return false;
@@ -97,7 +108,7 @@ static bool sc_ancestor_conflict(const ScLoan *loans, const ScLoan *child,
     if (access.has_deref && access.local < count &&
         sc_bitset_intersects(row, &st->loans[access.local])) {
         if (sc_place_conflicts(child->place, access) ||
-            sc_projected_conflict(loans, child, &st->loans[access.local], access)) return true;
+            sc_projected_conflict(loans, child, &st->loans[access.local], st->types[access.local], access)) return true;
     }
     for (uint32_t w = 0; w < row->num_words; ++w) {
         uint64_t pending = row->words[w];
@@ -119,6 +130,7 @@ static bool sc_ancestor_in_region(const ScLoan *loans, const ScLoan *child, cons
 static void sc_bstate_alloc(ScArena *arena, ScBorrowState *bs,
                             uint32_t n_locals, uint32_t n_loans) {
     bs->roots = nullptr;
+    bs->types = nullptr;
     bs->derived_mutable = false;
     bs->loans = sc_arena_alloc_array(arena, ScBitSet, n_locals);
     for (uint32_t l = 0; l < n_locals; ++l) {
@@ -271,6 +283,14 @@ static void sc_report_if_invalid(ScDiagEngine *diag,
     }
 }
 
+static void sc_inherit_invalid(ScBorrowState *st, uint32_t dst, uint32_t src) {
+    if (!st->invalid[src] || st->invalid[dst]) return;
+    st->invalid[dst] = true;
+    st->invalid_is_arena[dst] = st->invalid_is_arena[src];
+    st->invalid_span[dst] = st->invalid_span[src];
+    st->invalid_msg[dst] = st->invalid_msg[src];
+}
+
 /* A strong copy clears the old binding. A weak copy keeps an earlier
  * failure witness, independent of how many additional sites arrive. */
 static void sc_loan_assign(ScBorrowState *st, uint32_t dst, uint32_t src, bool weak) {
@@ -280,12 +300,7 @@ static void sc_loan_assign(ScBorrowState *st, uint32_t dst, uint32_t src, bool w
         st->invalid[dst] = false;
     }
     (void)sc_bitset_union_with(&st->loans[dst], &st->loans[src]);
-    if (st->invalid[src] && !st->invalid[dst]) {
-        st->invalid[dst] = true;
-        st->invalid_is_arena[dst] = st->invalid_is_arena[src];
-        st->invalid_span[dst] = st->invalid_span[src];
-        st->invalid_msg[dst] = st->invalid_msg[src];
-    }
+    sc_inherit_invalid(st, dst, src);
 }
 
 /* The final temporary is the union used by a collapsed layout.
@@ -320,20 +335,75 @@ static void sc_apply_loan_flow(ScBorrowState *st, uint32_t base, const ScLoanFlo
     }
 }
 
+/* A call issues a loan for a reference result, and for the mutable references
+ * that a spawned thread takes over. */
+static bool sc_call_issues_loan(const ScMirStmt *s) {
+    return s->return_sources != nullptr ||
+           (s->kind == SC_MIR_CALL && s->loan_call != nullptr && s->loan_call->issues_loan);
+}
+
+/* The loans of one statement: the borrow or the call result first, then one
+ * for each call row that derives a reference. In a function with a loop, an
+ * arena allocation or call has a second loan after each of these for the
+ * objects of its earlier runs, so that a new object is not mistaken for them. */
+static uint32_t sc_loan_stride(const ScMirFunc *fn, const ScMirStmt *s) {
+    return fn->has_loop && (s->kind == SC_MIR_CALL || s->arena_region != nullptr) ? 2 : 1;
+}
+
+static uint32_t sc_issued_loans(const ScMirFunc *fn, const ScMirStmt *s) {
+    uint32_t count = s->kind == SC_MIR_BORROW || sc_call_issues_loan(s);
+    if (s->kind == SC_MIR_CALL && s->loan_call != nullptr) {
+        if (s->loan_call->issued > UINT32_MAX / 2 - 1) abort();
+        count += s->loan_call->issued;
+    }
+    return count * sc_loan_stride(fn, s);
+}
+
+/* `site` is about to be issued again. Whatever still has the loan has an
+ * object from an earlier run, and so does every loan derived from it. */
+static bool sc_age_loan(ScBorrowState *st, uint32_t n_locals, ScLoan *loans, uint32_t n_loans, uint32_t site) {
+    uint32_t earlier = site + 1;
+    bool growth = false;
+    for (uint32_t l = 0; l < n_locals; ++l) {
+        if (!sc_bitset_test(&st->loans[l], site)) continue;
+        sc_bitset_clear(&st->loans[l], site);
+        sc_bitset_set(&st->loans[l], earlier);
+    }
+    if (loans[site].ancestors.words != nullptr) {
+        growth |= sc_bitset_union_with(&loans[earlier].ancestors, &loans[site].ancestors);
+        growth |= sc_bitset_union_with(&loans[earlier].parents, &loans[site].parents);
+    }
+    for (uint32_t k = 0; k < n_loans; ++k) {
+        ScBitSet *rows[] = { &loans[k].ancestors, &loans[k].parents };
+        for (size_t i = 0; i < 2; ++i) {
+            if (rows[i]->words == nullptr || !sc_bitset_test(rows[i], site) || sc_bitset_test(rows[i], earlier)) continue;
+            sc_bitset_set(rows[i], earlier);
+            growth = true;
+        }
+    }
+    return growth;
+}
+
 static bool sc_apply_loan_call(ScBorrowState *st, uint32_t base, const ScLoanCall *call,
-                               ScLoan *loans, uint32_t site) {
+                               ScLoan *loans, uint32_t site, uint32_t issued, uint32_t stride) {
     bool growth = false;
     uint32_t tmp = base;
     for (const ScLoanEffect *row = call->effects; row != nullptr; row = row->next) {
         sc_bitset_clear_all(&st->loans[tmp]);
         st->invalid[tmp] = false;
-        for (const ScLoanRange *r = row->sources; r != nullptr; r = r->next)
-            sc_loan_assign(st, tmp, r->first, true);
+        bool own = row->issues || row->returned_parent || row->taken;
+        uint32_t loan = row->issues ? issued : site;
+        if (row->issues) issued += stride;
+        for (const ScLoanRange *r = row->sources; r != nullptr; r = r->next) {
+            if (own && (r->derived || row->taken)) growth |= sc_extend_ancestry(loans, loan, &st->loans[r->first]);
+            if (r->copied && !row->taken) sc_loan_assign(st, tmp, r->first, true);
+            sc_inherit_invalid(st, tmp, r->first);
+        }
+        if (own) sc_bitset_set(&st->loans[tmp], loan);
         ++tmp;
     }
     tmp = base;
     for (const ScLoanEffect *row = call->effects; row != nullptr; row = row->next) {
-        if (row->returned_parent) growth |= sc_extend_ancestry(loans, site, &st->loans[tmp]);
         for (const ScLoanRange *r = row->destinations; r != nullptr; r = r->next)
             sc_loan_assign(st, r->first, tmp, r->weak);
         ++tmp;
@@ -366,57 +436,112 @@ static bool sc_bitset_any(const ScBitSet *bs) {
     return false;
 }
 
-static bool sc_call_args_alias(const ScBorrowState *st, uint32_t n_locals,
-                               const ScLoan *loans, uint32_t n_loans,
-                               uint32_t arg_a, uint32_t arg_b, bool check_same_loan) {
-    if (arg_a >= n_locals || arg_b >= n_locals) return false;
-    if (!sc_bitset_any(&st->loans[arg_a]) || !sc_bitset_any(&st->loans[arg_b])) return false;
-    if (check_same_loan && (arg_a == arg_b || sc_bitset_intersects(&st->loans[arg_a], &st->loans[arg_b]))) {
-        return true;
+/* Whether two loans may cover one object. A loan covers whatever is derived
+ * from it. Loans derived from a common parent are compared where they part. */
+static bool sc_loans_overlap(const ScBorrowState *st, uint32_t n_locals, const ScLoan *loans, uint32_t ka, uint32_t kb) {
+    const ScLoan *a = &loans[ka], *b = &loans[kb];
+    if (ka == kb || sc_place_conflicts(a->place, b->place) ||
+        sc_ancestor_conflict(loans, b, st, n_locals, a->place) || sc_ancestor_conflict(loans, a, st, n_locals, b->place)) return true;
+    bool from_a = a->ancestors.words != nullptr, from_b = b->ancestors.words != nullptr;
+    if ((from_b && sc_bitset_test(&b->ancestors, ka)) || (from_a && sc_bitset_test(&a->ancestors, kb))) return true;
+    if (!from_a || !from_b || !sc_bitset_intersects(&a->ancestors, &b->ancestors)) return false;
+    for (uint32_t i = 0; i < a->ancestors.num_bits; ++i) {
+        const ScLoan *x = &loans[i];
+        if ((i != ka && !sc_bitset_test(&a->ancestors, i)) || x->parents.words == nullptr) continue;
+        for (uint32_t j = 0; j < b->ancestors.num_bits; ++j) {
+            const ScLoan *y = &loans[j];
+            if (i == j || (j != kb && !sc_bitset_test(&b->ancestors, j)) || y->parents.words == nullptr ||
+                !sc_bitset_intersects(&x->parents, &y->parents)) continue;
+            ScMirPlace path = y->through != nullptr ? *y->through : y->place;
+            if (path.local == SC_LOCAL_NONE) path.local = 0;
+            if (sc_step_conflict(x, y->base, path)) return true;
+        }
     }
+    return false;
+}
+
+static bool sc_holders_overlap(const ScBorrowState *st, uint32_t n_locals,
+                               const ScLoan *loans, uint32_t n_loans, uint32_t a, uint32_t b) {
+    if (a >= n_locals || b >= n_locals || st->invalid[a] || st->invalid[b]) return false;
+    if (st->types[a] != nullptr && st->types[b] != nullptr) {
+        ScRefRelation how = sc_type_ref_relation(st->types[a], st->types[b]);
+        if (!how.copied && !how.derived && !sc_type_ref_relation(st->types[b], st->types[a]).derived) return false;
+    }
+    if (!sc_bitset_any(&st->loans[a]) || !sc_bitset_any(&st->loans[b])) return false;
+    if (a == b || sc_bitset_intersects(&st->loans[a], &st->loans[b])) return true;
     for (uint32_t ka = 0; ka < n_loans; ++ka) {
-        if (!sc_bitset_test(&st->loans[arg_a], ka)) continue;
+        if (!sc_bitset_test(&st->loans[a], ka)) continue;
         for (uint32_t kb = 0; kb < n_loans; ++kb) {
-            if (!sc_bitset_test(&st->loans[arg_b], kb)) continue;
-            if (!check_same_loan && ka == kb) continue;
-            if (sc_place_conflicts(loans[ka].place, loans[kb].place) ||
-                sc_ancestor_conflict(loans, &loans[kb], st, n_locals, loans[ka].place) ||
-                sc_ancestor_conflict(loans, &loans[ka], st, n_locals, loans[kb].place)) {
-                return true;
+            if (sc_bitset_test(&st->loans[b], kb) && sc_loans_overlap(st, n_locals, loans, ka, kb)) return true;
+        }
+    }
+    return false;
+}
+
+/* Two references that one call uses. Two leaves of the same holder are the same
+ * object only if the call gets to it in two ways: a holder can also stand for
+ * several places, and then its owner answered for them. */
+static bool sc_uses_overlap(const ScBorrowState *st, uint32_t n_locals, const ScLoan *loans, uint32_t n_loans,
+                            const ScLoanRange *a, const ScLoanRange *b) {
+    if (a->first == b->first && a->root == b->root) return false;
+    return sc_holders_overlap(st, n_locals, loans, n_loans, a->first, b->first);
+}
+
+/* Whether a call receives argument i through a mutable reference. */
+static bool sc_call_writes_arg(const ScMirStmt *s, size_t i) {
+    const ScType *sig = s->callee_type;
+    return sig != nullptr && sig->kind == SC_TY_FUNC && i < sig->func.param_count && sc_type_is_mut_borrow(sig->func.params[i]);
+}
+
+static bool sc_call_aliases(const ScBorrowState *st, const ScLoan *loans, uint32_t n_loans,
+                            uint32_t n_locals, const ScMirStmt *s) {
+    for (size_t a = 0; a < s->call_arg_count; ++a) {
+        ScLoanRange arg = { .first = s->call_args[a], .root = UINT32_MAX,
+                            .writes_through = sc_call_writes_arg(s, a) };
+        for (size_t b = a + 1; b < s->call_arg_count; ++b) {
+            ScLoanRange other = { .first = s->call_args[b], .root = UINT32_MAX - 1,
+                                  .writes_through = sc_call_writes_arg(s, b) };
+            if ((arg.writes_through || other.writes_through) && sc_uses_overlap(st, n_locals, loans, n_loans, &arg, &other)) return true;
+        }
+        if (s->loan_call == nullptr) continue;
+        for (size_t b = 0; b < s->call_arg_count; ++b) {
+            for (const ScLoanRange *r = s->loan_call->reads[b]; r != nullptr; r = r->next) {
+                if ((arg.writes_through || r->writes_through) && sc_uses_overlap(st, n_locals, loans, n_loans, &arg, r)) return true;
+                if (a != 0 || !r->writes_through) continue;
+                for (size_t c = 0; c < s->call_arg_count; ++c)
+                    for (const ScLoanRange *q = s->loan_call->reads[c]; q != nullptr; q = q->next)
+                        if (q != r && sc_uses_overlap(st, n_locals, loans, n_loans, r, q)) return true;
             }
         }
     }
     return false;
 }
 
+/* A call or a destructor writes through references that it was not given
+ * directly: every other borrow of what they refer to ends. */
+static void sc_write_through_holders(ScBorrowState *st, uint32_t n_locals, const ScLoan *loans, uint32_t n_loans,
+                                     const ScLoanRange *ranges, ScSpan span, const char *reason) {
+    for (const ScLoanRange *r = ranges; r != nullptr; r = r->next) {
+        if (!r->writes_through) continue;
+        ScMirPlace through = sc_place_local(r->first);
+        if (r->written_field) through.fields[through.field_depth++] = r->written_field - 1;
+        through.has_deref = true;
+        sc_invalidate_conflicting(st, n_locals, loans, n_loans, through, true, r->first, span, reason);
+    }
+}
+
 static void sc_check_call_mut_aliasing(ScDiagEngine *diag, const ScBorrowState *st,
                                        const ScLoan *loans, uint32_t n_loans,
                                        uint32_t n_locals, const ScMirStmt *s) {
-    if (diag == nullptr || s->callee_type == nullptr || s->callee_type->kind != SC_TY_FUNC) return;
-    for (size_t a = 0; a < s->call_arg_count; ++a) {
-        if (a >= s->callee_type->func.param_count ||
-            !sc_type_is_mut_borrow(s->callee_type->func.params[a])) continue;
-        uint32_t arg_a = s->call_args[a];
-        if (arg_a >= n_locals || st->invalid[arg_a]) continue;
-        for (size_t b = 0; b < s->call_arg_count; ++b) {
-            if (b == a) continue;
-            uint32_t arg_b = s->call_args[b];
-            if (arg_b >= n_locals || st->invalid[arg_b]) continue;
-            bool b_is_mut = b < s->callee_type->func.param_count &&
-                            sc_type_is_mut_borrow(s->callee_type->func.params[b]);
-            if (sc_call_args_alias(st, n_locals, loans, n_loans, arg_a, arg_b, !b_is_mut)) {
-                ScDiagLabel labels[1] = {
-                    { .span = s->span, .message = "aliasing arguments passed to mutable borrow parameter", .is_primary = true },
-                };
-                sc_diag_emit(diag, SC_DIAG_ERROR, "SC0401", s->span,
-                             "cannot pass aliasing borrows when a parameter is mutable",
-                             labels, 1,
-                             "Safe C23 enforces Aliasing XOR Mutability (Polonius NLL)",
-                             "pass non-overlapping arguments or avoid aliasing a mutable borrow in the same call");
-                return;
-            }
-        }
-    }
+    if (diag == nullptr || !sc_call_aliases(st, loans, n_loans, n_locals, s)) return;
+    ScDiagLabel labels[1] = {
+        { .span = s->span, .message = "aliasing arguments passed to mutable borrow parameter", .is_primary = true },
+    };
+    sc_diag_emit(diag, SC_DIAG_ERROR, "SC0401", s->span,
+                 "cannot pass aliasing borrows when a parameter is mutable",
+                 labels, 1,
+                 "Safe C23 enforces Aliasing XOR Mutability (Polonius NLL)",
+                 "pass non-overlapping arguments or avoid aliasing a mutable borrow in the same call");
 }
 
 static bool sc_transfer_borrow_block(const ScMirFunc *fn,
@@ -449,6 +574,7 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                         ln->is_mut ? "conflicting mutable borrow occurs here"
                                    : "conflicting shared borrow occurs here");
                 }
+                if (sc_loan_stride(fn, s) == 2) growth |= sc_age_loan(st, n_locals, loans, n_loans, lid);
                 if (s->dst.local < n_locals) {
                     sc_bitset_clear_all(&st->loans[s->dst.local]);
                     sc_bitset_set(&st->loans[s->dst.local], lid);
@@ -508,14 +634,8 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                 sc_apply_drop_transfers(st, s->drop_transfers);
                 for (const ScLoanRange *r = s->drop_reads; r != nullptr; r = r->next)
                     sc_report_if_invalid(diag, st, loans, n_loans, r->first, n_locals, s->span);
-                for (const ScLoanRange *r = s->drop_reads; r != nullptr; r = r->next) {
-                    if (!r->writes_through) continue;
-                    ScMirPlace through = sc_place_local(r->first);
-                    if (r->written_field) through.fields[through.field_depth++] = r->written_field - 1;
-                    through.has_deref = true;
-                    sc_invalidate_conflicting(st, n_locals, loans, n_loans, through, true, r->first,
-                        s->span, "parent borrow mutated during destruction");
-                }
+                sc_write_through_holders(st, n_locals, loans, n_loans, s->drop_reads, s->span,
+                                         "parent borrow mutated during destruction");
                 sc_invalidate_conflicting(
                     st, n_locals, loans, n_loans, s->dst, true,
                     SC_LOCAL_NONE, s->span,
@@ -569,10 +689,19 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                             s->span, "parent borrow passed for mutation here");
                     }
                 }
+                for (size_t a = 0; s->loan_call != nullptr && a < s->call_arg_count; ++a)
+                    sc_write_through_holders(st, n_locals, loans, n_loans, s->loan_call->reads[a], s->span,
+                                             "parent borrow passed for mutation here");
+                uint32_t site = stmt_loan_map[i];
+                uint32_t stride = sc_loan_stride(fn, s);
+                if (stride == 2) {
+                    for (uint32_t n = sc_issued_loans(fn, s); n > 0; n -= 2)
+                        growth |= sc_age_loan(st, n_locals, loans, n_loans, site + n - 2);
+                }
                 if (s->loan_call != nullptr)
-                    growth |= sc_apply_loan_call(st, n_locals, s->loan_call, loans, stmt_loan_map[i]);
+                    growth |= sc_apply_loan_call(st, n_locals, s->loan_call, loans, site,
+                                                 site + (sc_call_issues_loan(s) ? stride : 0), stride);
                 if (s->return_sources != nullptr) {
-                    uint32_t site = stmt_loan_map[i];
                     uint32_t dst = s->dst.local;
                     for (size_t a = 0; a < s->call_arg_count; ++a) {
                         uint32_t src = s->ref_args[a];
@@ -582,6 +711,11 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                     sc_bitset_clear_all(&st->loans[dst]);
                     sc_bitset_set(&st->loans[dst], site);
                     st->invalid[dst] = false;
+                    uint32_t row_tmp = n_locals;
+                    for (const ScLoanEffect *row = s->loan_call != nullptr ? s->loan_call->effects : nullptr; row != nullptr; row = row->next) {
+                        if (row->returned_parent) sc_loan_assign(st, dst, row_tmp, true);
+                        ++row_tmp;
+                    }
                 }
                 break;
             case SC_MIR_RETURN_VAL: {
@@ -662,6 +796,39 @@ static void sc_solve_borrow_states(const ScMirFunc *fn, ScLoan *loans, uint32_t 
     }
 }
 
+/* The loans of one statement, in the order that sc_issued_loans counts them. */
+static void sc_create_loans(ScArena *arena, const ScMirFunc *fn, const ScMirStmt *s, ScLoan *loans,
+                            uint32_t n_loans, uint32_t first) {
+    uint32_t stride = sc_loan_stride(fn, s);
+    uint32_t count = sc_issued_loans(fn, s) / stride;
+    const ScLoanEffect *row = s->kind == SC_MIR_CALL && s->loan_call != nullptr ? s->loan_call->effects : nullptr;
+    for (uint32_t n = 0; n < count; ++n) {
+        ScLoan loan = { .place = sc_place_local(SC_LOCAL_NONE), .arena_region = s->arena_region, .origin_span = s->span };
+        bool derived = true;
+        if (s->kind == SC_MIR_BORROW) {
+            ScMirPlace path = s->through != nullptr ? *s->through : s->src;
+            derived = s->src.has_deref || s->through != nullptr;
+            loan.place = s->src;
+            loan.through = s->through;
+            if (path.local < fn->local_count) loan.base = sc_type_pointee(fn->locals[path.local].type);
+            loan.is_mut = s->is_mut;
+            loan.is_two_phase = s->is_two_phase;
+        } else if (n == 0 && sc_call_issues_loan(s)) {
+            loan.is_mut = s->return_sources == nullptr || sc_type_is_mut_borrow(fn->locals[s->dst.local].type);
+        } else {
+            while (!row->issues) row = row->next;
+            loan.is_mut = row->is_mut;
+            row = row->next;
+        }
+        for (uint32_t k = 0; k < stride; ++k) {
+            loan.id = first + n * stride + k;
+            loan.ancestors = derived ? sc_bitset_new(arena, n_loans) : (ScBitSet){};
+            loan.parents = derived ? sc_bitset_new(arena, n_loans) : (ScBitSet){};
+            loans[loan.id] = loan;
+        }
+    }
+}
+
 #ifdef SC_VERIFY_DYNAMIC
 static void sc_verify_dynamic(const ScMirFunc *, ScLoan *, uint32_t, uint32_t **, ScBorrowState *, ScBorrowState *, ScBorrowState *);
 #endif
@@ -683,10 +850,9 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
                 for (const ScDropTransfer *r = stmt->drop_transfers; r; r = r->next)
                     if (r->from >= holders || r->to >= holders) abort();
             }
-            if (fn->blocks[b].stmts[i].kind == SC_MIR_BORROW || fn->blocks[b].stmts[i].return_sources != nullptr) {
-                if (n_loans == UINT32_MAX) abort();
-                n_loans++;
-            }
+            uint32_t issued = sc_issued_loans(fn, stmt);
+            if (issued > UINT32_MAX - n_loans) abort();
+            n_loans += issued;
         }
     }
 
@@ -712,25 +878,10 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
                            ? sc_arena_alloc_array(arena, uint32_t, bb->stmt_count)
                            : nullptr;
         for (size_t i = 0; i < bb->stmt_count; ++i) {
-            bool returned = bb->stmts[i].return_sources != nullptr;
-            if (bb->stmts[i].kind == SC_MIR_BORROW || returned) {
-                stmt_maps[b][i] = lid;
-                bool derived = returned || bb->stmts[i].src.has_deref || bb->stmts[i].through != nullptr;
-                loans[lid] = (ScLoan){
-                    .id = lid,
-                    .ancestors = derived ? sc_bitset_new(arena, n_loans) : (ScBitSet){},
-                    .parents = derived ? sc_bitset_new(arena, n_loans) : (ScBitSet){},
-                    .through = bb->stmts[i].through,
-                    .place = returned ? sc_place_local(SC_LOCAL_NONE) : bb->stmts[i].src,
-                    .is_mut = returned ? sc_type_is_mut_borrow(fn->locals[bb->stmts[i].dst.local].type) : bb->stmts[i].is_mut,
-                    .is_two_phase = bb->stmts[i].is_two_phase,
-                    .arena_region = bb->stmts[i].arena_region,
-                    .origin_span = bb->stmts[i].span,
-                };
-                lid++;
-            } else {
-                stmt_maps[b][i] = UINT32_MAX;
-            }
+            uint32_t issued = sc_issued_loans(fn, &bb->stmts[i]);
+            stmt_maps[b][i] = issued != 0 ? lid : UINT32_MAX;
+            sc_create_loans(arena, fn, &bb->stmts[i], loans, n_loans, lid);
+            lid += issued;
         }
     }
 
@@ -762,6 +913,9 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
             sc_bitset_set(&in_st[0].loans[r->first + i], lid++);
         }
     }
+    tmp.types = sc_arena_alloc_array(arena, const ScType *, n_locals);
+    for (uint32_t l = 0; l < n_locals; ++l)
+        tmp.types[l] = sc_type_pointee(l < fn->local_count ? fn->locals[l].type : fn->loan_types[l - fn->local_count]);
     tmp.roots = sc_arena_alloc_array(arena, uint8_t, n_locals);
     for (uint32_t k = 0; k < n_loans; ++k) {
         if (loans[k].is_mut && loans[k].ancestors.words) tmp.derived_mutable = true;

@@ -246,7 +246,8 @@ static bool sc_type_has_mut_ref_impl(const ScType *ty, const ScTraitRecord *reco
     if (ty == nullptr) return false;
     switch (ty->kind) {
         case SC_TY_PTR:
-            return !ty->ptr.is_owned && ty->ptr.inner != nullptr && !ty->ptr.inner->is_const;
+            return !ty->ptr.is_owned && ty->ptr.inner != nullptr && !ty->ptr.inner->is_const &&
+                   !sc_type_is_mutex(ty->ptr.inner);
         case SC_TY_SLICE:
             return !ty->slice.is_owned && !ty->slice.is_const_elem;
         case SC_TY_ARRAY:

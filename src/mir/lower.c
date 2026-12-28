@@ -1125,6 +1125,14 @@ static const ScMirPlace *sc_borrow_through(ScLowerCtx *lc, const ScExpr *e, ScMi
     return through;
 }
 
+/* A write to `e` through a reference loaded on its path also writes what that
+ * reference refers to, whichever way another borrow reached it. */
+static void sc_write_through(ScLowerCtx *lc, const ScExpr *e, ScMirPlace place, ScMirPlace storage, ScSpan span) {
+    const ScMirPlace *through = sc_borrow_through(lc, e, place, storage);
+    if (through == nullptr) return;
+    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = span, .dst = *through, .src = storage });
+}
+
 /* Structural extraction cannot name a pointer returned by a call. Its
  * evaluated holder is still available. Keep the full reference path for
  * region analysis and use a conservative root for borrow conflicts. */
@@ -1215,7 +1223,13 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
         case SC_EXPR_TAKE: {
             ScMirPlace pl = {};
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
-            if (sc_place_has_index(e->take.place)) (void)sc_lower_expr(lc, e->take.place, nullptr, false);
+            ScMirPlace storage;
+            if (sc_place_has_index(e->take.place)) {
+                (void)sc_lower_expr(lc, e->take.place, nullptr, false);
+                storage = lc->owner_read == e->take.place ? lc->owner_place : sc_place_local(SC_STORAGE_UNKNOWN);
+            } else {
+                storage = sc_ref_place(lc, e->take.place);
+            }
             if (sc_extract_place(lc, e->take.place, &pl)) {
                 sc_mir_emit(lc, (ScMirStmt){
                     .kind = SC_MIR_TAKE,
@@ -1223,6 +1237,10 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     .dst = sc_place_local(tmp),
                     .src = pl,
                 });
+                if (pl.has_deref && storage.local == pl.local) {
+                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = pl, .src = storage });
+                }
+                sc_write_through(lc, e->take.place, pl, storage, e->span);
             }
             return tmp;
         }
@@ -1236,7 +1254,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 ScMirPlace storage = sc_ref_projected_place(lc, operand, projected ? &field : nullptr);
                 ScMirPlace pl = {};
                 uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
-                bool want_mut = true;
+                bool want_mut = !sc_type_is_mutex(operand->ty);
                 if (expected_ty != nullptr && expected_ty->kind == SC_TY_PTR &&
                     expected_ty->ptr.inner->is_const) {
                     want_mut = false;
@@ -1312,6 +1330,10 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         .dst = pl,
                         .src = sc_place_local(SC_LOCAL_NONE),
                     });
+                    if (pl.has_deref) {
+                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = pl, .src = storage });
+                        sc_write_through(lc, e->unary.operand, pl, storage, e->span);
+                    }
                 }
                 else if (sc_computed_pointer(lc, storage, &pl)) {
                     sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span,
@@ -1381,6 +1403,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                             .span = e->span,
                             .dst = lhs_pl, .src = storage,
                         });
+                        sc_write_through(lc, e->binary.lhs, lhs_pl, storage, e->span);
                         /* A whole value stored through a pointer may replace a
                          * tagged union some pointer variable's test narrowed. */
                         const ScType *lt = e->binary.lhs->ty;
@@ -1459,6 +1482,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     if (lhs_pl.has_deref) {
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(lhs_pl.local) });
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = lhs_pl, .src = storage });
+                        sc_write_through(lc, e->binary.lhs, lhs_pl, storage, e->span);
                     } else {
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->span, .src = lhs_pl });
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_WRITE_PLACE, .span = e->span, .dst = lhs_pl,
@@ -2193,6 +2217,7 @@ bool sc_lower_to_mir(ScArena *arena,
     ScMirFunc *funcs = fn_count > 0 ? calloc(fn_count, sizeof(ScMirFunc)) : nullptr;
     if (fn_count > 0 && funcs == nullptr) abort();
     out_prog->func_count = fn_count;
+    out_prog->is_complete = false;
     out_prog->funcs = funcs;
 
     size_t fi = 0;
@@ -2203,6 +2228,7 @@ bool sc_lower_to_mir(ScArena *arena,
         }
         ScMirFunc *fn = &out_prog->funcs[fi++];
         fn->name = sc_decl_emitted_name(d);
+        if (!d->func.is_static && strcmp(sc_intern_str(intern, d->name), "main") == 0) out_prog->is_complete = true;
         fn->span = d->span;
         fn->ret_type = d->func.resolved_ret_type;
         fn->is_unsafe = d->func.is_unsafe;

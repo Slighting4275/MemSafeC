@@ -77,6 +77,16 @@ ScCType sc_ctype_of_expr(const ScTargetInfo *target, ScDiagEngine *diag, const S
  * Everything below them must match exactly. */
 bool sc_types_equal(const ScType *a, const ScType *b);
 
+/* How a reference to `to` can come from a reference to `from`, by the objects
+ * they refer to. Safe code has no pointer casts, so two objects of one type
+ * are the same or disjoint, unless one can own the other. A type that is not
+ * known can be anything. */
+typedef struct ScRefRelation {
+    bool copied;  /* It can be the same reference. */
+    bool derived; /* It can refer to a part of the object, or to what a part owns. */
+} ScRefRelation;
+ScRefRelation sc_type_ref_relation(const ScType *from, const ScType *to);
+
 /* Strict type identity for typedef redefinition checks: permits identical
  * re-declarations from a shared header while rejecting any differing type or
  * qualifier target. */

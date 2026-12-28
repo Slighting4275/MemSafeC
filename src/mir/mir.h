@@ -102,8 +102,13 @@ typedef struct ScLoanRange {
     uint32_t first;
     uint32_t width;
     bool weak;
-    bool writes_through; /* DROP member may mutate its backing storage. */
+    bool writes_through; /* A DROP or a call may write what it refers to. */
     uint16_t written_field; /* One-based, zero covers the backing object. */
+    /* For the source of a call row, by type (sc_type_ref_relation). */
+    bool copied;   /* The row can hold the same reference. */
+    bool derived;  /* The row can hold a reference into what this one refers to. */
+    bool direct;   /* The argument itself, which the call reborrows. */
+    uint32_t root; /* For a read of a call: which argument leaf it is reached from. */
     struct ScLoanRange *next;
 } ScLoanRange;
 
@@ -113,12 +118,17 @@ typedef struct ScLoanEffect {
     ScLoanRange *sources;
     ScLoanRange *destinations;
     bool returned_parent;
+    bool taken; /* The destinations get the call's own mutable loan, derived from the sources. */
+    bool issues;   /* Some source is derived: the row gets a loan of its own. */
+    bool is_mut;   /* That loan can be written through. */
     struct ScLoanEffect *next;
 } ScLoanEffect;
 
 typedef struct ScLoanCall {
     ScLoanRange **reads;
     ScLoanEffect *effects;
+    bool issues_loan; /* A row is taken. */
+    uint32_t issued; /* Rows that issue a loan of their own. */
 } ScLoanCall;
 
 typedef struct ScLoanFlow {
@@ -249,6 +259,8 @@ typedef struct ScMirFunc {
     uint32_t local_count;
     uint32_t local_cap;
     uint32_t loan_slots;   /* Extra reference-bearing leaves */
+    const ScType **loan_types; /* The reference type of each extra leaf, or nullptr */
+    bool has_loop; /* A block can run again, so one statement can issue loans for several objects */
     ScLoanRange *incoming; /* Non-scalar formal leaves and tracked pointee leaves */
     uint32_t loan_scratch; /* Largest parallel assignment */
 
@@ -260,6 +272,7 @@ typedef struct ScMirFunc {
 typedef struct ScMirProgram {
     ScMirFunc *funcs;
     size_t func_count;
+    bool is_complete; /* It defines main, so all of its callers are known. */
 } ScMirProgram;
 
 void sc_mir_program_destroy(ScMirProgram *prog);

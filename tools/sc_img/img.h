@@ -19,9 +19,14 @@ struct ImgInfo {
     uint8_t origin;
 };
 
-struct ImgTile {
+/* The bytes read and written are kept apart from the tile, which the pixel
+ * functions change through a mutable pointer. */
+struct ImgBytes {
     uint8_t input[IMG_TILE_BYTES];
     char output[IMG_TILE_BYTES];
+};
+
+struct ImgTile {
     float red[IMG_TILE_PIXELS];
     float green[IMG_TILE_PIXELS];
     float blue[IMG_TILE_PIXELS];

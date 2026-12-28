@@ -64,6 +64,7 @@ typedef struct ScStructInfo {
     bool is_cell;
     bool is_interior_mutable;
     bool is_mutex;
+    bool holds_mutex; /* a mutex is in a value of this type: the value stays where it was initialized (ADR 0010) */
     bool is_lock_guard;
     bool is_join_handle;
     bool is_thread_scope;
@@ -260,10 +261,22 @@ static inline bool sc_type_contains_reference(const ScType *t) {
     return sc_type_is_reference(t);
 }
 
+/* A mutex is part of the value itself, not reached through a pointer. */
+static inline bool sc_type_holds_mutex(const ScType *t) {
+    while (t != nullptr && t->kind == SC_TY_ARRAY) t = t->array.elem;
+    return t != nullptr && t->kind == SC_TY_STRUCT && t->record->holds_mutex;
+}
+
+/* The address of a mutex is a shared borrow even without const: a mutex is
+ * never written in place, and the lock functions keep threads apart. */
+static inline bool sc_type_is_mutex(const ScType *t) {
+    return t != nullptr && t->kind == SC_TY_STRUCT && t->record->is_mutex;
+}
+
 static inline bool sc_type_is_mut_borrow(const ScType *t) {
     if (t == nullptr) return false;
     if (t->kind == SC_TY_PTR) {
-        return !t->ptr.is_owned && !t->ptr.inner->is_const;
+        return !t->ptr.is_owned && !t->ptr.inner->is_const && !sc_type_is_mutex(t->ptr.inner);
     }
     if (t->kind == SC_TY_SLICE) {
         return !t->slice.is_owned && !t->slice.is_const_elem;
@@ -277,7 +290,7 @@ static inline bool sc_type_is_shared_borrow(const ScType *t) {
     if (t == nullptr) return false;
     if (t->kind == SC_TY_ARRAY) return sc_type_quals(t).is_const;
     if (t->kind == SC_TY_PTR) {
-        return !t->ptr.is_owned && t->ptr.inner->is_const;
+        return !t->ptr.is_owned && (t->ptr.inner->is_const || sc_type_is_mutex(t->ptr.inner));
     }
     if (t->kind == SC_TY_SLICE) {
         return !t->slice.is_owned && t->slice.is_const_elem;
@@ -292,6 +305,14 @@ static inline bool sc_type_is_interior_mutable(const ScType *t) {
     if (t->kind == SC_TY_SLICE) return sc_type_is_interior_mutable(t->slice.elem);
     if (t->kind == SC_TY_ARRAY) return sc_type_is_interior_mutable(t->array.elem);
     return false;
+}
+
+/* What a reference points to. nullptr: not known. */
+static inline const ScType *sc_type_pointee(const ScType *t) {
+    if (t == nullptr) return nullptr;
+    if (t->kind == SC_TY_PTR) return t->ptr.inner;
+    if (t->kind == SC_TY_SLICE) return t->slice.elem;
+    return t->kind == SC_TY_ARRAY ? t->array.elem : nullptr;
 }
 
 #endif /* SC_SEMA_TYPE_H */
