@@ -93,7 +93,8 @@ CHECK_SRCS := \
 	src/check/regionck.c \
 	src/check/flowck.c \
 	src/check/vrp.c \
-	src/check/threadck.c
+	src/check/threadck.c \
+	src/check/lockck.c
 
 CODEGEN_SRCS := \
 	src/codegen/emit_c23.c
@@ -364,11 +365,11 @@ $(OBJ_REL_DIR)/codegen/emit_c23.i: src/codegen/emit_c23.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/codegen/emit_c23.d -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/common/span.i $(OBJ_REL_DIR)/common/diag.i $(OBJ_REL_DIR)/front/lex.i $(OBJ_REL_DIR)/front/pp.i $(OBJ_REL_DIR)/tools/bindgen.i $(OBJ_REL_DIR)/driver/frontend.i $(OBJ_REL_DIR)/common/arena.i $(OBJ_REL_DIR)/sema/checks.i $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/common/intern.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
+$(OBJ_REL_DIR)/common/span.i $(OBJ_REL_DIR)/common/diag.i $(OBJ_REL_DIR)/front/lex.i $(OBJ_REL_DIR)/front/pp.i $(OBJ_REL_DIR)/tools/bindgen.i $(OBJ_REL_DIR)/driver/frontend.i $(OBJ_REL_DIR)/common/arena.i $(OBJ_REL_DIR)/sema/checks.i $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/common/intern.i $(OBJ_REL_DIR)/sema/ast_query.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(@:.i=.d) -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/common/span.o $(OBJ_REL_DIR)/common/diag.o $(OBJ_REL_DIR)/front/lex.o $(OBJ_REL_DIR)/front/pp.o $(OBJ_REL_DIR)/tools/bindgen.o $(OBJ_REL_DIR)/driver/frontend.o $(OBJ_REL_DIR)/common/arena.o $(OBJ_REL_DIR)/sema/checks.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/common/bitset_host.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
+$(OBJ_REL_DIR)/common/span.o $(OBJ_REL_DIR)/common/diag.o $(OBJ_REL_DIR)/front/lex.o $(OBJ_REL_DIR)/front/pp.o $(OBJ_REL_DIR)/tools/bindgen.o $(OBJ_REL_DIR)/driver/frontend.o $(OBJ_REL_DIR)/common/arena.o $(OBJ_REL_DIR)/sema/checks.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/common/bitset_host.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o $(OBJ_REL_DIR)/sema/ast_query.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
 	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
 
 # ---------------------------------------------------------------------------
@@ -861,7 +862,7 @@ verify-proofs: verify-arena-rebuild pp-wf-test parse-wf-test thread-wf-test buil
 	./$(TEST_DIR)/check_validator_input --bitset $(BITSET_UNITS)
 	./$(TEST_DIR)/check_validator_input --loan-state $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i
 	./$(TEST_DIR)/check_validator_input --borrow-transfer $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/check/regionck.i
-	./$(TEST_DIR)/check_validator_input --storage $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i
+	./$(TEST_DIR)/check_validator_input --storage $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/sema/ast_query.i
 	./$(TEST_DIR)/check_validator_input --destructor $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --surviving $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --scaling $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
@@ -1115,7 +1116,7 @@ verify-alias-correspondence: $(BIN_RELEASE) $(BITSET_UNITS) $(TEST_DIR)/check_va
 	./$(TEST_DIR)/check_validator_input --bitset $(BITSET_UNITS)
 	./$(TEST_DIR)/check_validator_input --loan-state $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i
 	./$(TEST_DIR)/check_validator_input --borrow-transfer $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/check/regionck.i
-	./$(TEST_DIR)/check_validator_input --storage $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i
+	./$(TEST_DIR)/check_validator_input --storage $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/sema/ast_query.i
 	./$(TEST_DIR)/check_validator_input --destructor $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --surviving $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --scaling $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i

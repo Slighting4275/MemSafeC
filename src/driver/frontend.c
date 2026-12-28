@@ -104,6 +104,8 @@ static bool pass_mir(ScFrontend *fe) {
     return sc_lower_to_mir(&fe->arena, &fe->intern, &fe->diag, &fe->sema, &fe->tu, &fe->mir);
 }
 
+static bool pass_locks(ScFrontend *fe) { return sc_check_locks(&fe->diag, &fe->mir); }
+
 static bool pass_moves(ScFrontend *fe) { return sc_check_moves(&fe->diag, &fe->mir); }
 
 static bool pass_borrows(ScFrontend *fe) { return sc_check_borrows(&fe->arena, &fe->diag, &fe->mir); }
@@ -130,6 +132,7 @@ static const FrontendPass PASSES[] = {
     { SC_STAGE_ANALYZED, "value ranges", pass_ranges, false },
     { SC_STAGE_ANALYZED, "threads", pass_threads, false },
     { SC_STAGE_CHECKED, "MIR lowering", pass_mir, true },
+    { SC_STAGE_CHECKED, "locks", pass_locks, false },
     { SC_STAGE_CHECKED, "moves", pass_moves, false },
     { SC_STAGE_CHECKED, "borrows and regions", pass_borrows, false },
     { SC_STAGE_CHECKED, "flow", pass_flow, false },

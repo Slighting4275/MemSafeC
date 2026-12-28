@@ -102,6 +102,10 @@ _Avoid_: intrinsic, runtime function
 What must be evaluated first in a call or a subscript, and what must be copied before a later part can change it. It is decided once, and both backends follow it.
 _Avoid_: evaluation strategy, sequencing
 
+**Lock step**:
+What an expression does to a mutex, written beside the MIR statements by lowering: it needs the mutex held, takes it, releases it, or makes a reference to data that the mutex guards. Only the lock check reads it.
+_Avoid_: lock statement, lock event
+
 **Diagnostic code**:
 The stable name of one kind of error or warning, such as `SC0401`. It is one row of the table in `src/common/diag_codes.c`, which holds its meaning, its default help and whether it is a memory safety error.
 _Avoid_: error number

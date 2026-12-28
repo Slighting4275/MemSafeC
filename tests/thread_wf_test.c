@@ -1792,6 +1792,85 @@ static void test_group8_thread_spawn_and_scope(const char *self, const char *com
     }
 }
 
+/* -------------------------------------------------------------------------
+ * Group 9: Locks in the order the program evaluates (ADR 0009)
+ * ------------------------------------------------------------------------- */
+static constexpr char LOCK_PRELUDE[] =
+    "#include <stddef.h>\n"
+    "#include <stdint.h>\n"
+    "static ScMutex m;\n"
+    "[[sc::guarded_by(m)]] static int32_t g = 1;\n"
+    "[[sc::guarded_by(m)]] static int32_t ga[4] = { 1, 2, 3, 4 };\n"
+    "[[sc::requires_lock(m)]] static int32_t need(int32_t x) { return g + x; }\n"
+    "static int32_t rel(ScLockGuard k) { (void)k; return 1; }\n"
+    "static size_t relz(ScLockGuard k) { (void)k; return 1; }\n"
+    "static int32_t rd(const int32_t *p, int32_t x) { return *p + x; }\n"
+    "static const int32_t *same(const int32_t *p) { return p; }\n"
+    "static void put(const int32_t **d, const int32_t *s) { *d = s; }\n"
+    "static void end(ScLockGuard *q) { sc_lock_release(q); }\n"
+    "static void look(const ScLockGuard *q) { (void)q; }\n"
+    "struct Ref { const int32_t *p; };\n"
+    "struct Box { ScLockGuard k; };\n"
+    "struct View;\n"
+    "static void peek(struct View *v);\n"
+    "[[sc::drop(peek)]] struct View { const int32_t *p; };\n"
+    "static void peek(struct View *v) { (void)*v->p; }\n";
+
+static void test_group9_lock_order(void) {
+#define LOCK "ScLockGuard k = sc_lock_acquire(&m); "
+    static const struct { const char *label, *body; bool valid; } cases[] = {
+        /* An operand gives the guard away before the guarded data is used. */
+        { "argument of a locked call", LOCK "return need(rel(k));", false },
+        { "value of a compound assignment", LOCK "g += rel(k); return 0;", false },
+        { "index that is read", LOCK "return ga[relz(k)];", false },
+        { "index that is written", LOCK "ga[relz(k)] = 5; return 0;", false },
+        { "index of a slice", LOCK "const int32_t[_Slice] s = ga[..]; return s[relz(k)];", false },
+        { "index of a selected array", "int32_t la[4] = { 0 }; " LOCK "return (z > 1 ? ga : la)[relz(k)];", false },
+        { "later argument", LOCK "return rd(&g, rel(k));", false },
+        { "store through a pointer", LOCK "int32_t *p = &g; *p = rel(k); return 0;", false },
+        { "compound store through a pointer", LOCK "int32_t *p = &g; *p += rel(k); return 0;", false },
+        { "condition", LOCK "if (z > 1 && rel(k) == 1) { g = 1; } return 0;", false },
+        /* The guarded data is read first. */
+        { "read before the guard goes", LOCK "return g + rel(k);", true },
+        { "read through a callee before the guard goes", LOCK "return *same(&g) + rel(k);", true },
+
+        /* A guard changes hands. */
+        { "release through a pointer", LOCK "ScLockGuard *q = &k; sc_lock_release(q); g = 2; return 0;", false },
+        { "release in a callee", LOCK "end(&k); g = 2; return 0;", false },
+        { "guard moved to an inner scope", LOCK "{ ScLockGuard j = k; } g = 3; return 0;", false },
+        { "guard moved into a struct", "struct Box b = { sc_lock_acquire(&m) }; g = 1; return 0;", false },
+        { "guard shown to a callee", LOCK "look(&k); g = 2; return 0;", true },
+        { "guard moved in the same scope", LOCK "ScLockGuard j = k; g = 3; return 0;", true },
+        { "lock on each turn of a loop",
+          "while (true) { sc_mutex_lock(&m); g = 1; sc_mutex_unlock(&m); break; } return 0;", true },
+
+        /* A reference to guarded data outlives the lock. */
+        { "stored through a pointer",
+          "const int32_t *p = &z; const int32_t **pp = &p; { " LOCK "*pp = &g; } return *p;", false },
+        { "loaded through a pointer",
+          "const int32_t *p = &z; const int32_t **pp = &p; { " LOCK "*pp = &g; } return **pp;", false },
+        { "stored by a callee", "const int32_t *p = &z; { " LOCK "put(&p, &g); } return *p;", false },
+        { "array given back by a callee",
+          "const int32_t *_Nullable p = nullptr; { " LOCK "p = same(ga); } return *p;", false },
+        { "stored in a field", "struct Ref r = { &z }; { " LOCK "r.p = &g; } return *r.p;", false },
+        { "other data given back by a callee", "const int32_t *p = &z; { " LOCK "p = same(&z); } return *p;", true },
+
+        /* A destructor reads the reference. */
+        { "destructor after the release", LOCK "struct View v = { &g }; sc_lock_release(&k); return 0;", false },
+        { "destructor after the guard's own", "struct View v = { &z }; " LOCK "v.p = &g; return 0;", false },
+        { "destructor before the guard's own", LOCK "struct View v = { &g }; return 0;", true },
+    };
+#undef LOCK
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        char text[4096];
+        const int len = snprintf(text, sizeof text, "%sint main(void) { int32_t z = 0; (void)z; %s }\n",
+                                 LOCK_PRELUDE, cases[i].body);
+        REQUIRE(len > 0 && (size_t)len < sizeof text);
+        if (cases[i].valid) expect_pass(cases[i].label, text);
+        else expect_fail(cases[i].label, text, "SC0703");
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--probe") == 0) {
         return run_thread_trap_probe(argv[2]);
@@ -1806,9 +1885,11 @@ int main(int argc, char **argv) {
     test_group6_send_matrix();
     test_group7_cfg_lock_guards(argv[1], &dir);
     test_group8_thread_spawn_and_scope(argv[0], argv[1], &dir);
+    test_group9_lock_order();
     remove_test_dir(&dir);
     puts("PASS [thread_wf_test] MSC-017 restrict/alias, MSC-019 Sync/TLS/Atomic, MSC-020/021 locks/escapes, sync.h traps & contention");
     puts("PASS [thread_wf_test] Wave B: MSC-017 Cell/flowck, MSC-019 Send/Core5, MSC-020/021 CFG lock-guards/loans & Fil-C exec");
     puts("PASS [thread_wf_test] Wave C: MSC-019 sc_thread_spawn, RAII ScJoinHandle, lexical ScThreadScope, traps & Fil-C exec");
+    puts("PASS [thread_wf_test] MSC-020/021 locks in evaluation order, moved guards, references and destructors after a release");
     return 0;
 }

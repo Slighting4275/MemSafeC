@@ -13,6 +13,7 @@
  * an error. sc_run_vrp also annotates the AST (bounds_elided) for both backends.
  */
 
+[[nodiscard]] bool sc_check_locks(ScDiagEngine *diag, const ScMirProgram *prog);
 [[nodiscard]] bool sc_check_moves(ScDiagEngine *diag, const ScMirProgram *prog);
 [[nodiscard]] bool sc_check_borrows(ScArena *arena, ScDiagEngine *diag, const ScMirProgram *prog);
 [[nodiscard]] bool sc_check_flow(ScDiagEngine *diag, const ScMirProgram *prog);

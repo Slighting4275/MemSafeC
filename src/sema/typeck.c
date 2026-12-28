@@ -529,8 +529,7 @@ static ScStmt *sc_glue_if(ScTypeChecker *tc, ScExpr *cond, ScStmt *then_br) {
     return s;
 }
 
-/* Whether dropping a value of type `t` calls some custom destructor. */
-static bool sc_type_reaches_destructor(const ScType *t) {
+bool sc_type_reaches_destructor(const ScType *t) {
     if (t->kind == SC_TY_ARRAY) {
         return sc_type_needs_drop(t) && sc_type_reaches_destructor(t->array.elem);
     }

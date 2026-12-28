@@ -19,7 +19,7 @@ The first automatic edits cover removing a retired `__unsafe` token when the enc
 | `SC0400`–`SC0499` | Polonius Borrow Checker (`borrowck`) | Aliasing XOR Mutability conflict, dangling borrow, lifetime escape, arena `'A` escape |
 | `SC0500`–`SC0599` | Flow Safety (`flowck`) | Dereference of unnarrowed `_Nullable`, tagged-union variant mismatch, direct tag write, `counted_by` mutation |
 | `SC0600`–`SC0699` | Spatial & Arithmetic Safety (`vrp`) | Statically provable OOB index, invalid index narrowing/sign conversion, div-by-zero / invalid shift |
-| `SC0700`–`SC0799` | Concurrency (`threadck`) | Non-`Send` across thread, non-`Sync` shared ref or `const` global, missing `guarded_by` lock |
+| `SC0700`–`SC0799` | Concurrency (`threadck`, `lockck`) | Non-`Send` across thread, non-`Sync` shared ref or `const` global, missing `guarded_by` lock |
 | `SC0800`–`SC0899` | Codegen & FFI (`sc-bindgen`) | Unannotated FFI contract, unsupported ABI lowering |
 | `SC0901`–`SC0949` | Package Manager (`safec23 pkg`) | Manifest/TOML, dependency graph, safety tiers, lockfile, cache/tar safety, backend policy |
 | `SC0900`, `SC0950`–`SC0999` | Internal Compiler Error (ICE) | Unexpected compiler invariant failure |

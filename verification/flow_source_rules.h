@@ -484,7 +484,7 @@ static bool admit_lir_flow(const char *unit) {
 }
 
 static bool admit_destructor_selection(const char *unit) {
-    if (!cleanup_body(unit, "static bool sc_type_reaches_destructor(const ScType *t) {",
+    if (!cleanup_body(unit, "bool sc_type_reaches_destructor(const ScType *t) {",
         "if (t->kind == SC_TY_ARRAY) { "
         "return sc_type_needs_drop(t) && sc_type_reaches_destructor(t->array.elem); "
         "} "

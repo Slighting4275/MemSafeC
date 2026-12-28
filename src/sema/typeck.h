@@ -61,6 +61,9 @@ typedef struct ScSemaContext {
                                 ScTranslationUnit *tu,
                                 ScSemaContext *out_ctx);
 
+/* Whether dropping a value of type `t` calls some custom destructor. */
+bool sc_type_reaches_destructor(const ScType *t);
+
 /* Frees what sc_typecheck allocated outside the arena. */
 void sc_sema_destroy(ScSemaContext *ctx);
 

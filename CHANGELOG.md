@@ -24,7 +24,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - **Help for package errors (`src/common/diag.c`):** `safec23 pkg` printed its errors itself, so the help texts of `SC0901` to `SC0908` never appeared. They do now.
 - **Tests:** `builtins_wf_test` runs each of the 58 built-ins with `filcc` and natively, and requires the same result. For locks and threads, native code must refuse the call.
 - **One row for each module written in Safe C23 (`Makefile`, `tests/selfhost_wf_test.c`):** A new module had to be added in about ten places. The Makefile has one list now, `SELFHOST_HOSTS`, and the rules for the generated files, their headers and stage 0 come from it. The test has one row, with the types its header must show and hide, its use from C, and its own checks. A `.sc` file without a row fails the test. `filc_policy.c` still has a list of its own, because it checks the one in the Makefile.
-
+- **Locks are checked in the order the program runs (`src/check/lockck.c`):** The check for locks had a control flow graph of its own, which did not follow the order of operands and lost some references. It works on the MIR now, as the checks for moves and borrows do, and is a third as long. ADR 0009 describes it. These programs had a data race that `check` accepted. They are `SC0703` now:
+  - An operand gives the guard away before the guarded data is used: `need(rel(k))`, `g += rel(k)`, `ga[rel(k)]`, `f(&g, rel(k))`.
+  - The guard is released through a pointer to it, in the same function or in a callee.
+  - A reference to guarded data is stored through a pointer or by a callee, or a callee gives back a guarded array, and it is used after the release.
+  - A destructor reads guarded data after the release.
+- **Locks in code that cannot run:** The body of `if (false)` may now use guarded data without its lock.
 
 ### Lines that end in `\`, and attributes without arguments (`fix/splices-and-attribute-arguments`)
 

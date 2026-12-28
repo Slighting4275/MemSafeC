@@ -1149,7 +1149,7 @@ int main(int argc, char **argv) {
     if (argc==7 && !strcmp(argv[1],"--scaling")) return scaling_proof(argv+2);
     if (argc==7 && !strcmp(argv[1],"--surviving")) return survival_proof(argv+2);
     if (argc==7 && !strcmp(argv[1],"--destructor")) return destructor_proof(argv+2);
-    if (argc==5 && !strcmp(argv[1],"--storage")) return storage_proof(argv[2],argv[3],argv[4]);
+    if (argc==6 && !strcmp(argv[1],"--storage")) return storage_proof(argv[2],argv[3],argv[4],argv[5]);
     if (argc==6 && !strcmp(argv[1],"--loan-state")) {
         BuUnits *bits=bitset_units(argv+2);
         return bits==nullptr || loan_state_proof(bits,argv[5]);

@@ -325,7 +325,7 @@ Use GDB's `info args` and `info locals` to inspect values in a frame, or `frame 
 GDB can inspect parameters and locals with stack homes or live register locations, including array elements, struct fields, and slice descriptors. For a slice `s`, use `p s.len` and `p s.ptr[0]@s.len`. A split slice can show one field as `<optimized out>` while the other remains available.
 
 ```sh
-# Static safety verification (typeck, VRP, threadck, moveck, Polonius borrowck, flowck)
+# Static safety verification (typeck, VRP, threadck, lockck, moveck, Polonius borrowck, flowck)
 ./build/safec23 check program.sc
 
 # Emit lowered optimizing C23
@@ -403,7 +403,7 @@ The M10 gate also checks SIMD at every slice length from 0 to 33 across Backend 
 │   ├── front/                 # C23 lexer, standalone preprocessor, recursive-descent parser, AST
 │   ├── sema/                  # Layout engine, type/safe-mode checker, shared C integer rules, built-in table, runtime-check rules
 │   ├── mir/                   # CFG MIR & AST->MIR lowering
-│   ├── check/                 # moveck, Polonius borrowck, flowck, VRP, threadck
+│   ├── check/                 # moveck, Polonius borrowck, flowck, VRP, threadck, lockck
 │   ├── codegen/               # Backend A: Optimizing C23 emitter
 │   ├── backend/               # Backend B: SSA LIR, opt, regalloc, x86_64/aarch64 encoders, ELF/PE/Mach-O linkers, SHA-256
 │   ├── pkg/                   # Package manager: manifests, SemVer, lockfiles, registry client and publisher

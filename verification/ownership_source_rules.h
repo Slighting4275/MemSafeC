@@ -207,8 +207,32 @@ static bool admit_local_creation(const char *unit) {
     return true;
 }
 
+/* Lock steps are written between the statements that these rules match. They go
+ * into a list of their own: no statement, terminator, local or edge changes. */
+static bool lock_steps(const char *unit) {
+    return cleanup_body(unit, "static void sc_mir_lock(ScLowerCtx *lc, ScMirLockKind kind, ScSpan span, uint32_t local, ScSymId mutex) {",
+        "ScMirBlock *bb = &lc->fn->blocks[lc->cur_block]; "
+        "if (lc->diag->recursion_limit_exceeded || bb->term.kind != SC_TERM_NONE) return; "
+        "ScMirLockStep *step = ((ScMirLockStep *)sc_arena_calloc_aligned((lc->arena), 1, sizeof(ScMirLockStep), alignof(ScMirLockStep))); "
+        "*step = (ScMirLockStep){ .kind = kind, .span = span, .before = bb->stmt_count, .local = local, .mutex = mutex }; "
+        "if (bb->last_lock != nullptr) bb->last_lock->next = step; "
+        "else bb->locks = step; "
+        "bb->last_lock = step; }") &&
+        cleanup_body(unit, "static void sc_lock_need(ScLowerCtx *lc, const ScExpr *place) {",
+        "const ScExpr *root = sc_guarded_root(lc, place); "
+        "if (root != nullptr) sc_mir_lock(lc, SC_LOCK_NEED, root->span, SC_LOCAL_NONE, root->required_guard); }") &&
+        cleanup_body(unit, "static void sc_lock_lend(ScLowerCtx *lc, const ScExpr *place, uint32_t reference, ScSpan span) {",
+        "const ScExpr *root = sc_guarded_root(lc, place); "
+        "if (root == nullptr) return; "
+        "if (place->ty->kind != SC_TY_SLICE) sc_mir_lock(lc, SC_LOCK_NEED, span, SC_LOCAL_NONE, root->required_guard); "
+        "sc_mir_lock(lc, SC_LOCK_LEND, span, reference, root->required_guard); }") &&
+        cleanup_body(unit, "static void sc_lock_give(ScLowerCtx *lc, uint32_t value, const ScType *type, ScSpan span) {",
+        "const bool is_guard = type != nullptr && type->kind == SC_TY_STRUCT && type->record->is_lock_guard; "
+        "if (is_guard) sc_mir_lock(lc, SC_LOCK_GIVE, span, value, SC_SYM_NONE); }");
+}
+
 static bool admit_places(const char *unit) {
-    if (!admit_local_creation(unit)) return false;
+    if (!admit_local_creation(unit) || !lock_steps(unit)) return false;
     if (!cleanup_body(unit, "static void sc_push_var(ScLowerCtx *lc, ScSymId name, uint32_t local_id, const void *decl) {",
         "if (lc->var_count >= lc->var_cap) { "
         "if (lc->var_cap > (size_t)-1 / sizeof(ScScopeVar) / 2) abort(); "
@@ -374,6 +398,11 @@ static bool admit_effects(const char *unit) {
         "if (fn_sym == nullptr || fn_sym->type->kind != SC_TY_FUNC) return nullptr; "
         "if (!fn_sym->type->func.has_body || fn_sym->type->func.is_unsafe) { "
         "sc_diag_error(tc->ctx->diag, \"SC0226\", arg->span, \"a custom destructor must be a checked Safe C23 function\"); "
+        "return nullptr; "
+        "} "
+        "if (fn_sym->type->func.requires_lock_count > 0) { "
+        "sc_diag_error(tc->ctx->diag, \"SC0703\", arg->span, "
+        "\"a custom destructor cannot require a lock; take the lock inside it\"); "
         "return nullptr; "
         "} "
         "return sc_glue_call(tc, fn, fn_sym->type, arg); "

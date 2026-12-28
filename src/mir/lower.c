@@ -180,6 +180,18 @@ static void sc_mir_emit(ScLowerCtx *lc, ScMirStmt st) {
     bb->stmts[bb->stmt_count++] = st;
 }
 
+/* Lock steps (mir.h). They follow the statements emitted so far, so the lock
+ * check sees them where the program evaluates them. */
+static void sc_mir_lock(ScLowerCtx *lc, ScMirLockKind kind, ScSpan span, uint32_t local, ScSymId mutex) {
+    ScMirBlock *bb = &lc->fn->blocks[lc->cur_block];
+    if (lc->diag->recursion_limit_exceeded || bb->term.kind != SC_TERM_NONE) return;
+    ScMirLockStep *step = sc_arena_alloc(lc->arena, ScMirLockStep);
+    *step = (ScMirLockStep){ .kind = kind, .span = span, .before = bb->stmt_count, .local = local, .mutex = mutex };
+    if (bb->last_lock != nullptr) bb->last_lock->next = step;
+    else bb->locks = step;
+    bb->last_lock = step;
+}
+
 /* The value in `value` goes into a slot of type `slot`: a variable, a field,
  * an array element, a place behind a pointer, a parameter or the return
  * value. A non-nullable pointer slot needs the value proven non-null there,
@@ -777,6 +789,81 @@ static void sc_end_full_expr(ScLowerCtx *lc, ScSpan span) {
 }
 
 
+/* The guarded global that a place is in, or null. What a pointer or a slice in it
+ * refers to is another object. */
+static const ScExpr *sc_guarded_root(const ScLowerCtx *lc, const ScExpr *place) {
+    while ((place->kind == SC_EXPR_MEMBER && !place->member.is_arrow && place->member.base->ty->kind != SC_TY_SLICE) ||
+           (place->kind == SC_EXPR_INDEX && place->index.base->ty->kind == SC_TY_ARRAY)) {
+        place = place->kind == SC_EXPR_MEMBER ? place->member.base : place->index.base;
+    }
+    const bool guarded = place->kind == SC_EXPR_IDENT && place->required_guard != SC_SYM_NONE &&
+        sc_lookup_var(lc, place->ident) == SC_LOCAL_NONE;
+    return guarded ? place : nullptr;
+}
+
+/* A place is read or written here. */
+static void sc_lock_need(ScLowerCtx *lc, const ScExpr *place) {
+    const ScExpr *root = sc_guarded_root(lc, place);
+    if (root != nullptr) sc_mir_lock(lc, SC_LOCK_NEED, root->span, SC_LOCAL_NONE, root->required_guard);
+}
+
+/* `reference` now refers to a place, or to what the slice in it refers to. */
+static void sc_lock_lend(ScLowerCtx *lc, const ScExpr *place, uint32_t reference, ScSpan span) {
+    const ScExpr *root = sc_guarded_root(lc, place);
+    if (root == nullptr) return;
+    if (place->ty->kind != SC_TY_SLICE) sc_mir_lock(lc, SC_LOCK_NEED, span, SC_LOCAL_NONE, root->required_guard);
+    sc_mir_lock(lc, SC_LOCK_LEND, span, reference, root->required_guard);
+}
+
+/* A guard that goes into a field, an element or a global is not followed there. */
+static void sc_lock_give(ScLowerCtx *lc, uint32_t value, const ScType *type, ScSpan span) {
+    const bool is_guard = type != nullptr && type->kind == SC_TY_STRUCT && type->record->is_lock_guard;
+    if (is_guard) sc_mir_lock(lc, SC_LOCK_GIVE, span, value, SC_SYM_NONE);
+}
+
+static bool sc_is_compound_assign(const ScExpr *e) {
+    return e->kind == SC_EXPR_BINARY && sc_is_assign_tok(e->binary.op) && e->binary.op != SC_TOK_EQ;
+}
+
+/* An assignment writes its target, and may put a guard where it is not followed. */
+static void sc_lock_assign(ScLowerCtx *lc, const ScExpr *e, uint32_t value) {
+    const ScExpr *lhs = e->binary.lhs;
+    sc_lock_need(lc, lhs);
+    const bool is_local = lhs->kind == SC_EXPR_IDENT && sc_lookup_var(lc, lhs->ident) != SC_LOCAL_NONE;
+    if (!is_local) sc_lock_give(lc, value, lhs->ty, e->span);
+}
+
+/* A call of the language's own lock functions. */
+static void sc_lock_call(ScLowerCtx *lc, const ScExpr *e, uint32_t result) {
+    ScMirLockKind kind;
+    switch (sc_call_builtin(e)) {
+        case SC_BI_LOCK_ACQUIRE: kind = SC_LOCK_GUARD; break;
+        case SC_BI_MUTEX_LOCK: kind = SC_LOCK_TAKE; break;
+        case SC_BI_MUTEX_UNLOCK: kind = SC_LOCK_RETURN; break;
+        default: return;
+    }
+    const ScExpr *arg = e->call.args[0];
+    /* A mutex reached any other way than `&name` has no name to follow it by. */
+    if (arg->kind != SC_EXPR_UNARY || arg->unary.op != SC_TOK_AMP) return;
+    const ScExpr *mutex = arg->unary.operand;
+    if (mutex->kind != SC_EXPR_IDENT || sc_lookup_var(lc, mutex->ident) != SC_LOCAL_NONE) return;
+    sc_mir_lock(lc, kind, e->span, result, mutex->ident);
+}
+
+/* `e` was evaluated and gave `result`: what that did to locks. */
+static void sc_lock_steps(ScLowerCtx *lc, const ScExpr *e, uint32_t result) {
+    if (e->kind == SC_EXPR_IDENT || e->kind == SC_EXPR_MEMBER || e->kind == SC_EXPR_INDEX) sc_lock_need(lc, e);
+    if (e->kind == SC_EXPR_TAKE) sc_lock_need(lc, e->take.place);
+    if (e->kind == SC_EXPR_SUBSLICE) sc_lock_lend(lc, e->subslice.base, result, e->span);
+    if (e->kind == SC_EXPR_BINARY && sc_is_assign_tok(e->binary.op)) sc_lock_assign(lc, e, result);
+    if (e->kind == SC_EXPR_CALL) sc_lock_call(lc, e, result);
+    if (e->kind == SC_EXPR_UNARY) {
+        const ScTokKind op = e->unary.op;
+        if (op == SC_TOK_AMP) sc_lock_lend(lc, e->unary.operand, result, e->span);
+        if (op == SC_TOK_PLUSPLUS || op == SC_TOK_MINUSMINUS) sc_lock_need(lc, e->unary.operand);
+    }
+}
+
 static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_LOCAL_NONE;
     bool is_callee = e == lc->callee;
@@ -786,7 +873,12 @@ static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_
     bool is_value = outer_assign != nullptr && outer_assign->expr->binary.rhs == e;
     lc->callee = nullptr;
     lc->assign = nullptr;
-    if (is_value && !outer_assign->retarget) sc_hold_owners(lc, outer_assign);
+    if (is_value && !outer_assign->retarget) {
+        sc_hold_owners(lc, outer_assign);
+        /* `place += value` reads the place before the value and writes it after. */
+        if (sc_is_compound_assign(outer_assign->expr)) sc_lock_need(lc, outer_assign->expr->binary.lhs);
+    }
+    if (sc_is_compound_assign(e) && e->binary.lhs->kind == SC_EXPR_IDENT) sc_lock_need(lc, e->binary.lhs);
     if (e->kind == SC_EXPR_CALL && sc_call_plan(e).through_pointer) {
         lc->callee = e->call.callee;
     } else if (e->kind == SC_EXPR_BINARY && sc_is_assign_tok(e->binary.op)) {
@@ -810,6 +902,7 @@ static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_
         sc_borrow_selected(lc, e, result, first_block);
     }
     sc_check_evaluated(lc, e, result);
+    sc_lock_steps(lc, e, result);
     if (is_callee && result != SC_LOCAL_NONE) {
         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(result) });
     }
@@ -1537,6 +1630,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     sc_mir_ref(lc, SC_REF_COPY, branches[i]->span, sc_place_local(tmp), sc_place_local(value));
                 } else if (ty->kind == SC_TY_ARRAY) {
                     sc_mir_ref(lc, SC_REF_ADDRESS, branches[i]->span, sc_place_local(tmp), storage);
+                    sc_lock_lend(lc, branches[i], tmp, branches[i]->span);
                 }
                 sc_mir_term_goto(lc, join_bb, e->span);
             }
@@ -1582,6 +1676,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         });
                         sc_mir_ref(lc, SC_REF_ADDRESS, e->call.args[i]->span, sc_place_local(tmp),
                                    sc_ref_place(lc, e->call.args[i]->unary.operand));
+                        sc_lock_lend(lc, e->call.args[i]->unary.operand, tmp, e->call.args[i]->span);
                     } else {
                         tmp = sc_lower_expr(lc, e->call.args[i], param_ty, false);
                     }
@@ -1615,6 +1710,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         }
                         /* After the borrow, which resets the origin of tmp. */
                         sc_mir_ref(lc, SC_REF_ADDRESS, arg->span, sc_place_local(tmp), storage);
+                        sc_lock_lend(lc, arg, tmp, arg->span);
                     } else {
                         bool arg_moves = (param_ty == nullptr) || sc_type_is_owned(param_ty);
                         uint32_t value = sc_lower_expr(lc, arg, param_ty, arg_moves);
@@ -1682,6 +1778,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 }
                 uint32_t value = sc_lower_expr(lc, item->value, item_type, true);
                 sc_mir_store(lc, value, item_type, item->span);
+                sc_lock_give(lc, value, item_type, item->span);
                 if (sc_type_contains_reference(item_type)) {
                     sc_mir_ref(lc, SC_REF_STORE, item->span, member, sc_place_local(value));
                 }
@@ -2110,6 +2207,8 @@ bool sc_lower_to_mir(ScArena *arena,
         fn->ret_type = d->func.resolved_ret_type;
         fn->is_unsafe = d->func.is_unsafe;
         fn->is_static = d->func.is_static;
+        fn->requires_locks = d->func.requires_locks;
+        fn->requires_lock_count = d->func.requires_lock_count;
         for (size_t i = 0; i < tu->decl_count; ++i) {
             const ScDecl *decl = tu->decls[i];
             if (decl->kind == SC_DECL_FUNC && sc_decl_emitted_name(decl) == fn->name && decl->func.resolved_signature != nullptr &&

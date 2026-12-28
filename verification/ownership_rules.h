@@ -285,7 +285,8 @@ static bool ownership_routing(const char *mir) {
         "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_BORROW,.span=e->call.args[i]->span,"
         ".dst=sc_place_local(tmp),.src=pl,.is_mut=true,.is_two_phase=true,});"
         "sc_mir_ref(lc,SC_REF_ADDRESS,e->call.args[i]->span,sc_place_local(tmp),"
-        "sc_ref_place(lc,e->call.args[i]->unary.operand)); }"
+        "sc_ref_place(lc,e->call.args[i]->unary.operand));"
+        "sc_lock_lend(lc,e->call.args[i]->unary.operand,tmp,e->call.args[i]->span); }"
         "else { tmp=sc_lower_expr(lc,e->call.args[i],param_ty,false); } arg_locs[i]=tmp; ref_args[i]=tmp; }");
 }
 

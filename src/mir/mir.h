@@ -186,12 +186,35 @@ typedef struct ScMirTerm {
     uint32_t cond_local;      /* Optional condition local */
 } ScMirTerm;
 
+/* What an expression does to a mutex. Only the lock check (check/lockck.c) reads
+ * these, so they stay beside the statements and are not a kind of statement. */
+typedef enum ScMirLockKind : uint8_t {
+    SC_LOCK_NEED = 0,         /* Data that `mutex` guards is read or written */
+    SC_LOCK_LEND,             /* `local` becomes a reference to data that `mutex` guards */
+    SC_LOCK_GUARD,            /* `local` becomes a guard that holds `mutex` */
+    SC_LOCK_TAKE,             /* sc_mutex_lock(&mutex) */
+    SC_LOCK_RETURN,           /* sc_mutex_unlock(&mutex) */
+    SC_LOCK_GIVE,             /* The guard in `local` goes into an object or a global */
+} ScMirLockKind;
+
+typedef struct ScMirLockStep {
+    ScMirLockKind kind;
+    ScSpan span;
+    size_t before;            /* Index of the statement that comes after it */
+    uint32_t local;
+    ScSymId mutex;
+    struct ScMirLockStep *next;
+} ScMirLockStep;
+
 typedef struct ScMirBlock {
     uint32_t id;
     ScMirStmt *stmts;
     size_t stmt_count;
     size_t stmt_cap;
     ScMirTerm term;
+
+    ScMirLockStep *locks;     /* In order, from the arena */
+    ScMirLockStep *last_lock;
 
     uint32_t *preds;
     size_t pred_count;
@@ -219,6 +242,8 @@ typedef struct ScMirFunc {
     bool is_unsafe;
     bool is_static;
     bool address_taken;
+    const ScSymId *requires_locks; /* The mutexes its callers hold */
+    uint8_t requires_lock_count;
 
     ScMirLocal *locals;
     uint32_t local_count;

@@ -158,6 +158,6 @@ static Scope19 scope19(const char *unit){
             result.literals++;
         }
     }
-    if(depth||done!=3||!roots||arena!=15||reads!=3||result.literals!=86||result.entries!=4)exit(2);
+    if(depth||done!=3||!roots||arena!=16||reads!=3||result.literals!=86||result.entries!=4)exit(2);
     return result;
 }

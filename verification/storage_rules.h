@@ -222,15 +222,15 @@ static bool alias_bridge(bool drop_indirect,bool forget_other) {
     return true;
 }
 
-static int storage_proof(const char *lower,const char *region,const char *borrow) {
-    static char l[1024*1024],r[1024*1024],b[1024*1024];
+static int storage_proof(const char *lower,const char *region,const char *borrow,const char *query) {
+    static char l[1024*1024],r[1024*1024],b[1024*1024],q[1024*1024];
     if (!read_preprocessed(lower,l,sizeof l)||!read_preprocessed(region,r,sizeof r)||
-        !read_preprocessed(borrow,b,sizeof b)||!admit_places(l)||!admit_aliases(r)||
+        !read_preprocessed(borrow,b,sizeof b)||!read_preprocessed(query,q,sizeof q)||!admit_places(l)||!admit_aliases(r)||
         !admit_region_inputs(r)||!admit_solver(b)||!block_word(b)) return 1;
     if (!load_steps(r)||!alias_bridge(false,false)||alias_bridge(true,false)||alias_bridge(false,true)) return 1;
     if (!projection_steps(l)||!view_steps(r)||!storage_intervals()||!storage_authority()||
         storage_simulation(false,true)||storage_simulation(true,false)) return 1;
-    if(!origin_proof(l,r,b)||!root_proof(r,b)||!call_proof(l,r,b))return 1;
+    if(!origin_proof(l,r,b)||!root_proof(r,b)||!call_proof(l,r,b,q))return 1;
     if (!reject_cleanup_mutation(l,"place.has_index |=",16,' ',projection_steps)||
         !reject_cleanup_mutation(l,".kind = SC_MIR_DEREF_READ, .span = e->span, .src = field",15,'X',projection_steps)||
         !reject_cleanup_mutation(r,"view.origin + child.origin",12,'-',view_steps)||

@@ -148,6 +148,17 @@ static bool call_bodies(const char *unit) {
     );
 }
 
+/* A call is direct when its callee names a function: the test the lowering
+ * asks of sema/ast_query.c. */
+static bool call_target(const char *unit) {
+    return cleanup_body(unit,"ScSymId sc_call_target(const ScExpr *call) {",
+        "const ScExpr *callee = call->call.callee; "
+        "if (callee->kind != SC_EXPR_IDENT || callee->ty == nullptr || callee->ty->kind != SC_TY_FUNC) return SC_SYM_NONE; "
+        "return callee->ident; "
+        "} "
+    );
+}
+
 static bool call_lowering(const char *unit) {
     return cleanup_body(unit,"case SC_EXPR_CALL: {",
         "uint32_t *arg_locs = nullptr; "
@@ -157,7 +168,7 @@ static bool call_lowering(const char *unit) {
         "ref_args = ((uint32_t *)sc_arena_calloc_aligned((lc->arena), (e->call.arg_count), sizeof(uint32_t), alignof(uint32_t))); "
         "} "
         "ScType *callee_ty = e->call.callee->ty; "
-        "bool direct = callee_ty != nullptr && callee_ty->kind == SC_TY_FUNC && e->call.callee->kind == SC_EXPR_IDENT; "
+        "bool direct = sc_call_target(e) != SC_SYM_NONE; "
         "if (callee_ty != nullptr && callee_ty->kind == SC_TY_PTR) { "
         "(void)sc_lower_expr(lc, e->call.callee, nullptr, false); "
         "callee_ty = callee_ty->ptr.inner; "
@@ -186,6 +197,7 @@ static bool call_lowering(const char *unit) {
         "}); "
         "sc_mir_ref(lc, SC_REF_ADDRESS, e->call.args[i]->span, sc_place_local(tmp), "
         "sc_ref_place(lc, e->call.args[i]->unary.operand)); "
+        "sc_lock_lend(lc, e->call.args[i]->unary.operand, tmp, e->call.args[i]->span); "
         "} else { "
         "tmp = sc_lower_expr(lc, e->call.args[i], param_ty, false); "
         "} "
@@ -218,6 +230,7 @@ static bool call_lowering(const char *unit) {
         "arg_locs[i] = tmp; "
         "} "
         "sc_mir_ref(lc, SC_REF_ADDRESS, arg->span, sc_place_local(tmp), storage); "
+        "sc_lock_lend(lc, arg, tmp, arg->span); "
         "} else { "
         "bool arg_moves = (param_ty == nullptr) || sc_type_is_owned(param_ty); "
         "uint32_t value = sc_lower_expr(lc, arg, param_ty, arg_moves); "
@@ -359,10 +372,10 @@ static bool call_closure(unsigned fault) {
     return true;
 }
 
-static bool call_proof(char *l,char *r,char *b) {
+static bool call_proof(char *l,char *r,char *b,char *q) {
     if (!call_output_prefix(0)||!call_closure(0)) return false;
     for (unsigned i=1;i<=3;i++) if (call_output_prefix(i)||call_closure(i)) return false;
-    if (!call_bodies(r)||!call_lowering(l)||!call_fold(r)||!call_induction(CALL_STEPS+2)) return false;
+    if (!call_bodies(r)||!call_lowering(l)||!call_target(q)||!call_fold(r)||!call_induction(CALL_STEPS+2)) return false;
     for (unsigned i=0;i<=CALL_STEPS+1;i++) if (call_induction(i)) return false;
     for (unsigned i=0;i<64;i++) {
         uint64_t bit=UINT64_C(1)<<i;
@@ -372,6 +385,8 @@ static bool call_proof(char *l,char *r,char *b) {
     if (!reject_cleanup_mutation(r,"changed |= sc_bitset_union_with(&active, writes)",0,'X',call_bodies) ||
         !reject_cleanup_mutation(r,"check->summary_changed = sc_bitset_union_with(dst, src) ||",sizeof("check->summary_changed = sc_bitset_union_with(dst, src) ")-1,'&',call_fold) ||
         !reject_cleanup_mutation(l,"uint32_t *arg_locs = nullptr",0,'X',call_lowering) ||
+        !reject_cleanup_mutation(l,"else bb->locks = step",sizeof("else bb->")-1,'X',lock_steps) ||
+        !reject_cleanup_mutation(q,"callee->ty->kind != SC_TY_FUNC",sizeof("callee->ty->kind ")-1,'=',call_target) ||
         !reject_cleanup_mutation(b,"pending >>= 1",0,'X',root_body)) return false;
     puts("PASS interprocedural induction: paired prefix closure, shared members and summary growth");
     return true;
