@@ -2356,6 +2356,31 @@ static void sc_region_bind_holders(ScRegionCheck *check, ScArena *arena, ScMirFu
 #include "check/drop_substitution.h"
 #include "check/drop_walk.h"
 
+/* What a destructor does with the references in the memory that some lanes of
+ * the dying value lead to. It keeps no more than the walk below stores. */
+static void sc_region_drop_below(ScRegionCheck *check, ScBitSet *state, ScMirStmt *stmt, ScRegionView view,
+                                 uint32_t member, uint32_t end, bool writes, ScDiagEngine *diag) {
+    sc_region_reach_start(check, &check->below);
+    ScRegionLanes lanes = sc_region_lanes(view, member, end);
+    for (uint32_t slot = lanes.first; slot < lanes.end; ++slot)
+        sc_region_reach_value(check, &check->below, &state[slot], sc_region_lane_type(view.layout, slot - view.slot));
+    sc_region_reach_all(check, &check->below, state);
+    for (uint32_t id = 0; id < check->origin_count; ++id) {
+        if (!sc_bitset_test(&check->below.origins, id)) continue;
+        ScRegionView memory = sc_region_memory(check, id);
+        for (uint32_t i = 0; i < sc_region_width(memory); ++i) {
+            const ScType *lane = sc_region_lane_type(memory.layout, i);
+            bool written = writes && (lane == nullptr || sc_type_is_mut_borrow(lane));
+            if (written) sc_region_mutations(check, &state[memory.slot + i], 0);
+            if (diag && check->export_fn) {
+                sc_region_leaf_holder(check, &stmt->drop_reads, memory.slot + i, false);
+                stmt->drop_reads->writes_through = written;
+            }
+            (void)sc_region_read_value(check, &state[memory.slot + i], diag, stmt->span);
+        }
+    }
+}
+
 /* Interpret the self parameter against the dying value, before its lanes
  * are replaced. Generated glue descends by value only. Array elements
  * share a region layout. Never recurse through an owning pointer graph. */
@@ -2390,6 +2415,14 @@ static void sc_region_drop_reads(ScRegionCheck *check, ScBitSet *state, ScMirStm
     uint32_t first = precise ? body->locals[0].parameters[0].first_input : 0;
     if (precise && (first < SC_REGION_NULL + 1 || first > summary->reads.num_bits ||
                     width > summary->reads.num_bits - first)) abort();
+    /* Before the lanes are used up: what the value leads to. */
+    if (!precise) sc_region_drop_below(check, state, stmt, view, 0, UINT32_MAX, true, diag);
+    for (uint32_t j = 0; precise && j < summary->input_count; ++j) {
+        const ScRegionInput *in = &summary->inputs[j];
+        bool writes = summary->mutates.words != nullptr && sc_bitset_test(&summary->mutates, SC_REGION_NULL + 1 + j);
+        if (in->deep && (writes || sc_bitset_test(&summary->reads, SC_REGION_NULL + 1 + j)))
+            sc_region_drop_below(check, state, stmt, view, in->member, in->end, writes, diag);
+    }
     for (uint32_t i = 0; i < width; ++i) {
         bool writes = !precise || (summary->mutates.words && sc_bitset_test(&summary->mutates, first + i));
         uint16_t field = precise && writes ? summary->written_fields[first + i - (SC_REGION_NULL + 1)] : 0;

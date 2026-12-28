@@ -55,6 +55,81 @@ static void sc_walk_store(ScDropWalk *w, const ScWalkFact *base, uint32_t rank, 
     }
 }
 
+/* The slots that hold what a callee sees as one of its inputs. Deeper memory
+ * has no path, so its slots count as any number of steps down. */
+typedef struct ScWalkValues {
+    ScWalkFact *list;
+    bool *seen;
+} ScWalkValues;
+
+static void sc_walk_add_value(ScDropWalk *w, ScWalkValues *values, uint32_t slot, unsigned depth) {
+    ScWalkFact *p = sc_arena_alloc(&w->pool, ScWalkFact);
+    *p = (ScWalkFact){ slot, depth, values->list };
+    values->list = p;
+}
+
+static void sc_walk_below(ScDropWalk *w, ScWalkValues *values, uint32_t slot) {
+    if (values->seen == nullptr) values->seen = sc_arena_alloc_array(&w->pool, bool, w->caller->slot_count);
+    uint32_t *pending = sc_arena_alloc_array(&w->pool, uint32_t, w->caller->slot_count);
+    uint32_t count = 0;
+    pending[count++] = slot;
+    while (count > 0) {
+        const ScBitSet *row = &w->state[pending[--count]];
+        for (uint32_t id = 0; id < w->caller->origin_count; ++id) {
+            if (!sc_bitset_test(row, id)) continue;
+            ScRegionView memory = sc_region_memory(w->caller, id);
+            for (uint32_t i = 0; i < sc_region_width(memory); ++i) {
+                uint32_t next = memory.slot + i;
+                if (values->seen[next]) continue;
+                values->seen[next] = true;
+                sc_walk_add_value(w, values, next, 3);
+                pending[count++] = next;
+            }
+        }
+    }
+}
+
+static ScWalkFact *sc_walk_input(ScDropWalk *w, const ScWalkFact *base, uint32_t member, uint32_t end, bool deep) {
+    ScWalkValues values = {};
+    if (member == SC_LOCAL_NONE) {
+        sc_walk_add_value(w, &values, base->slot, base->depth);
+        return values.list;
+    }
+    uint32_t count = base->slot ? w->caller->origin_count : 1;
+    for (uint32_t id = 0; id < count; ++id) {
+        ScRegionView view = base->slot ? sc_region_memory(w->caller, id) : w->self;
+        if (base->slot && !sc_bitset_test(&w->state[base->slot], id)) continue;
+        ScRegionLanes lanes = sc_region_lanes(view, member, end);
+        for (uint32_t slot = lanes.first; slot < lanes.end; ++slot) {
+            if (deep) sc_walk_below(w, &values, slot);
+            else sc_walk_add_value(w, &values, slot, base->depth < 3 ? base->depth + 1 : 3);
+        }
+    }
+    return values.list;
+}
+
+/* Store a value in every lane below some members of what `base` refers to. */
+static void sc_walk_store_below(ScDropWalk *w, const ScWalkFact *base, const ScRegionDeep *deep, ScWalkFact value) {
+    if (!value.slot) return;
+    for (const ScWalkFact *p = sc_walk_input(w, base, deep->member, deep->end, true); p; p = p->next) {
+        for (uint32_t id = 0; id < w->caller->origin_count; ++id) {
+            ScRegionView memory = sc_region_memory(w->caller, id);
+            if (p->slot < memory.slot || p->slot - memory.slot >= sc_region_width(memory)) continue;
+            w->changed |= sc_drop_union(w->caller, w->state, w->event, id, p->slot, value.slot, w->diag);
+        }
+    }
+}
+
+static bool sc_walk_gives(const ScBitSet *row, uint32_t bit) {
+    return sc_bitset_test(row, bit) || sc_bitset_test(row, SC_REGION_UNKNOWN);
+}
+
+static ScWalkFact *sc_walk_target(ScDropWalk *w, const ScMirStmt *s, uint32_t arg, uint32_t leaf) {
+    if (arg >= s->call_arg_count) return nullptr;
+    ScRegionView target = sc_region_local_view(w->body, sc_place_local(s->ref_args[arg]));
+    return leaf < sc_region_width(target) ? w->facts[target.slot + leaf] : nullptr;
+}
+
 static void sc_walk_call(ScDropWalk *w, const ScMirStmt *s) {
     ScRegionCheck *body = w->body;
     const ScRegionCheck *callee = sc_region_callee(body->program, s->callee_name);
@@ -63,37 +138,21 @@ static void sc_walk_call(ScDropWalk *w, const ScMirStmt *s) {
     ScRegionView dst = sc_region_local_view(body, s->dst);
     for (uint32_t j = 0; j < summary->input_count; ++j) {
         const ScRegionInput *in = &summary->inputs[j];
-        if (in->arg >= s->call_arg_count) continue;
-        ScRegionView arg = sc_region_local_view(body, sc_place_local(s->ref_args[in->arg]));
-        if (in->leaf >= sc_region_width(arg)) continue;
         uint32_t bit = SC_REGION_NULL + 1 + j;
-        for (ScWalkFact *p = w->facts[arg.slot + in->leaf]; p; p = p->next) {
-            bool select = in->member != SC_LOCAL_NONE;
-            uint32_t count = select && p->slot ? w->caller->origin_count : 1;
-            for (uint32_t id = 0; id < count; ++id) {
-                ScWalkFact value = *p;
-                if (select) {
-                    value.slot = sc_walk_select(w, p, id, in->member);
-                    if (!value.slot) continue;
-                    if (value.depth < 3) value.depth++;
-                }
-                for (uint32_t i = 0; i < summary->return_count && i < sc_region_width(dst); ++i) {
-                    if (sc_bitset_test(&summary->returns[i], bit) ||
-                        sc_bitset_test(&summary->returns[i], SC_REGION_UNKNOWN))
-                        sc_walk_insert(w, dst.slot + i, value.slot, value.depth);
-                }
+        for (ScWalkFact *p = sc_walk_target(w, s, in->arg, in->leaf); p; p = p->next) {
+            for (ScWalkFact *value = sc_walk_input(w, p, in->member, in->end, in->deep); value; value = value->next) {
+                for (uint32_t i = 0; i < summary->return_count && i < sc_region_width(dst); ++i)
+                    if (sc_walk_gives(&summary->returns[i], bit)) sc_walk_insert(w, dst.slot + i, value->slot, value->depth);
                 for (uint32_t o = 0; o < summary->output_count; ++o) {
                     const ScRegionOutput *out = &summary->outputs[o];
-                    if (out->arg >= s->call_arg_count) continue;
-                    ScRegionView target = sc_region_local_view(body, sc_place_local(s->ref_args[out->arg]));
-                    if (out->leaf >= sc_region_width(target)) continue;
-                    for (ScWalkFact *q = w->facts[target.slot + out->leaf]; q; q = q->next) {
-                        for (uint32_t i = 0; i < out->effect_count; ++i) {
-                            const ScBitSet *writes = &summary->effects[out->first_effect + i].writes;
-                            if (sc_bitset_test(writes, bit) || sc_bitset_test(writes, SC_REGION_UNKNOWN))
-                                sc_walk_store(w, q, i, value);
-                        }
-                    }
+                    for (ScWalkFact *q = sc_walk_target(w, s, out->arg, out->leaf); q; q = q->next)
+                        for (uint32_t i = 0; i < out->effect_count; ++i)
+                            if (sc_walk_gives(&summary->effects[out->first_effect + i].writes, bit)) sc_walk_store(w, q, i, *value);
+                }
+                for (uint32_t d = 0; d < summary->deep_count; ++d) {
+                    const ScRegionDeep *deep = &summary->deep[d];
+                    if (!sc_walk_gives(&summary->effects[deep->effect].writes, bit)) continue;
+                    for (ScWalkFact *q = sc_walk_target(w, s, deep->arg, deep->leaf); q; q = q->next) sc_walk_store_below(w, q, deep, *value);
                 }
             }
         }

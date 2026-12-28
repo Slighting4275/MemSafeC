@@ -43,7 +43,8 @@ static bool sc_drop_collect_call(ScRegionCheck *body, ScDropPath **paths, const 
     bool changed = false;
     for (uint32_t j = 0; j < summary->input_count; ++j) {
         const ScRegionInput *in = &summary->inputs[j];
-        if (in->arg >= s->call_arg_count) continue;
+        /* Deeper memory has no such path. The walk follows it. */
+        if (in->arg >= s->call_arg_count || in->deep) continue;
         ScRegionView arg = sc_region_local_view(body, sc_place_local(s->ref_args[in->arg]));
         if (in->leaf >= sc_region_width(arg)) continue;
         uint32_t bit = SC_REGION_NULL + 1 + j;
