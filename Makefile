@@ -34,17 +34,27 @@ $(info Fil-C policy: $(FILCC) $(FILC_ID))
 PREFIX ?= /usr/local
 DESTDIR ?=
 DIST_REV ?= HEAD
+# Respect a supplied epoch. Source archives have no Git metadata and may
+# have been unpacked inside an unrelated checkout.
+ifeq ($(origin SOURCE_DATE_EPOCH),undefined)
+export SOURCE_DATE_EPOCH := $(or $(if $(wildcard .git),$(shell git log -1 --format=%ct 2>/dev/null)),0)
+endif
+
 STD   := -std=c23
-WARN  := -Wall -Wextra -Werror
+WARN  := -Wall -Wextra -Werror -Wdate-time
 BUILD_DIR := build
 SELFHOST_DIR := $(BUILD_DIR)/selfhost
 INC   := -Isrc -Iinclude -I$(SELFHOST_DIR)
 
-# Host sources are relative to the source root. Retain full debug records
-# without baking the worktree's absolute path into DW_AT_comp_dir.
-HOST_DEBUG := -g -fdebug-compilation-dir=.
+# Normalize absolute filenames in debug records and source macros.
+override HOST_MAPS := -ffile-prefix-map="$(CURDIR)"=. -fdebug-prefix-map="$(CURDIR)"=.
+override HOST_MACRO_MAP := -fmacro-prefix-map="$(CURDIR)"=.
+HOST_DEBUG := -g -fdebug-compilation-dir=. $(HOST_MAPS) $(HOST_MACRO_MAP)
 CFLAGS_RELEASE := $(STD) -O2 $(HOST_DEBUG) $(WARN) $(INC) -MMD -MP
 CFLAGS_DEBUG   := $(STD) -O0 $(HOST_DEBUG) -fno-inline $(WARN) $(INC) -MMD -MP
+
+# Fil-C diagnoses preprocessor-only options as unused on .i inputs.
+override CPP_ONLY := -MMD -MP -I% -D% -U% -fmacro-prefix-map=%
 
 OBJ_REL_DIR := $(BUILD_DIR)/obj-release
 OBJ_DBG_DIR := $(BUILD_DIR)/obj-debug
@@ -300,7 +310,7 @@ $(OBJ_REL_DIR)/selfhost/bitset_sc.i: $(SELFHOST_DIR)/bitset_sc.c Makefile
 	$(FILCC) $(CFLAGS_RELEASE) -fwrapv -Istdlib -MF $(@:.i=.d) -MT $@ -E $< -o $@
 
 $(OBJ_REL_DIR)/selfhost/bitset_sc.o: $(OBJ_REL_DIR)/selfhost/bitset_sc.i
-	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -fwrapv -c -o $@ $<
+	$(FILCC) $(filter-out $(CPP_ONLY),$(CFLAGS_RELEASE)) -fwrapv -c -o $@ $<
 
 $(OBJ_DBG_DIR)/selfhost/%.o: $(SELFHOST_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -319,7 +329,7 @@ $(OBJ_REL_DIR)/backend/native_storage.i: src/backend/native_storage.c src/backen
 	$(FILCC) $(filter-out -MMD -MP,$(CFLAGS_RELEASE)) -E -P $< -o $@
 
 $(OBJ_REL_DIR)/backend/native_storage.o: $(OBJ_REL_DIR)/backend/native_storage.i
-	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
+	$(FILCC) $(filter-out $(CPP_ONLY),$(CFLAGS_RELEASE)) -c -o $@ $<
 
 # Preprocess the actual lowering subject and keep its header dependencies.
 $(OBJ_REL_DIR)/backend/lir.i: src/backend/lir.c Makefile
@@ -327,21 +337,21 @@ $(OBJ_REL_DIR)/backend/lir.i: src/backend/lir.c Makefile
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/backend/lir.d -MT $@ -E $< -o $@
 
 $(OBJ_REL_DIR)/backend/lir.o: $(OBJ_REL_DIR)/backend/lir.i
-	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
+	$(FILCC) $(filter-out $(CPP_ONLY),$(CFLAGS_RELEASE)) -c -o $@ $<
 
 $(OBJ_REL_DIR)/check/regionck.i: src/check/regionck.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/check/regionck.d -MT $@ -E $< -o $@
 
 $(OBJ_REL_DIR)/check/regionck.o: $(OBJ_REL_DIR)/check/regionck.i
-	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
+	$(FILCC) $(filter-out $(CPP_ONLY),$(CFLAGS_RELEASE)) -c -o $@ $<
 
 $(OBJ_REL_DIR)/mir/lower.i: src/mir/lower.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/mir/lower.d -MT $@ -E $< -o $@
 
 $(OBJ_REL_DIR)/mir/lower.o: $(OBJ_REL_DIR)/mir/lower.i
-	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
+	$(FILCC) $(filter-out $(CPP_ONLY),$(CFLAGS_RELEASE)) -c -o $@ $<
 
 # These are also the actual release compiler inputs consumed by the cleanup
 # source rules. Keep the preprocessing header dependencies.
@@ -370,7 +380,7 @@ $(OBJ_REL_DIR)/common/span.i $(OBJ_REL_DIR)/common/diag.i $(OBJ_REL_DIR)/front/l
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(@:.i=.d) -MT $@ -E $< -o $@
 
 $(OBJ_REL_DIR)/common/span.o $(OBJ_REL_DIR)/common/diag.o $(OBJ_REL_DIR)/front/lex.o $(OBJ_REL_DIR)/front/pp.o $(OBJ_REL_DIR)/tools/bindgen.o $(OBJ_REL_DIR)/driver/frontend.o $(OBJ_REL_DIR)/common/arena.o $(OBJ_REL_DIR)/sema/checks.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/common/bitset_host.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o $(OBJ_REL_DIR)/sema/ast_query.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
-	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
+	$(FILCC) $(filter-out $(CPP_ONLY),$(CFLAGS_RELEASE)) -c -o $@ $<
 
 # ---------------------------------------------------------------------------
 # Test targets (unit + Fil-C C23 smoke + Fil-C OOB oracle + M1 end-to-end)
@@ -903,11 +913,11 @@ $(TEST_DIR)/arena_lifecycle.c: verification/arena_lifecycle.sc $(BIN_RELEASE)
 	./$(BIN_RELEASE) emit-c --no-review -o $@ $<
 
 $(TEST_DIR)/arena_lifecycle.i: $(TEST_DIR)/arena_lifecycle.c stdlib/arena.h include/safec23.h
-	$(FILCC) $(STD) $(WARN) -O3 -fwrapv -Iinclude -Istdlib -E $< -o $@
+	$(FILCC) $(ARENA_C_FLAGS) $(HOST_MACRO_MAP) -Iinclude -Istdlib -E $< -o $@
 
 # Fil-C 0.687 varies range-check placement in the inlined drain loop.
 # Retain the forward check schedule and the full optimized C23 build.
-ARENA_C_FLAGS := $(STD) $(WARN) -O3 -fwrapv
+ARENA_C_FLAGS := $(STD) $(WARN) $(HOST_MAPS) -O3 -fwrapv
 ARENA_C_CODEGEN := $(ARENA_C_FLAGS) -mllvm -filc-propagate-checks-backward=false
 $(TEST_DIR)/arena_lifecycle.o: $(TEST_DIR)/arena_lifecycle.i Makefile
 	$(FILCC) $(ARENA_C_CODEGEN) -c $< -o $@
@@ -917,7 +927,7 @@ $(TEST_DIR)/arena_lifecycle: $(TEST_DIR)/arena_lifecycle.o
 
 .PHONY: verify-arena-rebuild
 verify-arena-rebuild: $(TEST_DIR)/arena_lifecycle
-	$(FILCC) $(ARENA_C_FLAGS) -Iinclude -Istdlib -E $<.c -o $<.repeat.i
+	$(FILCC) $(ARENA_C_FLAGS) $(HOST_MACRO_MAP) -Iinclude -Istdlib -E $<.c -o $<.repeat.i
 	cmp $<.i $<.repeat.i
 	$(FILCC) $(ARENA_C_CODEGEN) -c $<.repeat.i -o $<.repeat.o
 	cmp $<.o $<.repeat.o
@@ -971,7 +981,7 @@ $(TEST_DIR)/check_translation.i: verification/check_translation.c verification/t
 	$(FILCC) $(filter-out -MMD -MP,$(VERIFY_FLAGS)) -E -P $< -o $@
 
 $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o: $(TEST_DIR)/%.o: $(TEST_DIR)/%.i
-	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(VERIFY_FLAGS)) -c $< -o $@
+	$(FILCC) $(filter-out $(CPP_ONLY),$(VERIFY_FLAGS)) -c $< -o $@
 
 $(TEST_DIR)/check_validator_refinement: verification/check_validator_refinement.c verification/validator_logic.c verification/validator_logic.h
 	@mkdir -p $(dir $@)
@@ -983,7 +993,7 @@ $(TEST_DIR)/translation_values.i: verification/translation_values.c verification
 	$(FILCC) $(filter-out -MMD -MP,$(VERIFY_FLAGS)) -E -P $< -o $@
 
 $(TEST_DIR)/translation_values.o: $(TEST_DIR)/translation_values.i
-	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(VERIFY_FLAGS)) -c $< -o $@
+	$(FILCC) $(filter-out $(CPP_ONLY),$(VERIFY_FLAGS)) -c $< -o $@
 
 $(TEST_DIR)/check_translation_soundness: verification/check_translation_soundness.c verification/soundness_model.h
 	@mkdir -p $(dir $@)
