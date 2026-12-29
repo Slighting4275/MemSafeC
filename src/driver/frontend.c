@@ -92,7 +92,7 @@ static const char *module_id(ScArena *arena, const char *root, char *path) {
 static bool order_library_inputs(ScFrontend *fe, const char **ids) {
     ScFrontendOptions *o = &fe->options;
     ScSpan none = sc_span_make(SC_FILE_NONE, 0, 0);
-    char *root = realpath(slash_path(&fe->arena, o->library_root_dir), nullptr);
+    char *root = realpath(o->library_root_dir ? slash_path(&fe->arena, o->library_root_dir) : "/", nullptr);
     struct stat st;
     if (!root || stat(root, &st) != 0 || !S_ISDIR(st.st_mode)) {
         free(root);
@@ -105,6 +105,10 @@ static bool order_library_inputs(ScFrontend *fe, const char **ids) {
         inputs[i].source = o->sources[i];
         inputs[i].source.path = path;
         inputs[i].id = module_id(&fe->arena, root, path);
+        if (inputs[i].id && !o->library_root_dir) {
+            const char *slash = strrchr(inputs[i].id, '/');
+            if (slash) inputs[i].id = slash + 1;
+        }
         if (!inputs[i].id) {
             free(root);
             sc_report_error(fe->diag.out, "SC0016", "expected a source within --lib-root: %s", path);
@@ -132,7 +136,7 @@ static bool order_library_inputs(ScFrontend *fe, const char **ids) {
 static bool frontend_parse(ScFrontend *fe) {
     const ScFrontendOptions *o = &fe->options;
     const char **ids = nullptr;
-    if (o->emit_library && o->library_root_dir != nullptr && o->source_count > 0) {
+    if (o->emit_library && (o->library_root_dir || o->split_library) && o->source_count > 0) {
         ids = sc_arena_alloc_array(&fe->arena, const char *, o->source_count);
         if (!order_library_inputs(fe, ids)) return false;
     }

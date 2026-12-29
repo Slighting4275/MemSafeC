@@ -15,7 +15,8 @@
  * be written and SC0016 for a program that has a main. fe must have reached
  * SC_STAGE_CHECKED with emit_library enabled, or emission fails with SC0016.
  * An optional export list is read only then, before either output opens.
- * It selects header declarations without changing the checked program. */
+ * It selects header declarations without changing the checked program.
+ * library_split_dir selects staged, content-preserving partition output. */
 [[nodiscard]] bool sc_library_emit(ScFrontend *fe, const ScDriverOptions *options);
 
 #endif /* SC_DRIVER_LIBRARY_H */

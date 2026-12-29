@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "codegen/emit_c23.h"
 #include "sema/ast_query.h"
 #include "sema/checks.h"
@@ -22,7 +23,43 @@ typedef struct ScThreadSpawnSite {
     const ScType *fn_type;
     bool is_scoped;
     size_t id;
+    uint32_t owner;
 } ScThreadSpawnSite;
+
+static const char sc_hidden_visibility[] = "[[gnu::visibility(\"hidden\")]] ";
+static const char sc_default_visibility[] = "[[gnu::visibility(\"default\")]] ";
+
+/* Indexed by emitted symbol, independently of the synthetic declaration's
+ * linkage and tu_id. Temporary cleanup belongs to the function using it. */
+typedef struct ScSplitSymbol {
+    const ScDecl *decl;
+    uint32_t owner;
+    bool generated;
+    bool shared;
+    const char *temporary_name;
+    const char *forward;
+} ScSplitSymbol;
+
+typedef struct ScSplitLiteral {
+    uint32_t owner;
+    bool shared;
+    const char *name;
+} ScSplitLiteral;
+
+typedef struct ScDropAlias {
+    const ScSplitSymbol *symbol;
+    struct ScDropAlias *next;
+} ScDropAlias;
+
+typedef struct ScSplitPlan {
+    ScSplitSymbol *symbols;
+    ScSplitLiteral *literals;
+    const bool *selected;
+    const ScTranslationUnit *tu;
+    size_t *temporary_counts;
+    ScDropAlias **aliases;
+    size_t next_literal, next_spawn;
+} ScSplitPlan;
 
 typedef struct ScEmitter {
     const ScInterner *intern;
@@ -33,6 +70,9 @@ typedef struct ScEmitter {
     bool lvalue_ctx; /* M5c: emitting an assignment target or ++/-- operand */
     bool library; /* opts->library */
     bool static_init;
+    ScSplitPlan *split;
+    uint32_t owner;
+    bool internal_types;
     bool unsequenced; /* C leaves this expression unsequenced with a sibling's */
     const ScType *return_type;
     const ScDecl *flag_params; /* ADR 0004: its flagged parameters get their drop flags at the body's top */
@@ -257,8 +297,30 @@ static size_t sc_bytes_index(const ScEmitter *em, ScSymId text) {
     return i;
 }
 
+static char *sc_split_id(ScArena *arena, const char *prefix, const char *module) {
+    static const char digits[] = "0123456789abcdef";
+    size_t n = strlen(prefix);
+    char *name = sc_arena_alloc_array(arena, char, n + 2 * strlen(module) + 1);
+    memcpy(name, prefix, n);
+    for (const unsigned char *p = (const unsigned char *)module; *p; ++p) {
+        name[n++] = digits[*p >> 4];
+        name[n++] = digits[*p & 15];
+    }
+    return name;
+}
+
 static void sc_register_bytes(ScEmitter *em, ScSymId text) {
-    if (sc_bytes_index(em, text) < em->bytes_count) return;
+    bool seen = sc_bytes_index(em, text) < em->bytes_count;
+    if (em->split) {
+        ScSplitLiteral *literal = &em->split->literals[text];
+        if (!seen) {
+            char prefix[48];
+            snprintf(prefix, sizeof prefix, "_sc_bytes_%zu_", em->split->next_literal++);
+            literal->owner = em->owner;
+            literal->name = sc_split_id(em->sema->arena, prefix, em->split->tu->module_ids[em->owner]);
+        } else if (literal->owner != em->owner) literal->shared = true;
+    }
+    if (seen) return;
     if (em->bytes_count >= em->bytes_cap) {
         size_t cap = em->bytes_cap == 0 ? 8 : em->bytes_cap * 2;
         ScSymId *grown = realloc(em->bytes, cap * sizeof(ScSymId));
@@ -274,12 +336,19 @@ static void sc_emit_bytes_arrays(ScEmitter *em) {
         const char *text = sc_intern_str(em->intern, em->bytes[i]);
         size_t len = sc_intern_len(em->intern, em->bytes[i]);
         /* C has no empty array. One unused byte keeps the slice's pointer valid. */
-        fprintf(em->out, "[[maybe_unused]] static const uint8_t _sc_bytes_%zu[%zu] = { ", i, len > 0 ? len : 1);
+        if (em->split) {
+            const ScSplitLiteral *literal = &em->split->literals[em->bytes[i]];
+            if (literal->owner != em->owner) continue;
+            fprintf(em->out, "%sconst uint8_t %s[%zu] = { ", literal->shared ? sc_hidden_visibility : "[[maybe_unused]] static ",
+                    literal->name, len > 0 ? len : 1);
+        } else {
+            fprintf(em->out, "[[maybe_unused]] static const uint8_t _sc_bytes_%zu[%zu] = { ", i, len > 0 ? len : 1);
+        }
         if (len == 0) fputs("0", em->out);
         for (size_t b = 0; b < len; ++b) fprintf(em->out, "%s0x%02x", b > 0 ? ", " : "", (unsigned)(uint8_t)text[b]);
         fputs(" };\n", em->out);
     }
-    if (em->bytes_count > 0) fputc('\n', em->out);
+    if (!em->split && em->bytes_count > 0) fputc('\n', em->out);
 }
 
 static void sc_emit_bytes_slice(ScEmitter *em, const ScExpr *e) {
@@ -287,7 +356,12 @@ static void sc_emit_bytes_slice(ScEmitter *em, const ScExpr *e) {
     if (index == em->bytes_count) abort(); /* sc_collect_unit visits every emitted expression. */
     char name[128];
     sc_format_slice_name(em->intern, e->ty, name, sizeof(name));
-    fprintf(em->out, "((%s){ .ptr = _sc_bytes_%zu, .len = %zu })", name, index, sc_intern_len(em->intern, e->str_sym));
+    if (em->split) {
+        fprintf(em->out, "((%s){ .ptr = %s, .len = %zu })", name, em->split->literals[e->str_sym].name,
+                sc_intern_len(em->intern, e->str_sym));
+    } else {
+        fprintf(em->out, "((%s){ .ptr = _sc_bytes_%zu, .len = %zu })", name, index, sc_intern_len(em->intern, e->str_sym));
+    }
 }
 
 static void sc_collect_slices_expr(ScEmitter *em, const ScExpr *e) {
@@ -473,6 +547,55 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
             fputs("void", em->out);
             if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
             break;
+    }
+}
+
+/* Observe actual references, including partial moves and exit plans, while
+ * rendering. Only a resolved checked private destructor needs a bridge. */
+static const char *sc_split_reference(ScEmitter *em, ScSymId id) {
+    const char *name = sc_intern_str(em->intern, id);
+    ScSplitSymbol *sym = &em->split->symbols[id];
+    if (!sym->decl) return name;
+    if (sym->owner == UINT32_MAX) {
+        sym->owner = em->owner;
+        /* The checker's program-wide ordinal is not a stable private name
+         * when a preceding module gains an unrelated temporary. */
+        char local[48];
+        snprintf(local, sizeof local, "_sc_drop_temporary_%zu", em->split->temporary_counts[em->owner]++);
+        sym->temporary_name = sc_arena_strdup(em->sema->arena, local);
+    }
+    if (sym->temporary_name) return sym->temporary_name;
+    if (sym->owner == em->owner) return name;
+    sym->shared = true;
+    if (sym->generated) return name;
+    if (!sym->forward) {
+        size_t n = sizeof "_sc_forward_" + strlen(name);
+        char *forward = sc_arena_alloc_array(em->sema->arena, char, n);
+        snprintf(forward, n, "_sc_forward_%s", name);
+        sym->forward = forward;
+    }
+    return sym->forward;
+}
+
+/* A short drop is not a call expression. Keep the checked exit plan and
+ * its lowering intact. Import its mangled private name only in TUs that
+ * need it. Canonical mangling already rejects source identifier collisions. */
+static void sc_split_import_drops(ScEmitter *em, const ScExitPlan *exit) {
+    for (uint32_t i = 0; i < exit->count; ++i) {
+        const ScExitAction *action = &exit->actions[i];
+        if (action->kind != SC_EXIT_DROP) continue;
+        ScDropPlan drop = sc_exit_drop_plan(action);
+        if (drop.destructor == SC_SYM_NONE) continue;
+        ScSplitSymbol *sym = &em->split->symbols[drop.destructor];
+        if (!sym->decl || sym->owner == em->owner) continue;
+        ScDropAlias **list = &em->split->aliases[em->owner];
+        ScDropAlias *entry = *list;
+        while (entry && entry->symbol != sym) entry = entry->next;
+        if (entry) continue;
+        (void)sc_split_reference(em, drop.destructor);
+        entry = sc_arena_alloc(em->sema->arena, ScDropAlias);
+        *entry = (ScDropAlias){ sym, *list };
+        *list = entry;
     }
 }
 
@@ -1485,7 +1608,10 @@ static void sc_emit_expr_kind(ScEmitter *em, const ScExpr *e, bool is_move_pos, 
                 sc_emit_sequenced_call(em, e);
                 break;
             }
-            sc_emit_expr(em, e->call.callee, false, nullptr);
+            const ScExpr *callee = e->call.callee;
+            if (em->split && callee->kind == SC_EXPR_IDENT && em->split->symbols[callee->ident].decl)
+                fputs(sc_split_reference(em, callee->ident), em->out);
+            else sc_emit_expr(em, callee, false, nullptr);
             fputc('(', em->out);
             for (size_t i = 0; i < e->call.arg_count; ++i) {
                 if (i > 0) fputs(", ", em->out);
@@ -1704,6 +1830,7 @@ static void sc_emit_expr_kind(ScEmitter *em, const ScExpr *e, bool is_move_pos, 
 
 static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
     if (s == nullptr) return;
+    if (em->split) sc_split_import_drops(em, &s->exit);
     switch (s->kind) {
         case SC_STMT_BLOCK: {
             sc_indent(em);
@@ -1968,10 +2095,16 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
 static void sc_emit_function(ScEmitter *em, const ScDecl *d, bool prototype_only) {
     FILE *out = em->out;
     bool with_body = d->func.body != nullptr && !prototype_only;
-    if (d->func.is_static && em->library) fputs("[[maybe_unused]] ", out);
-    if (d->func.is_static) fputs("static ", out);
+    const ScSplitSymbol *symbol = em->split ? &em->split->symbols[sc_decl_emitted_name(d)] : nullptr;
+    bool generated = symbol && symbol->generated;
+    if (!generated && d->func.is_static && em->library) fputs("[[maybe_unused]] ", out);
+    if (!generated && d->func.is_static) fputs("static ", out);
+    if (em->split && !generated && !d->func.is_static && d->func.body)
+        fputs(em->split->selected[d->name] ? sc_default_visibility : sc_hidden_visibility, out);
     if (d->func.is_extern || d->func.is_filc_extern) fputs("extern ", out);
-    sc_emit_return_type(em, d->func.resolved_ret_type, sc_intern_str(em->intern, sc_decl_emitted_name(d)));
+    const char *name = symbol && symbol->temporary_name ? symbol->temporary_name
+                                                       : sc_intern_str(em->intern, sc_decl_emitted_name(d));
+    sc_emit_return_type(em, d->func.resolved_ret_type, name);
     fputc('(', out);
     if (d->func.param_count == 0 && !d->func.is_variadic) {
         fputs("void", out);
@@ -2038,7 +2171,8 @@ static void sc_register_spawn(ScEmitter *em, const ScExpr *e, bool is_scoped) {
         .call = e,
         .fn_type = ft,
         .is_scoped = is_scoped,
-        .id = id,
+        .id = em->split ? em->split->next_spawn++ : id,
+        .owner = em->owner,
     };
 }
 
@@ -2255,6 +2389,10 @@ static bool sc_collect_unit(ScEmitter *em, const ScTranslationUnit *tu) {
     }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         const ScDecl *d = tu->decls[i];
+        if (em->split && d->tu_id != em->owner) {
+            em->owner = d->tu_id;
+            em->split->next_literal = em->split->next_spawn = 0;
+        }
         if (d->kind == SC_DECL_FUNC) {
             sc_register_slice(em, d->func.resolved_ret_type);
             uses_sync |= sc_type_uses_sync(d->func.resolved_ret_type);
@@ -2419,7 +2557,7 @@ static void sc_emit_slice_defs(ScEmitter *em, const ScReachedTypes *only, size_t
     bool any_slice = false;
     for (size_t i = 0; i < em->slice_count; ++i) {
         if (em->slices[i].records_before != records) continue;
-        if (only != nullptr && !sc_reaches_slice(only, &em->slices[i])) continue;
+        if (only != nullptr && sc_reaches_slice(only, &em->slices[i]) == em->internal_types) continue;
         sc_emit_slice_def(em, &em->slices[i]);
         any_slice = true;
     }
@@ -2431,20 +2569,39 @@ static void sc_emit_slice_defs(ScEmitter *em, const ScReachedTypes *only, size_t
 static void sc_emit_unit_types(ScEmitter *em, const ScReachedTypes *only) {
     const ScSemaContext *sema = em->sema;
     for (size_t i = 0; i < sema->enum_count; ++i) {
-        if (only == nullptr || sc_reaches_enum(only, sema->enums[i])) sc_emit_enum_def(em, sema->enums[i]);
+        if (!only || sc_reaches_enum(only, sema->enums[i]) != em->internal_types) sc_emit_enum_def(em, sema->enums[i]);
     }
 
     for (size_t i = 0; i < sema->struct_count; ++i) {
         const ScStructInfo *si = sema->structs[i];
-        if (si->completion_order != 0 && (only == nullptr || sc_reaches_record(only, si))) sc_emit_record_forward(em, si);
+        if ((si->completion_order != 0 || (em->split && !si->is_runtime_builtin)) &&
+            (!only || sc_reaches_record(only, si) != em->internal_types)) sc_emit_record_forward(em, si);
     }
 
     sc_emit_slice_defs(em, only, 0);
     for (size_t i = 0; i < sema->struct_count; ++i) {
         const ScStructInfo *si = sema->structs[i];
-        if (si->value_nesting_depth != 0 && (only == nullptr || sc_reaches_record(only, si))) sc_emit_record_def(em, si);
+        if (si->value_nesting_depth != 0 && (!only || sc_reaches_record(only, si) != em->internal_types))
+            sc_emit_record_def(em, si);
         sc_emit_slice_defs(em, only, i + 1);
     }
+}
+
+static void sc_emit_global(ScEmitter *em, const ScDecl *d, bool declaration) {
+    FILE *out = em->out;
+    if (d->global.is_static) fputs("[[maybe_unused]] static ", out);
+    else if (em->split) fputs(sc_hidden_visibility, out);
+    if (declaration) fputs("extern ", out);
+    if (d->global.is_thread_local) fputs("thread_local ", out);
+    if (d->global.is_atomic) fputs("_Atomic ", out);
+    sc_emit_type(em, d->global.resolved_type, sc_intern_str(em->intern, sc_decl_emitted_name(d)), false);
+    if (!declaration && d->global.init) {
+        fputs(" = ", out);
+        em->static_init = true;
+        sc_emit_expr(em, d->global.init, false, d->global.resolved_type);
+        em->static_init = false;
+    }
+    fputs(";\n\n", out);
 }
 
 bool sc_emit_c23(const ScInterner *intern,
@@ -2500,17 +2657,7 @@ bool sc_emit_c23(const ScInterner *intern,
     for (size_t i = 0; i < tu->decl_count; ++i) {
         const ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_GLOBAL) {
-            if (d->global.is_static) fputs("[[maybe_unused]] static ", out);
-            if (d->global.is_thread_local) fputs("thread_local ", out);
-            if (d->global.is_atomic) fputs("_Atomic ", out);
-            sc_emit_type(&em, d->global.resolved_type, sc_intern_str(intern, sc_decl_emitted_name(d)), false);
-            if (d->global.init != nullptr) {
-                fputs(" = ", out);
-                em.static_init = true;
-                sc_emit_expr(&em, d->global.init, false, d->global.resolved_type);
-                em.static_init = false;
-            }
-            fputs(";\n\n", out);
+            sc_emit_global(&em, d, false);
         } else if (d->kind == SC_DECL_FUNC) {
             sc_emit_function(&em, d, false);
         }
@@ -2672,4 +2819,224 @@ bool sc_emit_filc_bridge_header(const ScFilcBridgeAbi *abi, uint32_t package, FI
     free(types.enums);
     free(em.slices);
     return ferror(out) == 0;
+}
+
+/* Split libraries retain the single checked program. Buffer bodies before
+ * choosing linkage so that even a late edge in a cycle updates both the
+ * prototype and the definition. No traversal of a second, approximate AST. */
+typedef struct ScSplitBody {
+    char *data;
+    size_t size;
+} ScSplitBody;
+
+static bool sc_split_render(ScEmitter *em, ScSplitBody *body, const ScDecl *d, uint32_t owner) {
+    em->owner = owner;
+    em->out = open_memstream(&body->data, &body->size);
+    if (!em->out) return false;
+    sc_emit_function(em, d, false);
+    bool ok = !ferror(em->out) && fflush(em->out) == 0;
+    return fclose(em->out) == 0 && ok;
+}
+
+static bool sc_split_bodies(ScEmitter *em, ScSplitBody *bodies, ScSplitBody *glue) {
+    const ScTranslationUnit *tu = em->split->tu;
+    const ScSemaContext *sema = em->sema;
+    ScSplitSymbol *symbols = em->split->symbols;
+    for (size_t i = 0; i < sema->glue_count; ++i) {
+        const ScDropGlue *g = &sema->glue[i];
+        const ScDecl *d = g->with_frees;
+        /* The canonical sort precedes tag merging, so the retained complete
+         * record is the lexicographically first defining module. */
+        bool whole = g->record->glue_name == d->name;
+        symbols[d->name] = (ScSplitSymbol){ .decl = d, .generated = true,
+            .owner = whole ? g->record->decl_tu_id : UINT32_MAX };
+    }
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (d->kind != SC_DECL_FUNC || !d->func.is_static || !d->func.body) continue;
+        ScSymId id = sc_decl_emitted_name(d);
+        for (size_t j = 0; j < sema->struct_count; ++j) {
+            const ScStructInfo *r = sema->structs[j];
+            if (r->drop_fn == id || r->drop_ptr_fn == id)
+                symbols[id] = (ScSplitSymbol){ .decl = d, .owner = d->tu_id };
+        }
+    }
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (d->kind == SC_DECL_FUNC && d->func.body && !sc_split_render(em, &bodies[i], d, d->tu_id)) return false;
+    }
+    for (size_t i = 0; i < sema->glue_count; ++i) {
+        const ScDecl *d = sema->glue[i].with_frees;
+        uint32_t owner = symbols[d->name].owner;
+        if (owner >= tu->tu_count || !sc_split_render(em, &glue[i], d, owner)) return false;
+    }
+    return true;
+}
+
+static void sc_split_forward(ScEmitter *em, const ScSplitSymbol *sym, bool prototype) {
+    /* A private drop has already passed the checked, single-pointer, void
+     * destructor contract. Retain that exact parameter type at the boundary. */
+    fprintf(em->out, "%svoid %s(", sc_hidden_visibility, sym->forward);
+    sc_emit_type(em, sym->decl->func.params[0].resolved_type, "_sc_arg", true);
+    if (prototype) fputs(");\n", em->out);
+    else fprintf(em->out, ") { %s(_sc_arg); }\n", sc_intern_str(em->intern, sc_decl_emitted_name(sym->decl)));
+}
+
+static void sc_split_types(ScEmitter *em, const ScReachedTypes *public, bool sync) {
+    FILE *out = em->out;
+    fputs("#ifndef SC_SELFHOST_TYPES_H\n#define SC_SELFHOST_TYPES_H\n", out);
+    if (sync)
+        fputs("#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE) && !defined(_XOPEN_SOURCE) && !defined(_GNU_SOURCE)\n"
+              "#define _POSIX_C_SOURCE 200809L\n#endif\n", out);
+    fputs("#include \"safec23.h\"\n#include <stddef.h>\n#include <stdint.h>\n", out);
+    for (size_t i = 0; i < public->record_count; ++i) {
+        if (public->records[i].info->is_runtime_builtin) {
+            fputs("#include \"sync.h\"\n", out);
+            break;
+        }
+    }
+    sc_emit_unit_types(em, public);
+    for (size_t i = 0; i < public->record_count; ++i) {
+        const ScStructInfo *r = public->records[i].info;
+        if (!r->value_nesting_depth || r->is_runtime_builtin || r->is_packed) continue;
+        const char *name = sc_intern_str(em->intern, r->name);
+        fprintf(out, "static_assert(sizeof(struct %s) == %llu && alignof(struct %s) == %u);\n",
+                name, (unsigned long long)r->byte_size, name, (unsigned)r->byte_align);
+        for (size_t j = 0; j < r->field_count; ++j) {
+            const ScStructField *f = &r->fields[j];
+            if (!f->is_bitfield && f->name != SC_SYM_NONE)
+                fprintf(out, "static_assert(offsetof(struct %s, %s) == %llu);\n", name,
+                        sc_intern_str(em->intern, f->name), (unsigned long long)f->byte_offset);
+        }
+    }
+    for (size_t i = 0; i < public->em->slice_count; ++i) {
+        const char *name = public->em->slices[i].name;
+        fprintf(out, "static_assert(sizeof(%s) == %u && alignof(%s) == %u && offsetof(%s, len) == %u);\n",
+                name, 2 * em->sema->target->ptr_size, name, em->sema->target->ptr_align, name, em->sema->target->ptr_size);
+    }
+    fputs("#endif\n", out);
+}
+
+static void sc_split_headers(ScEmitter *em, const ScReachedTypes *public, bool sync, FILE *internal,
+                             const ScLibraryPartition *modules) {
+    const ScTranslationUnit *tu = em->split->tu;
+    const bool *selected = em->split->selected;
+    sc_split_types(em, public, sync);
+    fputs("#ifndef SC_SELFHOST_INTERNAL_H\n#define SC_SELFHOST_INTERNAL_H\n", internal);
+    for (uint32_t m = 0; m < tu->tu_count; ++m) {
+        fprintf(internal, "#include \"%s\"\n", modules[m].header_name);
+        em->out = modules[m].header;
+        const char *guard = sc_split_id(em->sema->arena, "SC_SELFHOST_MODULE_", tu->module_ids[m]);
+        fprintf(em->out, "#ifndef %s\n#define %s\n#include \"selfhost_types.h\"\n", guard, guard);
+        for (size_t i = 0; i < tu->decl_count; ++i) {
+            const ScDecl *d = tu->decls[i];
+            if (d->tu_id == m && sc_library_exports(d, selected)) sc_emit_function(em, d, true);
+        }
+        fputs("#endif\n", em->out);
+    }
+    em->out = internal;
+    fputs("#include \"arena.h\"\n#include <math.h>\n", internal);
+    if (sync) fputs("#include \"sync.h\"\n", internal);
+    em->internal_types = true;
+    sc_emit_unit_types(em, public);
+    em->internal_types = false;
+    for (size_t i = 0; i < em->bytes_count; ++i) {
+        const ScSplitLiteral *lit = &em->split->literals[em->bytes[i]];
+        if (lit->shared) fprintf(internal, "%sextern const uint8_t %s[];\n", sc_hidden_visibility, lit->name);
+    }
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (d->kind == SC_DECL_GLOBAL && !d->global.is_static) sc_emit_global(em, d, true);
+        if (d->kind != SC_DECL_FUNC) continue;
+        if (d->func.is_static) {
+            const ScSplitSymbol *sym = &em->split->symbols[sc_decl_emitted_name(d)];
+            if (sym->forward && d == sym->decl) sc_split_forward(em, sym, true);
+        } else if (!selected[d->name] && (d->func.body || !d->func.resolved_signature->func.has_body)) {
+            sc_emit_function(em, d, true);
+        }
+    }
+    for (size_t i = 0; i < em->sema->glue_count; ++i) {
+        const ScDecl *d = em->sema->glue[i].with_frees;
+        if (!em->split->symbols[d->name].shared) continue;
+        fputs(sc_hidden_visibility, internal);
+        sc_emit_function(em, d, true);
+    }
+    fputs("#endif\n", internal);
+}
+
+static void sc_split_source(ScEmitter *em, const ScSplitBody *bodies, const ScSplitBody *glue) {
+    const ScTranslationUnit *tu = em->split->tu;
+    FILE *out = em->out;
+    fputs("#include \"selfhost_internal.h\"\n", out);
+    for (ScDropAlias *a = em->split->aliases[em->owner]; a; a = a->next) {
+        const ScDecl *d = a->symbol->decl;
+        fprintf(out, "#define %s %s\n", sc_intern_str(em->intern, sc_decl_emitted_name(d)), a->symbol->forward);
+    }
+    sc_emit_bytes_arrays(em);
+    for (size_t i = 0; i < em->sema->glue_count; ++i) {
+        const ScDecl *d = em->sema->glue[i].with_frees;
+        const ScSplitSymbol *sym = &em->split->symbols[d->name];
+        if (sym->owner == em->owner && !sym->shared) {
+            fputs("[[maybe_unused]] static ", out);
+            sc_emit_function(em, d, true);
+        }
+    }
+    for (size_t i = 0; i < em->spawn_count; ++i)
+        if (em->spawns[i].owner == em->owner) sc_emit_thread_trampoline(em, &em->spawns[i]);
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (d->tu_id != em->owner) continue;
+        if (d->kind == SC_DECL_GLOBAL) sc_emit_global(em, d, false);
+        if (d->kind != SC_DECL_FUNC) continue;
+        if (d->func.body) {
+            fwrite(bodies[i].data, 1, bodies[i].size, out);
+            const ScSplitSymbol *sym = &em->split->symbols[sc_decl_emitted_name(d)];
+            if (sym->forward) sc_split_forward(em, sym, false);
+        } else if (d->func.is_static) sc_emit_function(em, d, true);
+    }
+    for (size_t i = 0; i < em->sema->glue_count; ++i) {
+        const ScDecl *d = em->sema->glue[i].with_frees;
+        const ScSplitSymbol *sym = &em->split->symbols[d->name];
+        if (sym->owner != em->owner) continue;
+        fputs(sym->shared ? sc_hidden_visibility : "[[maybe_unused]] static ", out);
+        fwrite(glue[i].data, 1, glue[i].size, out);
+    }
+}
+
+bool sc_emit_library_split(const ScSemaContext *sema, const ScTranslationUnit *tu, const ScEmitOptions *opts,
+                           const bool *selected, FILE *types, FILE *internal, const ScLibraryPartition *modules) {
+    size_t count = (size_t)sema->intern->count + 1;
+    ScSplitPlan split = {
+        .tu = tu, .selected = selected,
+        .temporary_counts = sc_arena_alloc_array(sema->arena, size_t, tu->tu_count),
+        .aliases = sc_arena_alloc_array(sema->arena, ScDropAlias *, tu->tu_count),
+        .symbols = sc_arena_alloc_array(sema->arena, ScSplitSymbol, count),
+        .literals = sc_arena_alloc_array(sema->arena, ScSplitLiteral, count),
+    };
+    ScEmitter em = { .intern = sema->intern, .sema = sema, .opts = opts, .library = true, .split = &split };
+    bool sync = sc_collect_unit(&em, tu);
+    ScEmitter reached = { .intern = sema->intern, .sema = sema };
+    ScReachedTypes public = { .em = &reached };
+    sc_library_types(&public, tu, selected);
+    ScSplitBody *bodies = sc_arena_alloc_array(sema->arena, ScSplitBody, tu->decl_count);
+    ScSplitBody *glue = sc_arena_alloc_array(sema->arena, ScSplitBody, sema->glue_count);
+    bool ok = sc_split_bodies(&em, bodies, glue);
+    if (ok) {
+        em.out = types;
+        sc_split_headers(&em, &public, sync, internal, modules);
+        for (uint32_t m = 0; m < tu->tu_count; ++m) {
+            em.out = modules[m].source;
+            em.owner = m;
+            sc_split_source(&em, bodies, glue);
+        }
+    }
+    for (size_t i = 0; i < tu->decl_count; ++i) free(bodies[i].data);
+    for (size_t i = 0; i < sema->glue_count; ++i) free(glue[i].data);
+    free(public.records);
+    free(public.enums);
+    free(reached.slices);
+    free(em.spawns);
+    free(em.bytes);
+    free(em.slices);
+    return ok;
 }

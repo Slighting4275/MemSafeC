@@ -63,6 +63,7 @@ typedef struct ScFrontendOptions {
     bool werror;
     bool emit_library; /* Public functions must justify their outlives relationships. */
     const char *library_root_dir; /* Optional root for canonical library module IDs. */
+    bool split_library; /* Without an explicit root, use unique resolved basenames. */
     uint32_t recursion_limit; /* 0: SC_DEFAULT_RECURSION_LIMIT. */
 } ScFrontendOptions;
 

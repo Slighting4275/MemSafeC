@@ -26,6 +26,7 @@
 #include "pkg/semver.h"
 #include "pkg/toml.h"
 #include "selfhost_bitset.h"
+#include "selfhost_contract_cases.h"
 #include "selfhost_index.h"
 #include "selfhost_intern.h"
 #include "selfhost_lex.h"
@@ -37,6 +38,7 @@
 #include "test_process.h"
 #include "toml_sc.h" /* For enum TmStatus. */
 
+#include <fcntl.h>
 #include <glob.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -2115,20 +2117,22 @@ static void test_export_contract(const Setup *s) {
 }
 
 static void test_library_options(const Setup *s) {
-    static const char *const bad[][3] = {
+    static const char *const bad[][4] = {
         { "--lib-root=" }, { "--lib-exports=" }, { "--lib-root" }, { "--lib-exports" },
         { "--lib-root=.", "--lib-root=." }, { "--lib-exports=x", "--lib-exports=y" },
-        { "--lib-root==." }, { "--lib-exports=--lib" }, { "--lib-split=x" },
+        { "--lib-root==." }, { "--lib-exports=--lib" }, { "--lib-split=" }, { "--lib-split" },
+        { "--lib-split==x" }, { "--lib-split=--lib" }, { "--lib-split=x", "--lib-split=y" },
+        { "--lib-split=x", "--lib-header=y" }, { "-o", "y", "--lib-split=x" },
     };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i) {
         Result r = run_command((const char *const[]){ s->compiler, "emit-c", "--lib", ARENA_SOURCE,
-                                                      bad[i][0], bad[i][1], nullptr });
+                                                      bad[i][0], bad[i][1], bad[i][2], nullptr });
         REQUIRE(r.status == 2);
         free_result(r);
     }
-    const char *options[] = { "--lib-root=.", "--lib-exports=x" };
+    const char *options[] = { "--lib-root=.", "--lib-exports=x", "--lib-split=x" };
     const char *commands[] = { "check", "emit-c", "build" };
-    for (size_t i = 0; i < 2; ++i) {
+    for (size_t i = 0; i < sizeof options / sizeof *options; ++i) {
         for (size_t j = 0; j < 3; ++j) {
             Result r = run_command((const char *const[]){ s->compiler, commands[j], options[i], ARENA_SOURCE, nullptr });
             REQUIRE(r.status == 2);
@@ -2460,6 +2464,460 @@ static void test_byte_literal_library(const Setup *s) {
     puts("PASS byte-string library units: static literals returned to C, two linked units, both stages alike");
 }
 
+#define STRICT_C FILCC, "-std=c23", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib"
+
+static const char *const split_files[] = {
+    "selfhost_types.h", "selfhost_internal.h", "arena_sc.h", "intern_sc.h", "arena_sc.c", "intern_sc.c"
+};
+static constexpr size_t SPLIT_FILES = sizeof split_files / sizeof *split_files;
+
+static TestPath split_option(const char *prefix, const char *path) {
+    TestPath opt;
+    int n = snprintf(opt.text, sizeof opt.text, "%s%s", prefix, path);
+    REQUIRE(n > 0 && (size_t)n < sizeof opt.text);
+    return opt;
+}
+
+static void same_split_tree(const TestDir *a, const TestDir *b) {
+    for (size_t i = 0; i < SPLIT_FILES; ++i) {
+        Blob x = read_file(test_path(a, split_files[i]).text), y = read_file(test_path(b, split_files[i]).text);
+        REQUIRE(x.size && same_blob(x, y));
+        free(x.data);
+        free(y.data);
+    }
+}
+
+static void split_matrix(const Setup *s, const TestDir *dir, bool filtered) {
+    char text[512];
+    for (size_t i = 0; i < 4; ++i) {
+        snprintf(text, sizeof text, "#include \"%s\"\n", split_files[i]);
+        check_program(s, dir->path, text, nullptr);
+        for (size_t j = 0; j < 4; ++j) {
+            snprintf(text, sizeof text, "#include \"%s\"\n#include \"%s\"\n", split_files[i], split_files[j]);
+            check_program(s, dir->path, text, nullptr);
+        }
+    }
+    for (size_t reverse = 0; reverse < 2; ++reverse) {
+        size_t offset = 0;
+        for (size_t i = 0; i < 4; ++i)
+            offset += snprintf(text + offset, sizeof text - offset, "#include \"%s\"\n", split_files[reverse ? 3-i : i]);
+        check_program(s, dir->path, text, nullptr);
+    }
+    if (filtered) check_program(s, dir->path,
+        "#include \"selfhost_types.h\"\n#include \"arena_sc.h\"\n#include \"intern_sc.h\"\n"
+        "void probe(void) { (void)&arena_append; }\n", "undeclared identifier 'arena_append'");
+    puts("PASS split headers: four standalone, four doubled, twelve ordered pairs and both full orders");
+}
+
+static void compile_partition(const char *source, const char *object) {
+    require_success((const char *const[]){ STRICT_C, "-fPIC", "-fvisibility=hidden", "-c", source, "-o", object, nullptr });
+}
+
+static void run_intern_consumer(const char *exe, const char *input, Blob reference) {
+    Blob got = command_output((const char *const[]){ exe, input, nullptr });
+    REQUIRE(same_blob(got, reference));
+    free(got.data);
+}
+
+/* Discover actual strong text definitions in the owning object. The map
+ * contains only exact spellings, never a pattern for signature aliases. */
+static void split_visibility(const TestDir *dir, const char *arena, const char *intern, const char *consumer,
+                             const char *input, Blob reference) {
+    TestPath map = test_path(dir, "exports.map"), so = test_path(dir, "libchecked.so"), exe = test_path(dir, "dynamic");
+    TestPath script = split_option("-Wl,--version-script=", map.text);
+    Blob symbols = command_output((const char *const[]){ "nm", "-P", "-g", "--defined-only", intern, nullptr });
+    FILE *file = fopen(map.text, "w");
+    REQUIRE(file);
+    fputs("{ global:\n", file);
+    const char *allowed[32];
+    size_t count = 0;
+    char *next = nullptr;
+    for (char *line = strtok_r(symbols.data, "\n", &next); line; line = strtok_r(nullptr, "\n", &next)) {
+        char *end = strchr(line, ' ');
+        REQUIRE(end);
+        if (end[1] != 'T') continue;
+        *end = 0;
+        if (strlen(line) < 7 || strcmp(end - 7, "_intern") != 0) continue;
+        REQUIRE(count < sizeof allowed / sizeof *allowed && !strpbrk(line, "*?[];\""));
+        allowed[count++] = line;
+        fprintf(file, "  \"%s\";\n", line);
+    }
+    REQUIRE(count > 1);
+    fputs("local: *; };\n", file);
+    REQUIRE(fclose(file) == 0);
+    require_success((const char *const[]){ STRICT_C, "-shared", arena, intern, script.text, "-o", so.text, nullptr });
+    Blob dyn = command_output((const char *const[]){ "nm", "-D", "-P", "--defined-only", so.text, nullptr });
+    Blob elf = command_output((const char *const[]){ "readelf", "--dyn-syms", "-W", so.text, nullptr });
+    Blob all = command_output((const char *const[]){ "nm", "--defined-only", so.text, nullptr });
+    REQUIRE(strstr(all.data, "_arena_append") && !strstr(elf.data, "arena_append"));
+    size_t found = 0;
+    for (char *line = strtok_r(dyn.data, "\n", &next); line; line = strtok_r(nullptr, "\n", &next)) {
+        char *end = strchr(line, ' ');
+        REQUIRE(end && end[1] == 'T');
+        *end = 0;
+        size_t i = 0;
+        while (i < count && (!allowed[i] || strcmp(allowed[i], line))) ++i;
+        REQUIRE(i < count && strstr(elf.data, line));
+        allowed[i] = nullptr;
+        ++found;
+    }
+    REQUIRE(found == count);
+    require_success((const char *const[]){ STRICT_C, consumer, split_option("-L", dir->path).text, "-lchecked",
+                                           "-Wl,-rpath,$ORIGIN", "-o", exe.text, nullptr });
+    run_intern_consumer(exe.text, input, reference);
+    printf("PASS split ELF: %zu exact public aliases, zero helpers, dynamic consumer ran\n", count);
+    free(symbols.data);
+    free(dyn.data);
+    free(elf.data);
+    free(all.data);
+}
+
+static void split_differential(const Setup *s, const TestDir *dir, const char *exports) {
+    static const char consumer[] =
+        "#include \"intern_sc.h\"\n#include <stdio.h>\n"
+        "int main(int argc, char **argv) {\n"
+        "    FILE *f = argc == 2 ? fopen(argv[1], \"rb\") : nullptr;\n"
+        "    if (!f) return 1;\n"
+        "    uint8_t bytes[1024] = {}, key[256]; size_t ends[128], count = 0, used = 0;\n"
+        "    for (int n; (n = fgetc(f)) != EOF;) {\n"
+        "        if (fread(key, 1, (size_t)n, f) != (size_t)n) return 2;\n"
+        "        struct ArenaResult r = intern((sc_slice_uint8_t){bytes, sizeof bytes}, &used,\n"
+        "            (sc_slice_size_t){ends,128}, &count, (sc_slice_c_uint8_t){key,(size_t)n});\n"
+        "        if (r.status != ARENA_OK || !r.id || r.id > count || r.used != used ||\n"
+        "            r.offset + n + 1 != ends[r.id-1] || ends[r.id-1] > used) return 3;\n"
+        "        printf(\"%zu %zu %d\", r.id, count, n);\n"
+        "        for (int j=0; j<=n; ++j) printf(\" %u\", (unsigned)bytes[r.offset+j]);\n"
+        "        putchar('\\n');\n"
+        "    }\n"
+        "    return ferror(f) || fclose(f);\n}\n";
+    TestDir unified = make_test_dir("unified"), work = make_test_dir("consumer");
+    TestPath source = test_path(&work, "consumer.c"), object = test_path(&work, "consumer.o");
+    TestPath unit = test_path(&unified, "unified.c"), header = test_path(&unified, "intern_sc.h");
+    TestPath exe = test_path(&work, "consumer"), input = test_path(&work, "queries");
+    TestPath a = test_path(&work, "arena.o"), b = test_path(&work, "intern.o");
+    write_file(source.text, consumer);
+    Blob expected = {};
+    FILE *queries = fopen(input.text, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries && answers && selfhost_intern_cases(queries, answers) == 136);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+    require_success((const char *const[]){ s->compiler, "emit-c", "--lib", "--lib-root=tests/selfhost",
+        "-o", unit.text, split_option("--lib-header=", header.text).text, ARENA_SOURCE, INTERN_SOURCE, exports, nullptr });
+    require_success((const char *const[]){ STRICT_C, "-I", unified.path, source.text, unit.text, "-o", exe.text, nullptr });
+    run_intern_consumer(exe.text, input.text, expected);
+    compile_partition(test_path(dir, "arena_sc.c").text, a.text);
+    compile_partition(test_path(dir, "intern_sc.c").text, b.text);
+    require_success((const char *const[]){ STRICT_C, "-I", dir->path, "-c", source.text, "-o", object.text, nullptr });
+    require_success((const char *const[]){ STRICT_C, object.text, a.text, b.text, "-o", exe.text, nullptr });
+    run_intern_consumer(exe.text, input.text, expected);
+    if (exports) split_visibility(&work, a.text, b.text, object.text, input.text, expected);
+    printf("PASS split interner: unified and split match all 136 C operations (%s)\n", exports ? "filtered" : "default");
+    free(expected.data);
+    remove_test_dir(&work);
+    remove_test_dir(&unified);
+}
+
+static void test_split_fixed_point(const Setup *s) {
+    TestDir copy = make_test_dir("copy");
+    TestPath list = test_path(&copy, "exports"), opt = split_option("--lib-exports=", list.text);
+    write_file(list.text, "intern\n");
+    const char *names[] = { "arena.sc", "intern.sc", "arena_api.h" };
+    for (size_t i = 0; i < 3; ++i) {
+        char path[PATH_SIZE];
+        path_in(path, "tests/selfhost", names[i]);
+        Blob source = read_file(path);
+        write_file(test_path(&copy, names[i]).text, source.data);
+        free(source.data);
+    }
+    for (size_t filtered = 0; filtered < 2; ++filtered) {
+        const char *exports = filtered ? opt.text : nullptr;
+        for (size_t i = 0; i <= SELFHOST_TARGET_COUNT; ++i) {
+            TestDir a = make_test_dir("split0"), b = make_test_dir("split1"), c = make_test_dir("relocated");
+            TestPath target = split_option("--target=", i ? SELFHOST_TRIPLES[i-1] : "");
+            const char *triple = i ? target.text : nullptr;
+            const char *filter = exports ? exports : triple;
+            const char *last = exports ? triple : nullptr;
+            require_success((const char *const[]){ s->stage0, "emit-c", "--lib", "--lib-root=tests/selfhost",
+                split_option("--lib-split=", a.path).text, ARENA_SOURCE, INTERN_SOURCE, filter, last, nullptr });
+            require_success((const char *const[]){ s->compiler, "emit-c", "--lib", "--lib-root=tests/selfhost",
+                split_option("--lib-split=", b.path).text, INTERN_SOURCE, ARENA_SOURCE, filter, last, nullptr });
+            require_success((const char *const[]){ s->compiler, "emit-c", "--lib", split_option("--lib-root=", copy.path).text,
+                split_option("--lib-split=", c.path).text, test_path(&copy, "arena.sc").text, test_path(&copy, "intern.sc").text,
+                filter, last, nullptr });
+            same_split_tree(&a, &b);
+            same_split_tree(&b, &c);
+            if (!i) {
+                split_matrix(s, &b, filtered);
+                split_differential(s, &b, exports);
+            }
+            printf("PASS split stage 0/1: six identical files, reversed and relocated (%s, %s)\n",
+                   i ? SELFHOST_TRIPLES[i-1] : "host", filtered ? "filtered" : "default");
+            remove_test_dir(&a);
+            remove_test_dir(&b);
+            remove_test_dir(&c);
+        }
+    }
+    remove_test_dir(&copy);
+}
+
+/* Same Group 8 fixtures as multi_tu_wf_test. Filtering to run also checks
+ * that omitted definitions still have the full open-library obligations. */
+static void split_contract(const Setup *s, const char *name, const char *first, const char *second,
+                           const char *error, const char *expected) {
+    TestDir dir = make_test_dir("partitions");
+    TestPath a = test_path(&dir, "a.sc"), b = test_path(&dir, "b.sc"), list = test_path(&dir, "list");
+    TestPath unit = test_path(&dir, "unit.c"), exe = test_path(&dir, "run"), main_c = test_path(&dir, "main.c");
+    TestPath root = split_option("--lib-root=", dir.path), filter = split_option("--lib-exports=", list.text);
+    TestPath split = split_option("--lib-split=", dir.path);
+    write_file(a.text, first);
+    write_file(b.text, second);
+    write_file(list.text, "run\n");
+    const char *stages[] = { s->stage0, s->compiler };
+    for (size_t k = 0; k < 2; ++k) {
+        Result ref = run_command_timeout((const char *const[]){ stages[k], "emit-c", "--lib", root.text, filter.text,
+                                                                 "-o", unit.text, a.text, b.text, nullptr }, SECONDS);
+        Result got = run_command_timeout((const char *const[]){ stages[k], "emit-c", "--lib", root.text, filter.text,
+                                                                 split.text, a.text, b.text, nullptr }, SECONDS);
+        if (ref.status != (error ? 1 : 0) || got.status != ref.status || !same_blob(ref.err, got.err))
+            fprintf(stderr, "%s\nunified: %s\nsplit: %s\n", name, ref.err.data, got.err.data);
+        REQUIRE(ref.status == (error ? 1 : 0) && got.status == ref.status && same_blob(ref.err, got.err));
+        const char *codes = error ? error : "";
+        for (const char *at = got.err.data; (at = strstr(at, "error["));) {
+            at += strlen("error[");
+            size_t n = strcspn(codes, " ");
+            REQUIRE(n && !strncmp(codes, at, n) && at[n] == ']');
+            codes += n;
+            if (*codes) ++codes;
+        }
+        REQUIRE(!*codes);
+        if (error) REQUIRE(access(test_path(&dir, "selfhost_types.h").text, F_OK) != 0);
+        free_result(ref);
+        free_result(got);
+    }
+    if (!error) {
+        TestPath x = test_path(&dir, "a_sc.c"), y = test_path(&dir, "b_sc.c");
+        TestPath xo = test_path(&dir, "a.o"), yo = test_path(&dir, "b.o");
+        write_file(main_c.text, "#include \"b_sc.h\"\nint main(void) { return run(); }\n");
+        compile_partition(x.text, xo.text);
+        compile_partition(y.text, yo.text);
+        require_success((const char *const[]){ STRICT_C, main_c.text, xo.text, yo.text, "-pthread", "-o", exe.text, nullptr });
+        Blob result = command_output((const char *const[]){ exe.text, nullptr });
+        REQUIRE(!strcmp(result.data, expected));
+        require_success((const char *const[]){ STRICT_C, main_c.text, unit.text, "-pthread", "-o", exe.text, nullptr });
+        Blob reference = command_output((const char *const[]){ exe.text, nullptr });
+        REQUIRE(same_blob(result, reference));
+        free(result.data);
+        free(reference.data);
+        if (*expected) {
+            Blob left = read_file(x.text), right = read_file(y.text);
+            Blob internal = read_file(test_path(&dir, "selfhost_internal.h").text);
+            require_one_definition(left.data, "const uint8_t _sc_bytes_");
+            REQUIRE(!strstr(right.data, "const uint8_t _sc_bytes_"));
+            require_one_definition(internal.data, "extern const uint8_t _sc_bytes_");
+            require_one_definition(left.data, "void _sc_drop_struct_Pair(");
+            require_one_definition(internal.data, "void _sc_drop_struct_Pair(");
+            REQUIRE(!strstr(right.data, "void _sc_drop_struct_Pair("));
+            require_one_definition(left.data, "void _sc_forward_");
+            REQUIRE(strstr(left.data, "static void msc11_tu_") && strstr(right.data, "_sc_forward_"));
+            REQUIRE(!strstr(internal.data, "_sc_drop_temporary_") && !strstr(left.data, "_sc_drop_temporary_"));
+            REQUIRE(strstr(right.data, "static void _sc_drop_temporary_"));
+            free(internal.data);
+            free(left.data);
+            free(right.data);
+        }
+    }
+    remove_test_dir(&dir);
+}
+
+static void test_split_contracts(const Setup *s) {
+    size_t count;
+    const ContractCase *cases = group8_cases(&count);
+    for (size_t i = 0; i < count; ++i)
+        split_contract(s, cases[i].name, cases[i].first, cases[i].second, cases[i].error, "");
+    split_contract(s, "missing checked definition", "int missing(void);\n",
+                   "int run(void) { return missing(); }\n", "SC0226", "");
+    split_contract(s, "partial move and shared bytes",
+        "#include <stdint.h>\n"
+        "[[sc::drop(clean)]] struct W { int v; };\n"
+        "static void clean(struct W *w) { sc_print_i64(w->v); }\n"
+        "struct Pair { struct W x; struct W y; };\n"
+        "struct Pair pair(int n) { return (struct Pair){ { n }, { n+1 } }; }\n"
+        "const uint8_t[_Slice] first(void) { return \"same\"; }\n",
+        "#include <stdint.h>\n"
+        "int run(void) { { struct Pair w=pair(1); (void)w; }"
+        " { struct W x=pair(3).x; (void)x; }"
+        " const uint8_t[_Slice] word=\"same\"; return first()[0]!=word[0]; }\n", nullptr, "2143");
+    split_contract(s, "mutually recursive glue",
+        "struct B; struct A { struct B *_Owned _Nullable b; };\n",
+        "struct B { struct A *_Owned _Nullable a; };\n"
+        "int run(void) { struct A x={nullptr}; struct B y={nullptr}; (void)x; (void)y; return 0; }\n", nullptr, "");
+    printf("PASS split contracts: %zu Group 8 cases, SC0226, recursive glue, partial move, private destructor and literals\n", count);
+}
+
+typedef struct SplitSnapshot {
+    Blob bytes;
+    struct stat info;
+} SplitSnapshot;
+
+static void snapshot_split(const TestDir *out, SplitSnapshot *before) {
+    /* Make changes observable even on a fast, same-clock-tick rebuild. */
+    const struct timespec past[] = { { 1000000000, 0 }, { 1000000000, 123456789 } };
+    for (size_t i = 0; i < SPLIT_FILES; ++i) {
+        TestPath file = test_path(out, split_files[i]);
+        REQUIRE(utimensat(AT_FDCWD, file.text, past, 0) == 0);
+        REQUIRE(stat(file.text, &before[i].info) == 0);
+        before[i].bytes = read_file(file.text);
+    }
+}
+
+static void check_snapshot(const TestDir *out, const SplitSnapshot *before, size_t changed) {
+    for (size_t i = 0; i < SPLIT_FILES; ++i) {
+        TestPath file = test_path(out, split_files[i]);
+        struct stat now;
+        REQUIRE(stat(file.text, &now) == 0);
+        const struct stat *old = &before[i].info;
+        Blob bytes = read_file(file.text);
+        REQUIRE(same_blob(bytes, before[i].bytes) == (i != changed));
+        REQUIRE((old->st_ino == now.st_ino) == (i != changed));
+        REQUIRE((old->st_mtim.tv_sec == now.st_mtim.tv_sec && old->st_mtim.tv_nsec == now.st_mtim.tv_nsec) == (i != changed));
+        free(bytes.data);
+    }
+}
+
+static void test_split_incremental(const Setup *s) {
+    TestDir src = make_test_dir("inputs"), out = make_test_dir("incremental"), other = make_test_dir("other");
+    TestPath a = test_path(&src, "arena.sc"), b = test_path(&src, "intern.sc"), early = test_path(&src, "a.sc");
+    TestPath option = split_option("--lib-split=", out.path), list = test_path(&src, "list");
+    write_file(a.text, "static int f(void) { return 1; }\nint read_a(void) { return f(); }\n");
+    write_file(b.text, "static int f(void) { return 2; }\nint read_b(void) { return f(); }\n");
+    write_file(early.text, "static int f(void) { return 0; }\n");
+    const char *cmd[] = { s->compiler, "emit-c", "--lib", option.text, b.text, a.text, nullptr, nullptr };
+    require_success(cmd);
+    SplitSnapshot before[SPLIT_FILES];
+    snapshot_split(&out, before);
+    REQUIRE(strstr(before[4].bytes.data, "msc11_tu_") && strstr(before[5].bytes.data, "msc11_tu_"));
+    TestPath recipe = test_path(&out, "rebuild.mk");
+    write_file(recipe.text,
+        "all: arena.o intern.o\n"
+        "%.o: %_sc.c arena_sc.h intern_sc.h selfhost_types.h selfhost_internal.h\n"
+        "\t/opt/fil/bin/filcc -std=c23 -Wall -Wextra -Werror -I../../../include -I../../../stdlib -c $< -o $@\n");
+    const char *make[] = { "env", "-u", "MAKEFLAGS", "make", "-rR", "--no-print-directory", "-C", out.path, "-f", "rebuild.mk", nullptr };
+    require_success(make);
+    require_success(cmd);
+    check_snapshot(&out, before, SPLIT_FILES);
+    Blob noop = command_output(make);
+    REQUIRE(!strstr(noop.data, "filcc"));
+    free(noop.data);
+
+    write_file(list.text, "absent\n");
+    TestPath filter = split_option("--lib-exports=", list.text);
+    cmd[6] = filter.text;
+    Result bad = run_command(cmd);
+    REQUIRE(bad.status == 1 && strstr(bad.err.data, "SC0016"));
+    free_result(bad);
+    check_snapshot(&out, before, SPLIT_FILES);
+
+    TestPath duplicate = test_path(&other, "arena.sc");
+    write_file(duplicate.text, "int second(void) { return 1; }\n");
+    cmd[6] = duplicate.text;
+    bad = run_command(cmd);
+    REQUIRE(bad.status == 1 && strstr(bad.err.data, "duplicate"));
+    free_result(bad);
+    check_snapshot(&out, before, SPLIT_FILES);
+
+    cmd[6] = nullptr;
+    write_file(a.text, "static int f(void) { return 3; }\nint read_a(void) { return f(); }\n");
+    TestPath last = test_path(&out, "intern_sc.c"), saved = test_path(&out, "saved");
+    REQUIRE(rename(last.text, saved.text) == 0 && symlink("saved", last.text) == 0);
+    bad = run_command(cmd);
+    REQUIRE(bad.status == 1 && strstr(bad.err.data, "SC0006"));
+    free_result(bad);
+    REQUIRE(unlink(last.text) == 0 && rename(saved.text, last.text) == 0);
+    check_snapshot(&out, before, SPLIT_FILES);
+    TestPath link = test_path(&src, "link");
+    char *absolute = realpath(out.path, nullptr);
+    REQUIRE(absolute && symlink(absolute, link.text) == 0);
+    free(absolute);
+    TestPath escape = split_option("--lib-split=", link.text);
+    cmd[3] = escape.text;
+    bad = run_command(cmd);
+    REQUIRE(bad.status == 1 && strstr(bad.err.data, "SC0006"));
+    free_result(bad);
+    check_snapshot(&out, before, SPLIT_FILES);
+    cmd[3] = option.text;
+    require_success(cmd);
+    check_snapshot(&out, before, 4);
+    Blob rebuilt = command_output(make);
+    require_one_definition(rebuilt.data, "filcc");
+    REQUIRE(strstr(rebuilt.data, "arena_sc.c") && !strstr(rebuilt.data, "intern_sc.c"));
+    free(rebuilt.data);
+    for (size_t i = 0; i < SPLIT_FILES; ++i) free(before[i].bytes.data);
+    snapshot_split(&out, before);
+    cmd[6] = early.text;
+    require_success(cmd);
+    for (size_t i = 0; i < SPLIT_FILES; ++i) {
+        Blob after = read_file(test_path(&out, split_files[i]).text);
+        if (i != 1) REQUIRE(same_blob(before[i].bytes, after));
+        free(before[i].bytes.data);
+        free(after.data);
+    }
+    remove_test_dir(&other);
+    remove_test_dir(&src);
+    remove_test_dir(&out);
+    puts("PASS split incremental: stable private names, preserved bytes/inodes/mtime, 0 then 1 recompile, atomic failure");
+}
+
+static void test_split_layouts(const Setup *s) {
+    TestDir src = make_test_dir("layout"), out = make_test_dir("api");
+    TestPath a = test_path(&src, "tag-a.sc"), b = test_path(&src, "tag_a.sc");
+    TestPath list = test_path(&src, "names"), split = split_option("--lib-split=", out.path);
+    TestPath filter = split_option("--lib-exports=", list.text);
+    write_file(test_path(&src, "api.h").text,
+        "#include <stdint.h>\n"
+        "enum Kind : uint8_t { SMALL, LARGE };\n"
+        "[[sc::tagged_by(tag)]] struct Choice { enum Kind tag; union {"
+        " [[sc::when(SMALL)]] int32_t small; [[sc::when(LARGE)]] int64_t large; }; };\n"
+        "int inspect(struct Choice value);\nint other(void);\n");
+    write_file(a.text,
+        "#include \"api.h\"\n"
+        "const int shared_value = 7;\n"
+        "struct Secret { int value; };\n"
+        "struct Secret reveal(void) { struct Secret s={1}; return s; }\n"
+        "int length(const uint8_t[_Slice] text) { return (int)text.len; }\n"
+        "int inspect(struct Choice value) { (void)value; return shared_value; }\n");
+    write_file(b.text, "#include \"api.h\"\nint other(void) { return shared_value; }\n");
+    write_file(list.text, "inspect\nother\n");
+    const char *args[] = { s->compiler, "emit-c", "--lib", split.text, b.text, a.text, nullptr, nullptr };
+    Result bad = run_command(args);
+    REQUIRE(bad.status == 1 && strstr(bad.err.data, "private type 'Secret'"));
+    REQUIRE(access(test_path(&out, "selfhost_types.h").text, F_OK) != 0);
+    free_result(bad);
+    args[6] = filter.text;
+    require_success(args);
+    Blob types = read_file(test_path(&out, "selfhost_types.h").text);
+    Blob internal = read_file(test_path(&out, "selfhost_internal.h").text);
+    require_one_definition(types.data, "struct Choice {");
+    require_one_definition(types.data, "enum Kind : uint8_t");
+    require_one_definition(types.data, "union {");
+    REQUIRE(strstr(types.data, "static_assert(offsetof(struct Choice, large)") && !strstr(types.data, "Secret"));
+    REQUIRE(!strstr(types.data, "sc_slice_") && strstr(internal.data, "sc_slice_c_uint8_t"));
+    require_one_definition(internal.data, "struct Secret {");
+    REQUIRE(strstr(internal.data, "extern ") && strstr(internal.data, "shared_value;"));
+    free(internal.data);
+    free(types.data);
+    check_program(s, out.path, "#include \"tag-a_sc.h\"\n#include \"tag_a_sc.h\"\n"
+                  "int use(struct Choice c) { return inspect(c) + other(); }\n", nullptr);
+    TestPath x = test_path(&out, "a.o"), y = test_path(&out, "b.o");
+    compile_partition(test_path(&out, "tag-a_sc.c").text, x.text);
+    compile_partition(test_path(&out, "tag_a_sc.c").text, y.text);
+    TestPath main_c = test_path(&out, "main.c"), exe = test_path(&out, "check");
+    write_file(main_c.text, "#include \"tag_a_sc.h\"\nint main(void) { return other() != 7; }\n");
+    require_success((const char *const[]){ STRICT_C, main_c.text, x.text, y.text, "-o", exe.text, nullptr });
+    require_success((const char *const[]){ exe.text, nullptr });
+    remove_test_dir(&out);
+    remove_test_dir(&src);
+    puts("PASS split layouts: tagged union ABI, private types and slices, distinct guards, shared global");
+}
+
 int main(int argc, char **argv) {
     REQUIRE(argc == 2);
     const char *slash = strrchr(argv[1], '/');
@@ -2475,6 +2933,10 @@ int main(int argc, char **argv) {
     REQUIRE(mkdtemp(s.work) != nullptr);
     test_bundle_emission(&s);
     test_library_options(&s);
+    test_split_layouts(&s);
+    test_split_fixed_point(&s);
+    test_split_contracts(&s);
+    test_split_incremental(&s);
     test_module_ids(&s);
     test_filtered_bundle(&s);
     test_export_contract(&s);

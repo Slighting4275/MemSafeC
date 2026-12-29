@@ -28,6 +28,7 @@ static void sc_print_usage(FILE *out) {
             "  --lib-header=<path>  With emit-c --lib: also write a C header for its functions\n"
             "  --lib-root=DIR       With emit-c --lib: order and name modules relative to DIR\n"
             "  --lib-exports=FILE   With emit-c --lib: declare only listed functions (one name per line)\n"
+            "  --lib-split=DIR      With emit-c --lib: write per-module C and headers instead of -o/--lib-header\n"
             "  -I <dir>             Add header include directory\n"
             "  --target=<triple>    Target ABI (%s)\n"
             "  --backend=<mode>     Backend: filcc (default) or native (from-scratch cross-compiler)\n"
@@ -109,6 +110,10 @@ static int sc_validate(ScDriverOptions *o, const char *cpu_features, FILE *err) 
     }
     if (o->library_header_path != nullptr && (!o->emit_library || o->library_header_path[0] == '\0')) {
         sc_report_error(err, "SC0016", "--lib-header needs a path and requires emit-c --lib");
+        return 2;
+    }
+    if (o->library_split_dir && (!o->emit_library || o->output_path || o->library_header_path)) {
+        sc_report_error(err, "SC0016", "--lib-split requires emit-c --lib without -o or --lib-header");
         return 2;
     }
     if ((o->library_root_dir || o->library_exports_path) && !o->emit_library) {
@@ -204,10 +209,12 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
         } else if (o->command == SC_CMD_EMIT_C && strncmp(arg, "--lib-header=", sizeof "--lib-header=" - 1) == 0) {
             o->library_header_path = arg + sizeof "--lib-header=" - 1;
         } else if (strncmp(arg, "--lib-root=", sizeof "--lib-root=" - 1) == 0 ||
+                   strncmp(arg, "--lib-split=", sizeof "--lib-split=" - 1) == 0 ||
                    strncmp(arg, "--lib-exports=", sizeof "--lib-exports=" - 1) == 0) {
             const char *value = strchr(arg, '=') + 1;
-            const char **slot = strncmp(arg, "--lib-root=", sizeof "--lib-root=" - 1) == 0
-                ? &o->library_root_dir : &o->library_exports_path;
+            const char **slot = &o->library_exports_path;
+            if (strncmp(arg, "--lib-root=", sizeof "--lib-root=" - 1) == 0) slot = &o->library_root_dir;
+            if (strncmp(arg, "--lib-split=", sizeof "--lib-split=" - 1) == 0) slot = &o->library_split_dir;
             if (*slot || !*value || *value == '=' || strpbrk(value, "\r\n") || strncmp(value, "--", 2) == 0) {
                 sc_report_error(err, "SC0016", "expected one path per library option: '%s'", arg);
                 sc_driver_options_destroy(o);

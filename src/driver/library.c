@@ -1,11 +1,16 @@
+#define _POSIX_C_SOURCE 200809L
 #include "driver/library.h"
 
 #include "codegen/emit_c23.h"
 #include "driver/output.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 /* SC_LIB_ and the header's file name, with every other character an underscore. */
 static char *header_guard(const char *path) {
@@ -91,6 +96,10 @@ static bool read_exports(ScFrontend *fe, const char *path, bool *selected) {
         selected[symbol] = true;
         start = end + 1;
     }
+    return true;
+}
+
+static bool public_types(ScFrontend *fe, const bool *selected) {
     ScSymId hidden = sc_library_private_type(&fe->sema, &fe->tu, selected);
     if (hidden != SC_SYM_NONE) {
         sc_report_error(fe->diag.out, "SC0016", "exported signature exposes private type '%s'",
@@ -100,6 +109,146 @@ static bool read_exports(ScFrontend *fe, const char *path, bool *selected) {
     return true;
 }
 
+typedef struct SplitFile {
+    const char *name;
+    char *data;
+    size_t size;
+    FILE *stream;
+    char temporary[64];
+    bool staged;
+} SplitFile;
+
+/* Pin each directory as we descend. Neither a substituted parent nor a
+ * symlink at the leaf can redirect comparison or publication. */
+static int split_directory(char *path) {
+    const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int dir = open(*path == '/' ? "/" : ".", flags);
+    char *next = nullptr;
+    for (char *part = strtok_r(path, "/", &next); dir >= 0 && part; part = strtok_r(nullptr, "/", &next)) {
+        int child = openat(dir, part, flags);
+        if (child < 0 && errno == ENOENT && mkdirat(dir, part, 0777) == 0) child = openat(dir, part, flags);
+        close(dir);
+        dir = child;
+    }
+    return dir;
+}
+
+static bool compare_destination(int dir, const SplitFile *file, bool *same) {
+    *same = false;
+    struct stat st;
+    if (fstatat(dir, file->name, &st, AT_SYMLINK_NOFOLLOW) != 0) return errno == ENOENT;
+    if (!S_ISREG(st.st_mode)) return false;
+    int fd = openat(dir, file->name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return false;
+    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    *same = ok && (uintmax_t)st.st_size == file->size;
+    for (size_t offset = 0; *same && offset < file->size;) {
+        char block[8192];
+        size_t left = file->size - offset;
+        ssize_t n = read(fd, block, left < sizeof block ? left : sizeof block);
+        if (n <= 0) {
+            ok = false;
+            break;
+        }
+        *same = memcmp(block, file->data + offset, (size_t)n) == 0;
+        offset += (size_t)n;
+    }
+    return close(fd) == 0 && ok;
+}
+
+static bool stage_file(int dir, SplitFile *file, size_t index) {
+    bool same;
+    if (!compare_destination(dir, file, &same)) return false;
+    if (same) return true;
+    snprintf(file->temporary, sizeof file->temporary, ".sc-split-%ld-%zu", (long)getpid(), index);
+    int fd = openat(dir, file->temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+    if (fd < 0) return false;
+    file->staged = true;
+    size_t offset = 0;
+    while (offset < file->size) {
+        ssize_t n = write(fd, file->data + offset, file->size - offset);
+        if (n <= 0) break;
+        offset += (size_t)n;
+    }
+    return close(fd) == 0 && offset == file->size;
+}
+
+static bool publish_split(char *path, SplitFile *files, size_t count) {
+    int dir = split_directory(path);
+    if (dir < 0) return false;
+    bool ok = true;
+    for (size_t i = 0; ok && i < count; ++i) ok = stage_file(dir, &files[i], i);
+    /* All checks and writes precede the first atomic replacement. */
+    for (size_t i = 0; i < count; ++i) {
+        SplitFile *file = &files[i];
+        if (!file->staged) continue;
+        if (ok) ok = renameat(dir, file->temporary, dir, file->name) == 0;
+        if (!ok) unlinkat(dir, file->temporary, 0);
+    }
+    close(dir);
+    return ok;
+}
+
+static bool split_names(ScFrontend *fe, SplitFile *files) {
+    files[0].name = "selfhost_types.h";
+    files[1].name = "selfhost_internal.h";
+    for (size_t i = 0; i < fe->tu.tu_count; ++i) {
+        const char *id = fe->tu.module_ids[i], *slash = strrchr(id, '/');
+        const char *base = slash ? slash + 1 : id;
+        const char *dot = strrchr(base, '.');
+        size_t n = dot ? (size_t)(dot - base) : strlen(base);
+        if (!n || strcspn(base, "\"\\\r\n") < n) {
+            sc_report_error(fe->diag.out, "SC0016", "invalid split module basename: %s", id);
+            return false;
+        }
+        char *header = sc_arena_alloc_array(&fe->arena, char, n + sizeof "_sc.h");
+        memcpy(header, base, n);
+        strcpy(header + n, "_sc.h");
+        for (size_t j = 0; j < i; ++j) {
+            if (strcmp(files[2 + j * 2].name, header) == 0) {
+                sc_report_error(fe->diag.out, "SC0016", "duplicate split output basename: %s", header);
+                return false;
+            }
+        }
+        char *source = sc_arena_strdup(&fe->arena, header);
+        source[n + sizeof "_sc." - 1] = 'c';
+        files[2 + i * 2].name = header;
+        files[3 + i * 2].name = source;
+    }
+    return true;
+}
+
+static bool split_library(ScFrontend *fe, const char *path, const ScEmitOptions *emit, const bool *selected) {
+    size_t n = fe->tu.tu_count, count = 2 + 2 * n;
+    if (!fe->tu.module_ids || fe->mir.is_complete) {
+        sc_report_error(fe->diag.out, "SC0016", "split emission requires a checked library with canonical module IDs");
+        return false;
+    }
+    SplitFile *files = sc_arena_alloc_array(&fe->arena, SplitFile, count);
+    ScLibraryPartition *modules = sc_arena_alloc_array(&fe->arena, ScLibraryPartition, n);
+    if (!split_names(fe, files)) return false;
+    bool ok = true;
+    for (size_t i = 0; ok && i < count; ++i) {
+        files[i].stream = open_memstream(&files[i].data, &files[i].size);
+        ok = files[i].stream != nullptr;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        SplitFile *header = &files[2 + 2 * i];
+        modules[i] = (ScLibraryPartition){ header->name, header->stream, header[1].stream };
+    }
+    if (ok) ok = sc_emit_library_split(&fe->sema, &fe->tu, emit, selected, files[0].stream, files[1].stream, modules);
+    for (size_t i = 0; i < count; ++i) {
+        FILE *out = files[i].stream;
+        if (!out) continue;
+        if (ferror(out) || fflush(out) != 0) ok = false;
+        if (fclose(out) != 0) ok = false;
+    }
+    if (ok) ok = publish_split(sc_arena_strdup(&fe->arena, path), files, count);
+    for (size_t i = 0; i < count; ++i) free(files[i].data);
+    if (!ok) sc_report_error(fe->diag.out, "SC0006", "cannot write split library in '%s'", path);
+    return ok;
+}
+
 bool sc_library_emit(ScFrontend *fe, const ScDriverOptions *options) {
     if (fe->stage != SC_STAGE_CHECKED || fe->failed || !fe->mir.is_library) {
         sc_diag_error(&fe->diag, "SC0016", sc_span_make(SC_FILE_NONE, 0, 0), "library emission requires a checked library");
@@ -107,14 +256,23 @@ bool sc_library_emit(ScFrontend *fe, const ScDriverOptions *options) {
     }
     if (reject_main(fe)) return false;
     bool *selected = nullptr;
-    if (options->library_exports_path) {
+    if (options->library_exports_path || options->library_split_dir) {
         selected = sc_arena_alloc_array(&fe->arena, bool, (size_t)fe->intern.count + 1);
-        if (!read_exports(fe, options->library_exports_path, selected)) return false;
+        if (options->library_exports_path) {
+            if (!read_exports(fe, options->library_exports_path, selected)) return false;
+        } else {
+            for (size_t i = 0; i < fe->tu.decl_count; ++i) {
+                const ScDecl *d = fe->tu.decls[i];
+                if (d->kind == SC_DECL_FUNC && d->func.body && !d->func.is_static) selected[d->name] = true;
+            }
+        }
+        if (!public_types(fe, selected)) return false;
     }
 
+    const ScEmitOptions emit = { .trap_overflow = options->trap_overflow, .library = true };
+    if (options->library_split_dir) return split_library(fe, options->library_split_dir, &emit, selected);
     FILE *out = sc_output_open(&fe->diag, options->output_path);
     if (out == nullptr) return false;
-    const ScEmitOptions emit = { .trap_overflow = options->trap_overflow, .library = true };
     if (!sc_output_close(&fe->diag, out, sc_emit_c23(&fe->intern, &fe->sema, &fe->tu, &emit, out))) return false;
 
     if (options->library_header_path == nullptr) return true;

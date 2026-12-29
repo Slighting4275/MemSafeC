@@ -47,6 +47,17 @@ typedef struct ScFilcBridgeAbi {
                                           const char *guard,
                                           FILE *out);
 
+/* Canonical module order, indexed by tu_id. The caller owns all streams. */
+typedef struct ScLibraryPartition {
+    const char *header_name;
+    FILE *header;
+    FILE *source;
+} ScLibraryPartition;
+
+[[nodiscard]] bool sc_emit_library_split(const ScSemaContext *sema, const ScTranslationUnit *tu,
+                                         const ScEmitOptions *opts, const bool *selected,
+                                         FILE *types, FILE *internal, const ScLibraryPartition *modules);
+
 /* Writes sc_filc_bridge.h for one package: the prototypes of its allowed
  * [[sc::filc_extern]] functions and the types their signatures reach, laid out
  * as sc_emit_c23 emits them. A record defined only in another package's

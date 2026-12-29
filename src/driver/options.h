@@ -76,6 +76,7 @@ typedef struct ScDriverOptions {
     const char *library_header_path; /* emit-c --lib-header=: null when absent. */
     const char *library_root_dir;     /* Borrowed --lib-root=DIR, or null for legacy TU names. */
     const char *library_exports_path; /* Borrowed --lib-exports=FILE, or null for all definitions. */
+    const char *library_split_dir;    /* Borrowed --lib-split=DIR, or null for a single unit. */
     ScBackend backend;
     const char *c_compiler; /* The C compiler for SC_BACKEND_CC. */
     ScTargetInfo target;    /* With --cpu-features applied. */
