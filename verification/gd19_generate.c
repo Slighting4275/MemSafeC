@@ -5,8 +5,8 @@
 #include "backend/sha256.h"
 
 int main(int argc,char **argv){
-    if(argc!=6)return 4;
-    unsigned char proof[256]="GD19h";
+    if(argc!=7)return 4;
+    unsigned char proof[256]="GD19i";
     size_t n=5;
     for(int i=1;i<argc;i++){
         FILE *f=fopen(argv[i],"rb");
@@ -45,5 +45,6 @@ int main(int argc,char **argv){
     /* Indexed evidence for compatible statements and consumers. */
     proof[n++]=4;proof[n++]=90;
     proof[n++]=0; /* no strict helper deletion */
+    if(n!=229)return 1;
     return fwrite(proof,1,n,stdout)!=n||fflush(stdout)?4:0;
 }

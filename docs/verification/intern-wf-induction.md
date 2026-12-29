@@ -1,6 +1,9 @@
 # String Interner Hardening and Unified Inductive Proof (`WF(ScInterner)`)
 
-**Scope:** `src/common/intern.c` and `src/common/intern.h` on branch `refactor/pp-wf-induction`, discharging obligation `06b` and completing parent row `P06` (which `pp-wf-induction.md` previously decoupled from `src/front/pp.c` as an acyclic leaf dependency). Historical frozen GD35–GD44 records remain untouched.
+The 11.4b candidate implements obligation `06b` of row `P06` through
+`intern_host.c`, `intern.sc`, `arena_host.c` and `arena.sc`. The C twins
+remain independent Stage 0 references. The original argument below
+describes their algorithm. Section 4 relates it to the linked units.
 
 ## 1. Hazards Closed by Hardening `src/common/intern.c`
 
@@ -40,7 +43,7 @@ Let `committed(A)` denote the set of committed byte slices `[c->data, c->data + 
      - `entries[id].str[entries[id].len] == '\0'`, and
      - `entries[id].hash == sc_fnv1a(entries[id].str, entries[id].len)`.
 
-## 3. Inductive Proof Over All Operations
+## 3. Induction for the Stage 0 C reference
 
 ### Base Case: `sc_intern_init(intern, arena, initial_cap)`
 
@@ -85,8 +88,63 @@ Assume `WF(I)` holds on entry and `(s, len)` is readable (`len == 0` never deref
 - **`sc_intern_str` / `sc_intern_len`**: Guard `id == SC_SYM_NONE || id > intern->count`, returning `""` / `0`. Otherwise `1 <= id <= count < entry_cap`, returning the valid `committed(arena)` pointer / exact `size_t` length without mutation.
 - **`sc_intern_destroy`**: Frees `entries` and `buckets` and zeroes all fields (`arena = nullptr`, `entries = nullptr`, `buckets = nullptr`, `count = entry_cap = bucket_cap = 0`), after which `sc_intern_str`/`sc_intern_len` safely return `""`/`0` for all `id`.
 
-## 4. Honest Accounting & Trust Boundary
+## 4. Induction for the host and checked partitions
 
-> **Trust boundary:** This discharge of `06b` and `P06` is a **written structural induction proof** backed by a fast standalone Fil-C invariant test harness ([tests/intern_wf_test.c](../../tests/intern_wf_test.c), `make intern-wf-test`). It is **not** a mechanized theorem-prover proof, and it continues to trust C23 semantics, the pinned Fil-C compiler/runtime/allocator, the caller's monotonic `ScArena` lifetime discipline (no reset/destroy while `ScInterner` is live), `sc_arena_strndup` OOM-or-committed behavior, and written-to-C correspondence.
+The release decoder reads the four preprocessed files used to compile
+the objects. It matches the shared record and slice layouts, complete
+function bodies, private callee identities, comparison and division
+wrappers, checked subscripts and the sub-slice trap. The two original
+C implementations are rejection inputs. Neither can justify a linked
+host or partition.
+
+**Representation.** Strengthen `WF_entries` with a second array of
+`StorageEntry` views starting at `entries + entry_cap`. Each live
+view agrees with the public record on the byte pointer, length and
+hash. The alignment assertion and combined stride place the two arrays
+in disjoint parts of one allocation. The checked slice has length
+`count + 1`. Index zero is never read. Input bytes must remain readable
+across retries and cannot depend on a table that may be replaced.
+
+**Initialization and growth.** Starting at 16, doubling until the
+requested capacity is reached stops at or below 2^30. A zero width
+or a count above `SIZE_MAX / width` yields no allocation request.
+The host checks both extents before publishing either allocation.
+Threshold arithmetic widens before adding one. Bucket growth precedes
+lookup even on a duplicate. A zeroed replacement receives live IDs
+in increasing order using the same hash mask and unit probe step as
+lookup. The induction in section 3 gives a vacant slot before a full
+cycle. The host replaces the old table only after successful rehash.
+On entry growth the new capacity exceeds the next ID. After realloc,
+the host reconstructs all live views from the preserved public prefix.
+Every retry builds fresh slices. Only scalar requests cross a retry.
+
+**Lookup.** The FNV-1a loop reads below the input length. Equal lengths
+bound both byte reads during comparison. Rehash reads only IDs from
+one through `live.len - 1`. The probe checks each occupied ID against
+the count and stops on a hit or a vacancy. A found ID returns directly.
+A miss reserves the next ID and the vacant slot as values.
+
+**Append and publication.** The plan rejects product, terminator and
+alignment overflow. It tests the aligned start before subtracting it
+from capacity. A successful interval starts at or above prior usage
+and ends within the slab. A new slab holds at least the requested size,
+starts at zero and links the old head. The host retries on growth before
+publishing any ID. Only `ST_OK` copies the bytes and terminator into the
+checked interval. The host advances usage to the exact end, translates
+the offset relative to that same slab and writes the public record,
+its view, the vacant bucket and finally the count. Thus earlier IDs
+and bytes survive. A failed allocation or interrupted dry append cannot
+publish a provisional ID. Readers and teardown preserve section 3's
+contract.
+
+## 5. Evidence and assumptions
+
+[The invariant test](../../tests/intern_wf_test.c) uses the release
+objects for ordinary calls and an instrumented copy of the same host
+at the pre-copy boundary. [The decoder](../../verification/storage_units.h)
+checks the release units with targeted mutations and substitutions.
+This written induction assumes C23 semantics, the pinned Fil-C toolchain
+and allocator, and a live append-only borrowed arena. It does not
+establish a general theorem about arbitrary callers or generated C.
 
 With `06a` discharged in [pp-wf-induction.md](pp-wf-induction.md) and `06b` discharged here, parent row `P06` is discharged under this written-induction boundary. `P07` (directive loop), `P10` (`src/front/parse.c`), mechanized proof, and all non-preprocessor MSC-024 runtime/backend/target obligations remain open.

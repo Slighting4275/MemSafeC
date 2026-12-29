@@ -5,88 +5,16 @@
 
 /* Fixed token patterns for the additional induction steps. The proof gate
  * never derives the expected patterns from the subject being checked. */
-static bool admit_symbols(const char *unit) {
-    if (!cleanup_body(unit, "ScSymId sc_intern_n(ScInterner *intern, const char *s, size_t len) {",
-        "uint64_t h = sc_fnv1a(s, len); "
-        "uint64_t next_count = (uint64_t)intern->count + 1ULL; "
-        "if (next_count * 10ULL >= (uint64_t)intern->bucket_cap * 7ULL) { "
-        "if (intern->bucket_cap > SC_INTERN_MAX_BUCKET_CAP / 2U) { "
-        "sc_intern_oom(); "
-        "} "
-        "sc_intern_rehash(intern, intern->bucket_cap * 2U); "
-        "} "
-        "uint32_t mask = intern->bucket_cap - 1U; "
-        "uint32_t slot = (uint32_t)h & mask; "
-        "while (intern->buckets[slot] != SC_SYM_NONE) { "
-        "ScSymId existing = intern->buckets[slot]; "
-        "const ScInternEntry *e = &intern->entries[existing]; "
-        "if (e->hash == h && e->len == len && (len == 0 || memcmp(e->str, s, len) == 0)) { "
-        "return existing; "
-        "} "
-        "slot = (slot + 1U) & mask; "
-        "} "
-        "if (next_count >= (uint64_t)intern->entry_cap) { "
-        "uint32_t new_cap = 0; "
-        "size_t new_bytes = 0; "
-        "if (__builtin_mul_overflow((intern->entry_cap), (2U), (&new_cap)) || "
-        "next_count >= (uint64_t)new_cap || "
-        "__builtin_mul_overflow(((size_t)new_cap), (sizeof(ScInternEntry)), (&new_bytes))) { "
-        "sc_intern_oom(); "
-        "} "
-        "ScInternEntry *new_entries = realloc(intern->entries, new_bytes); "
-        "if (new_entries == nullptr) { "
-        "sc_intern_oom(); "
-        "} "
-        "intern->entries = new_entries; "
-        "intern->entry_cap = new_cap; "
-        "} "
-        "ScSymId id = (ScSymId)next_count; "
-        "char *copy = sc_arena_strndup(intern->arena, s, len); "
-        "intern->entries[id] = (ScInternEntry){ "
-        ".str = copy, "
-        ".len = len, "
-        ".hash = h, "
-        "}; "
-        "intern->buckets[slot] = id; "
-        "intern->count = id; "
-        "return id; "
-        "}")) return false;
-    if (!cleanup_body(unit, "static void sc_intern_rehash(ScInterner *intern, uint32_t new_bucket_cap) {",
-        "size_t bucket_bytes = 0; "
-        "if (new_bucket_cap == 0 || (new_bucket_cap & (new_bucket_cap - 1U)) != 0 || "
-        "new_bucket_cap <= intern->count || "
-        "__builtin_mul_overflow(((size_t)new_bucket_cap), (sizeof(ScSymId)), (&bucket_bytes))) { "
-        "sc_intern_oom(); "
-        "} "
-        "ScSymId *new_buckets = calloc(1, bucket_bytes); "
-        "if (new_buckets == nullptr) { "
-        "sc_intern_oom(); "
-        "} "
-        "uint32_t mask = new_bucket_cap - 1U; "
-        "for (uint32_t id = 1; id <= intern->count; ++id) { "
-        "uint32_t slot = (uint32_t)intern->entries[id].hash & mask; "
-        "while (new_buckets[slot] != SC_SYM_NONE) { "
-        "slot = (slot + 1U) & mask; "
-        "} "
-        "new_buckets[slot] = id; "
-        "} "
-        "free(intern->buckets); "
-        "intern->buckets = new_buckets; "
-        "intern->bucket_cap = new_bucket_cap; "
-        "}")) return false;
-    if (!cleanup_body(unit, "const char *sc_intern_str(const ScInterner *intern, ScSymId id) {",
-        "if (id == SC_SYM_NONE || id > intern->count) { "
-        "return \"\"; "
-        "} "
-        "return intern->entries[id].str; "
-        "}")) return false;
-    if (!cleanup_body(unit, "size_t sc_intern_len(const ScInterner *intern, ScSymId id) {",
-        "if (id == SC_SYM_NONE || id > intern->count) { "
-        "return 0; "
-        "} "
-        "return intern->entries[id].len; "
-        "}")) return false;
-    return true;
+#define SU_OWNERSHIP
+#include "storage_units.h"
+#undef SU_OWNERSHIP
+
+static bool admit_symbols(const char *host, char **inputs) {
+    static char core[BU_RAW], arena[BU_RAW], plan[BU_RAW], old_intern[BU_RAW], old_arena[BU_RAW];
+    const char *units[] = {host,core,arena,plan};
+    return bu_read(inputs[0],core) && bu_read(inputs[1],plan) && bu_read(inputs[2],arena) &&
+           bu_read(inputs[3],old_intern) && bu_read(inputs[4],old_arena) &&
+           su_controls(units,old_intern,old_arena);
 }
 
 static bool admit_namespace(const char *unit) {

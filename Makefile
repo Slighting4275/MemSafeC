@@ -21,7 +21,11 @@ endif
 override FILCC := /opt/fil/bin/filcc
 export FILCC
 export CC
-$(foreach v,STD WARN INC HOST_DEBUG CFLAGS_RELEASE CFLAGS_DEBUG VERIFY_FLAGS ARENA_C_FLAGS ARENA_C_CODEGEN,$(if $(filter-out undefined,$(origin $(v))),$(error Fil-C policy: externally set $(v))))
+$(foreach v,STD WARN INC HOST_DEBUG CFLAGS_RELEASE CFLAGS_DEBUG VERIFY_FLAGS ARENA_C_FLAGS ARENA_C_CODEGEN \
+	STORAGE_DIR STORAGE_INPUTS STORAGE_OUTPUTS STORAGE_PARTS STORAGE_OBJS STORAGE_HOSTS STORAGE_UNITS \
+	BUILD_DIR SELFHOST_DIR BIN_STAGE0 OBJ_REL_DIR OBJ_DBG_DIR COMMON_SRCS COMPILER_SRCS \
+	STAGE0_TWINS STAGE0_SRCS STAGE0_OBJS REL_OBJS DBG_OBJS COMMON_REL_OBJS LIB_REL_OBJS \
+	SELFHOST_HOSTS SELFHOST_HEADERS SELFHOST_UNITS EMIT_SELFHOST BITSET_UNITS GD17_ROWS GD17_UNITS GD19_INPUTS,$(if $(filter-out undefined,$(origin $(v))),$(error Fil-C policy: externally set $(v))))
 ifneq ($(shell test -x /opt/fil/bin/filcc && echo ok),ok)
 $(error Fil-C policy: missing or unrecognized driver)
 endif
@@ -69,8 +73,8 @@ BIN_DEBUG   := $(BUILD_DIR)/safec23-debug
 BIN_STAGE0  := $(BUILD_DIR)/safec23-stage0
 
 COMMON_SRCS := \
-	src/common/arena.c \
-	src/common/intern.c \
+	src/common/arena_host.c \
+	src/common/intern_host.c \
 	src/common/span.c \
 	src/common/diag.c \
 	src/common/diag_codes.c \
@@ -173,11 +177,20 @@ SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve commo
 SELFHOST_UNITS := $(patsubst %,%_sc,$(notdir $(SELFHOST_HOSTS:_host=)))
 SELFHOST_HEADERS = $(SELFHOST_UNITS:%=$(SELFHOST_DIR)/%.h)
 
-REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_REL_DIR)/selfhost/%.o)
-DBG_OBJS := $(patsubst src/%.c,$(OBJ_DBG_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_DBG_DIR)/selfhost/%.o)
+# Storage alone shares a checked interface across two partitions.
+STORAGE_DIR := $(SELFHOST_DIR)/storage
+STORAGE_INPUTS := src/common/arena.sc src/common/intern.sc
+STORAGE_PARTS := arena_sc intern_sc
+STORAGE_HOSTS := common/arena_host common/intern_host
+STORAGE_OUTPUTS := $(addprefix $(STORAGE_DIR)/,selfhost_types.h selfhost_internal.h $(STORAGE_PARTS:%=%.h) $(STORAGE_PARTS:%=%.c))
+STORAGE_OBJS := $(STORAGE_PARTS:%=$(OBJ_REL_DIR)/selfhost/storage/%.o)
+STORAGE_UNITS := $(STORAGE_HOSTS:%=$(OBJ_REL_DIR)/%.i) $(STORAGE_OBJS:.o=.i)
+
+REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_REL_DIR)/selfhost/%.o) $(STORAGE_OBJS)
+DBG_OBJS := $(patsubst src/%.c,$(OBJ_DBG_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_DBG_DIR)/selfhost/%.o) $(STORAGE_PARTS:%=$(OBJ_DBG_DIR)/selfhost/storage/%.o)
 # The target table: target_host.c over target.sc.
 TARGET_OBJS := $(OBJ_REL_DIR)/common/target_host.o $(OBJ_REL_DIR)/selfhost/target_sc.o
-COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS)) $(OBJ_REL_DIR)/selfhost/bitset_sc.o $(OBJ_REL_DIR)/selfhost/target_sc.o
+COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS)) $(OBJ_REL_DIR)/selfhost/bitset_sc.o $(OBJ_REL_DIR)/selfhost/target_sc.o $(STORAGE_OBJS)
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 
 # SHA-256 for the tools that do not link the whole compiler.
@@ -186,7 +199,7 @@ SHA256_OBJS := $(OBJ_REL_DIR)/backend/sha256.o $(OBJ_REL_DIR)/selfhost/sha256_sc
 # The bootstrap compiler: the C23 sources behind `emit-c --lib`, without src/pkg and
 # src/backend. It cannot link the modules it is about to emit, so each NAME_host.c is
 # replaced by the C23 module NAME.c, which build/safec23 does not link.
-STAGE0_TWINS := $(patsubst %_host,src/%.c,$(filter %_host,$(SELFHOST_HOSTS)))
+STAGE0_TWINS := $(patsubst %_host,src/%.c,$(filter %_host,$(SELFHOST_HOSTS))) src/common/arena.c src/common/intern.c
 STAGE0_SRCS := $(patsubst %_host.c,%.c,$(COMMON_SRCS) $(FRONT_SRCS)) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
 	src/driver/frontend.c src/driver/options.c src/driver/output.c src/driver/library.c src/stage0.c
 STAGE0_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(STAGE0_SRCS))
@@ -263,20 +276,20 @@ verify-release: $(BUILD_DIR)/release
 	@test -n "$(RELEASE_URLS)" || { echo "usage: make verify-release RELEASE_URLS='<github-asset-base> <gitlab-archive-url>,<gitlab-checksum-url>'" >&2; exit 2; }
 	./$(BUILD_DIR)/release verify "$(RELEASE_RECORD)" $(RELEASE_URLS)
 
-$(BIN_RELEASE): $(REL_OBJS)
+$(BIN_RELEASE): $(REL_OBJS) Makefile
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.o,$^) && mv -f $@.new.$$$$ $@
 
-$(BIN_DEBUG): $(DBG_OBJS)
+$(BIN_DEBUG): $(DBG_OBJS) Makefile
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_DEBUG) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
+	$(FILCC) $(CFLAGS_DEBUG) -o $@.new.$$$$ $(filter %.o,$^) && mv -f $@.new.$$$$ $@
 
 # Stage 0 is linked from C23 sources only and emits the Safe C23 modules that
 # every other compiler binary links. A generated unit reaches its final path only
 # complete, with its header.
-$(BIN_STAGE0): $(STAGE0_OBJS)
+$(BIN_STAGE0): $(STAGE0_OBJS) Makefile
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.o,$^) && mv -f $@.new.$$$$ $@
 
 EMIT_SELFHOST = new=$(SELFHOST_DIR)/new.$$$$ && mkdir -p $$new && ./$(BIN_STAGE0) emit-c --lib --lib-header=$$new/$*_sc.h -o $$new/$*_sc.c $< && mv -f $$new/$*_sc.h $$new/$*_sc.c $(SELFHOST_DIR)/ && rmdir $$new
 
@@ -291,6 +304,43 @@ $(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/common/%.sc $(BIN_STAGE0)
 
 $(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/front/%.sc $(BIN_STAGE0)
 	$(EMIT_SELFHOST)
+
+# One writer, including on a partial deletion. Re-stat each output after
+# the stamp recipe. The emitter preserves mtimes for identical contents.
+ifneq ($(words $(wildcard $(STORAGE_OUTPUTS))),$(words $(STORAGE_OUTPUTS)))
+.PHONY: force-storage
+$(STORAGE_DIR)/.generated: force-storage
+endif
+$(STORAGE_DIR)/.generated: $(BIN_STAGE0) $(STORAGE_INPUTS) src/common/storage_api.h src/common/storage.exports Makefile
+	@mkdir -p $(STORAGE_DIR)
+	@rm -f $@
+	./$(BIN_STAGE0) emit-c --lib --lib-root=. --lib-exports=src/common/storage.exports --lib-split=$(STORAGE_DIR) $(STORAGE_INPUTS)
+	@for file in $(STORAGE_OUTPUTS); do test -s "$$file" || exit 1; done
+	@touch $@
+
+$(STORAGE_OUTPUTS): $(STORAGE_DIR)/.generated ;
+
+$(STORAGE_HOSTS:%=$(OBJ_REL_DIR)/%.i): $(OBJ_REL_DIR)/%.i: src/%.c Makefile | $(STORAGE_OUTPUTS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -I$(STORAGE_DIR) -MF $(@:.i=.d) -MT $@ -E $< -o $@
+
+$(STORAGE_OBJS:.o=.i): $(OBJ_REL_DIR)/selfhost/storage/%.i: $(STORAGE_DIR)/%.c Makefile | $(STORAGE_OUTPUTS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -fwrapv -fvisibility=hidden -Istdlib -MF $(@:.i=.d) -MT $@ -E $< -o $@
+
+$(STORAGE_HOSTS:%=$(OBJ_REL_DIR)/%.o): %.o: %.i
+	$(FILCC) $(filter-out $(CPP_ONLY),$(CFLAGS_RELEASE)) -c -o $@ $<
+
+$(STORAGE_OBJS): %.o: %.i
+	$(FILCC) $(filter-out $(CPP_ONLY),$(CFLAGS_RELEASE)) -fwrapv -fvisibility=hidden -c -o $@ $<
+
+$(STORAGE_HOSTS:%=$(OBJ_DBG_DIR)/%.o): $(OBJ_DBG_DIR)/%.o: src/%.c Makefile | $(STORAGE_OUTPUTS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_DEBUG) -I$(STORAGE_DIR) -c -o $@ $<
+
+$(STORAGE_PARTS:%=$(OBJ_DBG_DIR)/selfhost/storage/%.o): $(OBJ_DBG_DIR)/selfhost/storage/%.o: $(STORAGE_DIR)/%.c Makefile | $(STORAGE_OUTPUTS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_DEBUG) -fwrapv -fvisibility=hidden -Istdlib -c -o $@ $<
 
 # Kept: the fixed-point gate compares them with what the finished compiler emits.
 .SECONDARY: $(SELFHOST_UNITS:%=$(SELFHOST_DIR)/%.c) $(SELFHOST_HEADERS)
@@ -385,13 +435,13 @@ $(OBJ_REL_DIR)/common/span.o $(OBJ_REL_DIR)/common/diag.o $(OBJ_REL_DIR)/front/l
 # ---------------------------------------------------------------------------
 # Test targets (unit + Fil-C C23 smoke + Fil-C OOB oracle + M1 end-to-end)
 # ---------------------------------------------------------------------------
-$(TEST_DIR)/m0_common_test: tests/m0_common_test.c $(COMMON_REL_OBJS)
+$(TEST_DIR)/m0_common_test: tests/m0_common_test.c $(COMMON_REL_OBJS) Makefile
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
-$(TEST_DIR)/m1_5_target_layout_test: tests/m1_5_target_layout_test.c $(TARGET_OBJS) $(OBJ_REL_DIR)/sema/layout.o $(OBJ_REL_DIR)/backend/abi.o $(OBJ_REL_DIR)/backend/native_storage.o $(OBJ_REL_DIR)/common/arena.o
+$(TEST_DIR)/m1_5_target_layout_test: tests/m1_5_target_layout_test.c $(TARGET_OBJS) $(OBJ_REL_DIR)/sema/layout.o $(OBJ_REL_DIR)/backend/abi.o $(OBJ_REL_DIR)/backend/native_storage.o $(STORAGE_UNITS:.i=.o) Makefile
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/smoke_c23: tests/filc_oracle/smoke_c23.c
 	@mkdir -p $(dir $@)
@@ -515,9 +565,9 @@ $(TEST_DIR)/opt_wf_test: tests/opt_wf_test.c tests/test_process.c tests/test_pro
 opt-wf-test: $(BIN_RELEASE) $(TEST_DIR)/opt_wf_test
 	./$(TEST_DIR)/opt_wf_test ./$(BIN_RELEASE)
 
-$(TEST_DIR)/intern_wf_test: tests/intern_wf_test.c src/common/intern.c src/common/intern.h $(OBJ_REL_DIR)/common/arena.o
+$(TEST_DIR)/intern_wf_test: tests/intern_wf_test.c src/common/intern.c src/common/intern.h src/common/intern_host.c $(STORAGE_UNITS:.i=.o) Makefile
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$(filter-out src/common/intern.c,$^)) && mv -f $@.new.$$$$ $@
+	$(FILCC) $(CFLAGS_RELEASE) -I$(STORAGE_DIR) -o $@.new.$$$$ $< $(filter %.o,$^) && mv -f $@.new.$$$$ $@
 
 .PHONY: intern-wf-test
 intern-wf-test: $(TEST_DIR)/intern_wf_test
@@ -868,7 +918,7 @@ verify-proofs: verify-arena-rebuild pp-wf-test parse-wf-test thread-wf-test buil
 	./$(TEST_DIR)/check_validator_input --cleanup $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/check/moveck.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i
 	./$(TEST_DIR)/check_validator_input --drop-flags $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/check/moveck.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --borrow-projection $(OBJ_REL_DIR)/check/borrowck.i
-	./$(TEST_DIR)/check_validator_input --ownership $(addprefix $(OBJ_REL_DIR)/,common/intern.i front/parse.i mir/lower.i backend/lir.i sema/typeck.i check/borrowck.i check/regionck.i sema/exits.i check/moveck.i codegen/emit_c23.i)
+	./$(TEST_DIR)/check_validator_input --ownership $(GD17_UNITS)
 	./$(TEST_DIR)/check_validator_input --bitset $(BITSET_UNITS)
 	./$(TEST_DIR)/check_validator_input --loan-state $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i
 	./$(TEST_DIR)/check_validator_input --borrow-transfer $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/check/regionck.i
@@ -968,7 +1018,7 @@ verify-validator-refinement: $(TEST_DIR)/check_validator_refinement $(TEST_DIR)/
 verify-validator-acceptance: verify-validator-soundness verify-validator-refinement $(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o
 	./$(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.i $(TEST_DIR)/check_translation.i
 
-$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h verification/depth_source_rules.h verification/depth_rules.h verification/flow_source_rules.h verification/flow_rules.h verification/lifetime_model.h verification/bitset_units.h verification/loan_state_rules.h verification/borrow_transfer_rules.h verification/borrow_solver_rules.h verification/borrow_block_rules.h verification/storage_rules.h verification/origin_rules.h verification/origin_source_rules.h verification/root_rules.h verification/call_rules.h verification/destructor_rules.h verification/surviving_rules.h verification/scaling_rules.h verification/frontend_rules.h verification/expression_rules.h verification/statement_rules.h verification/simulation_rules.h verification/simulation_producer.h verification/simulation_invariant.h verification/primitive_rules.h verification/primitive_state.h verification/primitive_producer.h
+$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h verification/storage_units.h verification/depth_source_rules.h verification/depth_rules.h verification/flow_source_rules.h verification/flow_rules.h verification/lifetime_model.h verification/bitset_units.h verification/loan_state_rules.h verification/borrow_transfer_rules.h verification/borrow_solver_rules.h verification/borrow_block_rules.h verification/storage_rules.h verification/origin_rules.h verification/origin_source_rules.h verification/root_rules.h verification/call_rules.h verification/destructor_rules.h verification/surviving_rules.h verification/scaling_rules.h verification/frontend_rules.h verification/expression_rules.h verification/statement_rules.h verification/simulation_rules.h verification/simulation_producer.h verification/simulation_invariant.h verification/primitive_rules.h verification/primitive_state.h verification/primitive_producer.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 

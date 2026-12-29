@@ -163,6 +163,10 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          strstr(result.out.data, "PASS [multi_tu_wf_test] TU-private static isolation (filcc+native), duplicate diagnostics, per-TU include roots, lifted caps") == nullptr ||
                          strstr(result.out.data, "PASS [pkg_wf_test] manifest/TOML, graph/safety-tiers, content-addressed cache/tar validator, lockfile & multi-pkg build (filcc+native)") == nullptr ||
                          strstr(result.out.data, "PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend parity of every Safe C23 module, emit-c --lib linking & safety gates") == nullptr ||
+                         strstr(result.out.data, "PASS production storage symbols: unique host and partition definitions, no dynamic helpers") == nullptr ||
+                         strstr(result.out.data, "PASS production Makefile: 0 no-op compiles, 1 private partition, 6 missing outputs regenerated") == nullptr ||
+                         strstr(result.out.data, "PASS storage composition: 67 mutations and 4 Stage 0 substitutions rejected") == nullptr ||
+                         strstr(result.out.data, "GD19 six input digests, 229 byte mutations and 229 truncations rejected") == nullptr ||
                          strstr(result.out.data, "PASS [static_init_wf_test] static values, string pointers, fail-closed initializers & nested subscripts") == nullptr;
         const char *summary = strstr(result.out.data, "PASS production translation summary: ");
         gate->omitted |= summary == nullptr ||
@@ -499,6 +503,17 @@ static void record_refinement_inputs(const char *dir) {
         "build/tests/arena_lifecycle.repeat.i", "build/tests/arena_lifecycle.repeat.o",
         "build/tests/arena_lifecycle.repeat", "build/tests/ownership_test",
         "build/obj-release/front/parse.i", "build/obj-release/front/parse.o",
+        "src/common/arena.h", "src/common/intern.h", "src/common/arena.c", "src/common/intern.c",
+        "src/common/arena.sc", "src/common/intern.sc", "src/common/storage.exports", "src/common/storage_api.h",
+        "src/common/arena_host.c", "src/common/intern_host.c", "verification/storage_units.h",
+        "build/selfhost/storage/selfhost_types.h", "build/selfhost/storage/selfhost_internal.h",
+        "build/selfhost/storage/arena_sc.h", "build/selfhost/storage/intern_sc.h",
+        "build/selfhost/storage/arena_sc.c", "build/selfhost/storage/intern_sc.c",
+        "build/obj-release/selfhost/storage/arena_sc.i", "build/obj-release/selfhost/storage/arena_sc.o",
+        "build/obj-release/selfhost/storage/intern_sc.i", "build/obj-release/selfhost/storage/intern_sc.o",
+        "build/obj-release/common/arena_host.i", "build/obj-release/common/arena_host.o",
+        "build/obj-release/common/intern_host.i", "build/obj-release/common/intern_host.o",
+        "build/tests/gd19.cert", "build/obj-release/common/arena.i", "build/obj-release/common/arena.o",
         "build/obj-release/common/intern.i", "build/obj-release/common/intern.o",
         "build/tests/arena_lifecycle_native", "build/tests/check_arena_x86",
         "build/tests/arena_lifecycle_scalar",

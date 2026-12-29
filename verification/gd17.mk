@@ -2,11 +2,12 @@ GD17_TOOLS := gd17_generate gd17_check gd17_source
 $(addprefix $(TEST_DIR)/,$(GD17_TOOLS)): $(TEST_DIR)/%: verification/%.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
-$(TEST_DIR)/gd17_source: verification/gd17_drop.h verification/gd17_storage.h verification/gd17_check.c verification/gd16_check.c verification/gd15_helpers.c verification/gd11_drop.c verification/gd15_view.h verification/gd16_subject.h verification/gd15_graph.c verification/bitset_units.h
+$(TEST_DIR)/gd17_source: verification/gd17_drop.h verification/gd17_storage.h verification/storage_units.h verification/gd17_check.c verification/gd16_check.c verification/gd15_helpers.c verification/gd11_drop.c verification/gd15_view.h verification/gd16_subject.h verification/gd15_graph.c verification/bitset_units.h
 $(TEST_DIR)/gd17.cert: $(TEST_DIR)/gd17_generate
 	./$< >$@.new.$$$$ && mv -f $@.new.$$$$ $@
-GD17_ROWS := $(BITSET_UNITS) $(addprefix $(OBJ_REL_DIR)/,check/borrowck.i check/regionck.i common/arena.i)
-GD17_UNITS := $(addprefix $(OBJ_REL_DIR)/,common/intern.i front/parse.i mir/lower.i backend/lir.i sema/typeck.i check/borrowck.i check/regionck.i sema/exits.i check/moveck.i codegen/emit_c23.i)
+GD17_ROWS := $(BITSET_UNITS) $(addprefix $(OBJ_REL_DIR)/,check/borrowck.i check/regionck.i common/arena_host.i selfhost/storage/arena_sc.i)
+GD17_UNITS := $(addprefix $(OBJ_REL_DIR)/,common/intern_host.i front/parse.i mir/lower.i backend/lir.i sema/typeck.i check/borrowck.i check/regionck.i sema/exits.i check/moveck.i codegen/emit_c23.i \
+	selfhost/storage/intern_sc.i selfhost/storage/arena_sc.i common/arena_host.i common/intern.i common/arena.i)
 .PHONY: verify-gd17-certificates verify-row-validity verify-drop-transfer-refinement verify-gd17
 verify-gd17-certificates: $(TEST_DIR)/gd17_check $(TEST_DIR)/gd17.cert
 	./$^

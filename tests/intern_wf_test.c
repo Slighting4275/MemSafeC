@@ -1,12 +1,12 @@
-/* Focused white-box + black-box invariant test for hardened src/common/intern.c:
+/* Focused white-box + black-box invariant test for the production storage bundle:
  *  - Power-of-two capacity bounds and SC_INTERN_MAX_CAP / overflow abort guards
  *  - Full WF(ScInterner) invariant checks (power-of-two caps, <70% load factor,
  *    vacant bucket guarantee, exact [1..count] <-> occupied-bucket bijection,
  *    linear-probe reachability, hash integrity, committed ScArena backing)
  *  - Multi-rehash and entry_cap doubling stress + hash-bucket collision clustering
  *  - Duplicate lookup stability (ID + arena pointer monotonicity) and binary/empty keys
- *  - Transactional publication order (no provisional count before sc_arena_strndup,
- *    exact WF preservation if sc_arena_strndup aborts)
+ *  - Transactional publication order (no provisional count before checked append,
+ *    exact WF preservation if checked append aborts)
  */
 #include "common/arena.h"
 #include "common/intern.h"
@@ -31,29 +31,55 @@ static void fail_at(const char *expr, int line) {
 static void check_wf_interner(const ScInterner *intern);
 
 static ScInterner *g_observed_intern = nullptr;
-static uint32_t g_expected_count_in_strndup = 0;
-static bool g_strndup_hook_fired = false;
-static bool g_abort_strndup_next = false;
-static jmp_buf g_strndup_abort_jmp;
+static uint32_t g_expected_count_in_copy = 0;
+static bool g_copy_hook_fired = false;
+static bool g_abort_copy_next = false;
+static jmp_buf g_copy_abort_jmp;
 
-static char *test_hook_arena_strndup(ScArena *arena, const char *s, size_t len) {
-    if (g_observed_intern != nullptr) {
-        /* Publication invariant: count must not advance before sc_arena_strndup,
-         * and the pre-insertion table must remain completely well-formed. */
-        CHECK(g_observed_intern->count == g_expected_count_in_strndup);
-        check_wf_interner(g_observed_intern);
-        g_strndup_hook_fired = true;
+/* Keep reference-only arithmetic and hash oracles out of the production namespace. */
+#define sc_intern_init reference_sc_intern_init
+#define sc_intern_destroy reference_sc_intern_destroy
+#define sc_intern_n reference_sc_intern_n
+#define sc_intern reference_sc_intern
+#define sc_intern_str reference_sc_intern_str
+#define sc_intern_len reference_sc_intern_len
+#include "../src/common/intern.c"
+#undef sc_intern_init
+#undef sc_intern_destroy
+#undef sc_intern_n
+#undef sc_intern
+#undef sc_intern_str
+#undef sc_intern_len
+
+/* Only the two observed calls use an instrumented host. All other calls
+ * resolve to the same four release objects linked into the compiler. */
+bool sc_storage_observe = true;
+void sc_storage_before_copy(const ScInterner *table) {
+    CHECK(table == g_observed_intern);
+    CHECK(table->count == g_expected_count_in_copy);
+    check_wf_interner(table);
+    g_copy_hook_fired = true;
+    if (g_abort_copy_next) {
+        g_abort_copy_next = false;
+        longjmp(g_copy_abort_jmp, 1);
     }
-    if (g_abort_strndup_next) {
-        g_abort_strndup_next = false;
-        longjmp(g_strndup_abort_jmp, 1);
-    }
-    return sc_arena_strndup(arena, s, len);
 }
 
-#define sc_arena_strndup test_hook_arena_strndup
-#include "../src/common/intern.c"
-#undef sc_arena_strndup
+#define SC_STORAGE_TEST
+#define sc_intern_init observed_sc_intern_init
+#define sc_intern_destroy observed_sc_intern_destroy
+#define sc_intern_n observed_sc_intern_n
+#define sc_intern observed_sc_intern
+#define sc_intern_str observed_sc_intern_str
+#define sc_intern_len observed_sc_intern_len
+#include "../src/common/intern_host.c"
+#undef sc_intern_init
+#undef sc_intern_destroy
+#undef sc_intern_n
+#undef sc_intern
+#undef sc_intern_str
+#undef sc_intern_len
+#undef SC_STORAGE_TEST
 
 static bool is_pow2_u32(uint32_t v) {
     return v != 0U && (v & (v - 1U)) == 0U;
@@ -211,7 +237,7 @@ static void abort_rehash_zero(void) {
     ScArena arena = {};
     sc_arena_init(&arena, 4096);
     ScInterner intern = {};
-    sc_intern_init(&intern, &arena, 16);
+    reference_sc_intern_init(&intern, &arena, 16);
     sc_intern_rehash(&intern, 0U);
 }
 
@@ -219,7 +245,7 @@ static void abort_rehash_non_pow2(void) {
     ScArena arena = {};
     sc_arena_init(&arena, 4096);
     ScInterner intern = {};
-    sc_intern_init(&intern, &arena, 16);
+    reference_sc_intern_init(&intern, &arena, 16);
     sc_intern_rehash(&intern, 48U);
 }
 
@@ -232,7 +258,7 @@ static void abort_rehash_at_max_bucket_cap(void) {
         .entry_cap = SC_INTERN_MAX_BUCKET_CAP,
         .bucket_cap = SC_INTERN_MAX_BUCKET_CAP,
     };
-    (void)sc_intern_n(&intern, "overflow", 8);
+    (void)reference_sc_intern_n(&intern, "overflow", 8);
 }
 
 static void abort_count_u32_max_no_wrap(void) {
@@ -243,7 +269,7 @@ static void abort_count_u32_max_no_wrap(void) {
         .entry_cap = SC_INTERN_MAX_BUCKET_CAP,
         .bucket_cap = SC_INTERN_MAX_BUCKET_CAP,
     };
-    (void)sc_intern_n(&intern, "wrap", 4);
+    (void)reference_sc_intern_n(&intern, "wrap", 4);
 }
 
 static void test_cap_boundaries_and_overflow_guards(void) {
@@ -257,6 +283,28 @@ static void test_cap_boundaries_and_overflow_guards(void) {
     CHECK(sc_next_pow2(33U) == 64U);
     CHECK(sc_next_pow2(SC_INTERN_MAX_CAP - 1U) == SC_INTERN_MAX_CAP);
     CHECK(sc_next_pow2(SC_INTERN_MAX_CAP) == SC_INTERN_MAX_CAP);
+
+    const uint32_t caps[] = {0, 1, 15, 16, 17, 31, 32, 33, SC_INTERN_MAX_CAP-1, SC_INTERN_MAX_CAP};
+    for (size_t i = 0; i < sizeof caps / sizeof *caps; ++i) {
+        struct StorageTables sizes = storage_init(caps[i], STRIDE);
+        CHECK(sizes.entries == sc_next_pow2(caps[i]));
+        CHECK(sizes.buckets == 2U * sizes.entries);
+    }
+    /* Growth decisions precede every table read. Exercise the actual
+     * checked threshold with value-only requests and no backing arrays. */
+    for (unsigned i = 0; i < 3; ++i) {
+        const uint32_t cap = i ? SC_INTERN_MAX_BUCKET_CAP : SC_INTERN_MAX_CAP;
+        uint32_t count = i == 2 ? UINT32_MAX : (uint32_t)((uint64_t)cap * 7 / 10);
+        struct StorageResult r = storage_intern((sc_slice_c_struct_StorageEntry){}, count, cap, STRIDE,
+            (sc_slice_c_uint32_t){nullptr,cap}, (sc_slice_uint8_t){}, 0, 4096, (sc_slice_c_uint8_t){});
+        CHECK(r.status == (i ? ST_INVALID : ST_BUCKETS));
+        if (!i) CHECK(r.growth.buckets == SC_INTERN_MAX_BUCKET_CAP &&
+                      r.growth.bucket_bytes == (size_t)SC_INTERN_MAX_BUCKET_CAP * sizeof(ScSymId));
+    }
+    uint32_t bad[48] = {};
+    struct StorageEntry sentinel = {};
+    CHECK(!storage_rehash((sc_slice_c_struct_StorageEntry){&sentinel, 1}, (sc_slice_uint32_t){bad, 0}));
+    CHECK(!storage_rehash((sc_slice_c_struct_StorageEntry){&sentinel, 1}, (sc_slice_uint32_t){bad, 48}));
 
     expect_abort("next_pow2_over_max", abort_next_pow2_over_max);
     expect_abort("next_pow2_u32_max", abort_next_pow2_u32_max);
@@ -405,11 +453,11 @@ static void test_collision_clustering_and_transactional_publication(void) {
         if (((uint32_t)sc_fnv1a(cand, (size_t)n) & 31U) == 7U) {
             memcpy(cluster_keys[found], cand, (size_t)n + 1U);
             g_observed_intern = &intern;
-            g_expected_count_in_strndup = intern.count;
-            g_strndup_hook_fired = false;
+            g_expected_count_in_copy = intern.count;
+            g_copy_hook_fired = false;
 
-            cluster_ids[found] = sc_intern_n(&intern, cand, (size_t)n);
-            CHECK(g_strndup_hook_fired);
+            cluster_ids[found] = observed_sc_intern_n(&intern, cand, (size_t)n);
+            CHECK(g_copy_hook_fired);
             g_observed_intern = nullptr;
             check_wf_interner(&intern);
             found++;
@@ -417,25 +465,25 @@ static void test_collision_clustering_and_transactional_publication(void) {
     }
     CHECK(found == 20U);
 
-    /* Simulate OOM abort inside sc_arena_strndup:
-     * Because publication is transactional (strndup -> entries[id] -> buckets[slot] -> count=id),
-     * aborting inside sc_arena_strndup must leave count, entries, and buckets completely intact. */
+    /* Simulate OOM abort inside checked append:
+     * Because publication is transactional (copy -> entries[id] -> buckets[slot] -> count=id),
+     * aborting inside checked append must leave count, entries, and buckets completely intact. */
     uint32_t count_before = intern.count;
     g_observed_intern = &intern;
-    g_expected_count_in_strndup = count_before;
-    g_strndup_hook_fired = false;
-    g_abort_strndup_next = true;
+    g_expected_count_in_copy = count_before;
+    g_copy_hook_fired = false;
+    g_abort_copy_next = true;
     bool caught = false;
-    if (setjmp(g_strndup_abort_jmp) == 0) {
-        (void)sc_intern(&intern, "aborted_symbol_never_published");
+    if (setjmp(g_copy_abort_jmp) == 0) {
+        (void)observed_sc_intern(&intern, "aborted_symbol_never_published");
     } else {
         caught = true;
     }
     g_observed_intern = nullptr;
-    g_abort_strndup_next = false;
+    g_abort_copy_next = false;
 
     CHECK(caught);
-    CHECK(g_strndup_hook_fired);
+    CHECK(g_copy_hook_fired);
     CHECK(intern.count == count_before);
     check_wf_interner(&intern);
 

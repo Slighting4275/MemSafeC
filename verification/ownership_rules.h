@@ -298,7 +298,7 @@ static int ownership_refinement(char **paths) {
         bool (*check)(const char *);
         const char *mutation;
     } cases[] = {
-        {admit_symbols, "new_buckets[slot] = id;"},
+        [NAMESPACE] =
         {admit_namespace, "strncmp(name, \"_sc_\", 4)"},
         {admit_places, "base.fields[base.field_depth++]"},
         {admit_slots, ".slot_vreg = slot,"},
@@ -306,8 +306,13 @@ static int ownership_refinement(char **paths) {
         {admit_solver, "stmt_maps[b][i] = issued != 0"},
         {admit_aliases, "check->call_written[slot] = true;"}
     };
-    ArenaFacts facts = 0;
-    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+    if (!read_preprocessed(paths[SYMBOLS],units[SYMBOLS],BU_RAW) ||
+        !admit_symbols(units[SYMBOLS],paths+10)) {
+        fputs("REJECT ownership storage composition or controls\n",stderr);
+        return 1;
+    }
+    ArenaFacts facts = CL(SYMBOLS);
+    for (unsigned i = NAMESPACE; i < sizeof cases / sizeof cases[0]; ++i) {
         if (!read_preprocessed(paths[i],units[i],sizeof units[i])) return 2;
         if (!cases[i].check(units[i]) ||
             !reject_cleanup_mutation(units[i],cases[i].mutation,0,'X',cases[i].check)) {

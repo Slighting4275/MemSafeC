@@ -115,16 +115,17 @@ static bool delta(void){
     return !ferror(stdout);
 }
 int main(int argc,char **argv){
-    if(argc!=9)return 4;
+    if(argc!=10)return 4;
     int result=helper_replay(6,argv);
     if(result)return result;
-    result=occurrence(2,argv+6);
+    result=occurrence(2,argv+7);
     if(result)return result;
-    result=endpoint(2,argv+7);
+    result=endpoint(2,argv+8);
     if(result)return result;
     Inst i;
     Insert j;
     ArenaRule a;
+    static char host[BU_RAW],core[BU_RAW];
     LayoutRule layout;
     if(!layout_decode(subject(argv[4],"uint32_t n_blocks = fn->block_count;\n    uint32_t n_locals = fn->local_count + fn->loan_slots;\n    ScBorrowState *in_st ="),
                       subject(argv[4],"uint64_t *old = dst->loans[l].words;"),&layout)||!ownership(layout))return 2;
@@ -138,12 +139,12 @@ int main(int argc,char **argv){
        ||!endpoints(subject(argv[4],"if (fn->loan_slots > "))
        ||!instantiate(subject(argv[5],"static void sc_drop_instantiate("),&i)
        ||!insert(subject(argv[5],"static bool sc_drop_union("),&j)
-       ||!cursor(subject(argv[6],"static void sc_arena_oom(void) {"),&a)
-       ||!allocate(subject(argv[6],"void *sc_arena_alloc_aligned(ScArena *arena, size_t size, size_t align) {"),&a))
+       ||!bu_read(argv[6],host)||!bu_read(argv[7],core)||!su_decode_arena(host,core,&a))
         return 2;
     if(!storage(a)||!substitute(i)||!list_step(j)||!activation()||!local(o,r)||!sequence())return 1;
     for(unsigned m=0;m<255;m++)
         if(storage((ArenaRule){m&1,m&2,m&4,m&8,m&16,m&32,m&64,m&128}))return 1;
+    fprintf(stderr,"GD17 arena: 256 states, 255 incomplete combinations rejected\n");
     for(unsigned m=0;m<127;m++)
         if(list_step((Insert){m&1,m&2,m&4,m&8,m&16,m&32,m&64}))return 1;
     for(unsigned m=0;m<1023;m++)

@@ -11,7 +11,14 @@ static bool command(const char *line){
 int main(void){
     const char *bad[]={"FILCC=/missing","FILCC=unapproved","CC=unapproved",
         "STD=-std=c17","WARN=-Wall","CFLAGS_RELEASE=-O2","CFLAGS_DEBUG=-g",
-        "VERIFY_FLAGS=-w","ARENA_C_CODEGEN=-O3","HOST_DEBUG="};
+        "VERIFY_FLAGS=-w","ARENA_C_CODEGEN=-O3","HOST_DEBUG=",
+        "STORAGE_DIR=x","STORAGE_INPUTS=x","STORAGE_OUTPUTS=x","STORAGE_PARTS=x",
+        "STORAGE_OBJS=x","STORAGE_HOSTS=x","STORAGE_UNITS=x","COMMON_SRCS=x",
+        "STAGE0_TWINS=x","STAGE0_SRCS=x","REL_OBJS=x","DBG_OBJS=x","LIB_REL_OBJS=x",
+        "STAGE0_OBJS=x","COMMON_REL_OBJS=x","COMPILER_SRCS=x","BIN_STAGE0=x",
+        "SELFHOST_DIR=x","BUILD_DIR=x","OBJ_REL_DIR=x","OBJ_DBG_DIR=x","SELFHOST_HOSTS=x",
+        "SELFHOST_HEADERS=x","SELFHOST_UNITS=x","EMIT_SELFHOST=x","BITSET_UNITS=x",
+        "GD17_ROWS=x","GD17_UNITS=x","GD19_INPUTS=x"};
     for(size_t i=0;i<sizeof bad/sizeof *bad;i++){
         Result r=run_command((const char *[]){"make","-n",bad[i],"release",nullptr});
         REQUIRE(r.status==2&&strstr(r.err.data,"Fil-C policy:"));
@@ -25,7 +32,7 @@ int main(void){
         REQUIRE(r.status==2&&!strstr(r.out.data," -o "));
         free_result(r);
     }
-    Result r=run_command((const char *[]){"make","-Bn","build/tests/pp_wf_test","build/tests/parse_wf_test","build/tests/thread_wf_test","build/tests/builtins_wf_test","build/tests/opt_wf_test","build/tests/intern_wf_test","build/tests/runtime_contract_test","build/tests/arena_exit_wf_test","build/tests/multi_tu_wf_test","build/tests/pkg_wf_test","build/tests/selfhost_wf_test","build/tests/static_init_wf_test","build/tests/verification_report","build/tests/gd19_generate","build/tests/gd19_check","build/tests/gd18_events","build/tests/gd18_generate","build/tests/gd18_check","build/tests/gd18_source","build/tests/gd17_rows","build/tests/gd17_generate","build/tests/gd17_check","build/tests/gd17_source","build/tests/gd16_events","build/tests/gd16_generate","build/tests/gd16_check","build/tests/gd16_source","build/tests/gd16_discharge","build/tests/gd14_events","build/tests/gd14_trace","build/tests/gd14_check","build/tests/gd14_multiplicity","build/tests/gd15_generate","build/tests/gd15_check","build/tests/gd15_helpers","build/tests/gd15_graph","build/tests/gd15_prefix","release","debug","build/tests/filc_policy","build/tests/gd13-stream/fil","build/tests/gd13_lir","build/tests/gd13_check","build/tests/gd13_trace","build/tests/gd12_service","build/tests/gd12_extract","build/tests/gd12_check","build/tests/gd12_io","build/tests/gd12_trace","build/tests/gd11_native","build/tests/gd11_trace","build/tests/gd11_cfg","build/tests/gd11_alloc","build/tests/gd11_drop","build/tests/gd11_check","build/tests/gd11_closure","build/tests/gd11.i","build/tests/gd10_services","build/tests/gd10_extract","build/tests/gd10_check","build/tests/gd10_case.fil","build/tests/gd10_loop.fil","build/tests/gd9_cost","build/tests/gd9_extract","build/tests/gd9_check","build/tests/gd9_runtime","build/tests/gd8_lir","build/tests/gd8_diff","build/tests/gd8_scale","build/tests/gd8_check","build/tests/gd8_heap","build/tests/gd8_runtime","build/tests/gd8_extract","build/tests/gd8_debug.i","build/tests/gd7_lir","build/tests/gd7_cuts","build/tests/gd7_check","build/tests/gd7_heap","build/tests/gd7_runtime","build/tests/gd7_extract","build/tests/gd7_debug.i","build/tests/gd6_snapshot","build/tests/gd6_check","build/tests/gd6_extract","build/tests/gd6_nonnull","build/tests/gd6_runtime","build/tests/gd5_debug.i","build/tests/gd5_extract","build/tests/gd5_check","build/tests/gd5_runtime","build/tests/gd4_width","build/tests/gd4_check","build/tests/gd4_extract","build/tests/gd4_flags","build/tests/gd4_state","build/tests/gd3_check","build/tests/gd3_extract","build/tests/gd3_state","build/tests/gd3_address","build/tests/gd3_decisions","build/tests/gd3_ctype.i","build/tests/filcc_workflows","build/tests/bench_sc_wav",nullptr});
+    Result r=run_command((const char *[]){"make","-Bn","build/tests/m0_common_test","build/tests/m1_5_target_layout_test","build/tests/pp_wf_test","build/tests/parse_wf_test","build/tests/thread_wf_test","build/tests/builtins_wf_test","build/tests/opt_wf_test","build/tests/intern_wf_test","build/tests/runtime_contract_test","build/tests/arena_exit_wf_test","build/tests/multi_tu_wf_test","build/tests/pkg_wf_test","build/tests/selfhost_wf_test","build/tests/static_init_wf_test","build/tests/verification_report","build/tests/gd19_generate","build/tests/gd19_check","build/tests/gd18_events","build/tests/gd18_generate","build/tests/gd18_check","build/tests/gd18_source","build/tests/gd17_rows","build/tests/gd17_generate","build/tests/gd17_check","build/tests/gd17_source","build/tests/gd16_events","build/tests/gd16_generate","build/tests/gd16_check","build/tests/gd16_source","build/tests/gd16_discharge","build/tests/gd14_events","build/tests/gd14_trace","build/tests/gd14_check","build/tests/gd14_multiplicity","build/tests/gd15_generate","build/tests/gd15_check","build/tests/gd15_helpers","build/tests/gd15_graph","build/tests/gd15_prefix","release","debug","build/tests/filc_policy","build/tests/gd13-stream/fil","build/tests/gd13_lir","build/tests/gd13_check","build/tests/gd13_trace","build/tests/gd12_service","build/tests/gd12_extract","build/tests/gd12_check","build/tests/gd12_io","build/tests/gd12_trace","build/tests/gd11_native","build/tests/gd11_trace","build/tests/gd11_cfg","build/tests/gd11_alloc","build/tests/gd11_drop","build/tests/gd11_check","build/tests/gd11_closure","build/tests/gd11.i","build/tests/gd10_services","build/tests/gd10_extract","build/tests/gd10_check","build/tests/gd10_case.fil","build/tests/gd10_loop.fil","build/tests/gd9_cost","build/tests/gd9_extract","build/tests/gd9_check","build/tests/gd9_runtime","build/tests/gd8_lir","build/tests/gd8_diff","build/tests/gd8_scale","build/tests/gd8_check","build/tests/gd8_heap","build/tests/gd8_runtime","build/tests/gd8_extract","build/tests/gd8_debug.i","build/tests/gd7_lir","build/tests/gd7_cuts","build/tests/gd7_check","build/tests/gd7_heap","build/tests/gd7_runtime","build/tests/gd7_extract","build/tests/gd7_debug.i","build/tests/gd6_snapshot","build/tests/gd6_check","build/tests/gd6_extract","build/tests/gd6_nonnull","build/tests/gd6_runtime","build/tests/gd5_debug.i","build/tests/gd5_extract","build/tests/gd5_check","build/tests/gd5_runtime","build/tests/gd4_width","build/tests/gd4_check","build/tests/gd4_extract","build/tests/gd4_flags","build/tests/gd4_state","build/tests/gd3_check","build/tests/gd3_extract","build/tests/gd3_state","build/tests/gd3_address","build/tests/gd3_decisions","build/tests/gd3_ctype.i","build/tests/filcc_workflows","build/tests/bench_sc_wav",nullptr});
     REQUIRE(!r.status);
     /* The Safe C23 modules, one row each. This list does not come from the Makefile's, which it checks. */
     static const struct{const char *dir,*name;}modules[]={
@@ -46,9 +53,62 @@ int main(void){
         " -c -o build/obj-release/selfhost/bitset_sc.o build/obj-release/selfhost/bitset_sc.i",
         " -c -o build/obj-release/common/bitset_host.o build/obj-release/common/bitset_host.i"};
     unsigned compiled[2]={},linked=0,preprocessors=0;
+    static const struct { const char *stem,*src; } storage[]={
+        {"common/arena_host","src/common/arena_host.c"},
+        {"common/intern_host","src/common/intern_host.c"},
+        {"selfhost/storage/arena_sc","build/selfhost/storage/arena_sc.c"},
+        {"selfhost/storage/intern_sc","build/selfhost/storage/intern_sc.c"}};
+    unsigned split=0,stage0=0,links=0,prepared[4]={},objects[4]={};
     unsigned count=0,bootstraps[UNITS]={};
     for(char *p=strtok(r.out.data,"\n");p;p=strtok(nullptr,"\n")){
+        if(strstr(p,"--lib-split")){
+            REQUIRE(!strcmp(p,"./build/safec23-stage0 emit-c --lib --lib-root=. "
+                "--lib-exports=src/common/storage.exports --lib-split=build/selfhost/storage "
+                "src/common/arena.sc src/common/intern.sc"));
+            split++;
+            continue;
+        }
+        if(strstr(p," emit-c --lib"))REQUIRE(strstr(p," --lib-header=")&&strstr(p," -o "));
         if(!strstr(p," -o "))continue;
+        const bool boot=strstr(p," -o build/safec23-stage0.new.$$ ");
+        const bool debug_link=strstr(p," -o build/safec23-debug.new.$$ ");
+        const bool production=debug_link||strstr(p," -o build/safec23.new.$$ ")||
+            strstr(p," -o build/tests/m0_common_test.new.$$ ")||
+            strstr(p," -o build/tests/m1_5_target_layout_test.new.$$ ")||
+            strstr(p," -o build/tests/intern_wf_test.new.$$ ")||
+            strstr(p," -o build/tests/selfhost_wf_test.new.$$ ");
+        if(boot){
+            REQUIRE(strstr(p," build/obj-release/common/arena.o ")&&
+                    strstr(p," build/obj-release/common/intern.o ")&&!strstr(p,"/selfhost/")&&!strstr(p,"_host.o "));
+            stage0++;
+        }else if(strstr(p,".new.$$ ")&&!strstr(p," emit-c ")){
+            REQUIRE(!strstr(p,"/common/arena.o ")&&!strstr(p,"/common/intern.o ")&&
+                    !strstr(p,"/common/arena.c ")&&!strstr(p,"/common/intern.c "));
+        }
+        if(production)links++;
+        for(unsigned i=0;i<4;i++){
+            char path[160],tail[256];
+            const char *stem=storage[i].stem;
+            snprintf(path,sizeof path," -o build/obj-release/%s.i",stem);
+            if(strstr(p,path)){
+                snprintf(tail,sizeof tail," -MT build/obj-release/%s.i -E %s%s",stem,storage[i].src,path);
+                REQUIRE(strlen(p)>strlen(tail)&&!strcmp(p+strlen(p)-strlen(tail),tail));
+                if(i>=2)REQUIRE(strstr(p," -fwrapv -fvisibility=hidden -Istdlib "));
+                prepared[i]++;
+            }
+            snprintf(path,sizeof path," -o build/obj-release/%s.o ",stem);
+            if(strstr(p,path)){
+                snprintf(tail,sizeof tail," -c%sbuild/obj-release/%s.i",path,stem);
+                REQUIRE(strlen(p)>strlen(tail)&&!strcmp(p+strlen(p)-strlen(tail),tail));
+                if(i>=2)REQUIRE(strstr(p," -fwrapv -fvisibility=hidden -c "));
+                objects[i]++;
+            }
+            if(production){
+                snprintf(path,sizeof path," build/obj-%s/%s.o ",debug_link?"debug":"release",stem);
+                const char *found=strstr(p,path);
+                REQUIRE(found&&!strstr(found+1,path));
+            }
+        }
         for(unsigned i=0;i<2;i++){
             const size_t all=strlen(p),tail=strlen(proved[i]);
             if(all>tail&&!strcmp(p+all-tail,proved[i]))compiled[i]++;
@@ -74,6 +134,7 @@ int main(void){
         unsigned unit=0;
         while(unit<UNITS&&strcmp(p,emitted[unit]))unit++;
         if(unit<UNITS){bootstraps[unit]++;continue;}
+        REQUIRE(!strstr(p," emit-c --lib"));
         if(!strcmp(p,"./build/safec23 emit-c --no-review -o build/tests/gd13-stream/stream.c.new.$$ verification/gd13_stream.sc && mv -f build/tests/gd13-stream/stream.c.new.$$ build/tests/gd13-stream/stream.c"))continue;
         if(!strcmp(p,"./build/safec23 emit-c --no-review -o build/tests/gd14.c.new.$$ verification/gd14.sc && mv -f build/tests/gd14.c.new.$$ build/tests/gd14.c"))continue;
         if(!strcmp(p,"./build/safec23 emit-c --no-review -o build/tests/gd12.c.new.$$ verification/gd12.sc && mv -f build/tests/gd12.c.new.$$ build/tests/gd12.c"))continue;
@@ -93,6 +154,8 @@ int main(void){
     }
     free_result(r);
     REQUIRE(count>=155);
+    REQUIRE(split==1&&stage0==1&&links==6);
+    for(unsigned i=0;i<4;i++)REQUIRE(prepared[i]==1&&objects[i]==1);
     for(unsigned i=0;i<UNITS;i++)REQUIRE(bootstraps[i]==1);
     REQUIRE(compiled[0]==1&&compiled[1]==1&&linked==1&&preprocessors==2);
     Blob source=read_file("Makefile");
@@ -105,5 +168,6 @@ int main(void){
                     strstr(p,"$(STD) $(WARN)"));
     }
     free(source.data);
-    printf("PASS Fil-C policy: %u dry-run commands, 10 overrides and 2 implicit rules rejected\n",count);
+    printf("PASS Fil-C policy: %u dry-run commands, %zu overrides and 2 implicit rules rejected\n",count,sizeof bad/sizeof *bad);
+    puts("PASS storage policy: 10 standalone, 1 split, 4 proof routes, Stage 0 twins and 6 production links");
 }

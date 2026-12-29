@@ -7,18 +7,8 @@
 #include "gd19_walk.h"
 #include "gd19_graph.h"
 
-static bool exact19(const char **s,const char *t){
-    if(strncmp(*s,t,strlen(t)))return false;
-    *s+=strlen(t);return true;
-}
-static bool alt(const char **s,const char *x,const char *y,bool *flag){
-    *flag=exact19(s,x);
-    return *flag||exact19(s,y);
-}
 #define GD19_ALLOCATOR_ONLY
-#define take exact19
 #include "gd17_storage.h"
-#undef take
 
 /* Sum the per-bit equality after multiplication by 2^i. Interior
  * carries cancel. Overflow iff the positive carry survives every bit.
@@ -111,57 +101,50 @@ static bool proof19(const unsigned char *w,Scope19 op){
     return arithmetic19(w)&&stack19(w+8,op)&&projections19(w+20)&&obligations19(w[28])&&
            w[29]==op.entries&&w[30]==op.literals&&w[31]==0;
 }
-static unsigned char digests[160];
+static unsigned char digests[192];
 static const char *input19(const char *file,unsigned i){
-    static char data[8000000];
+    static char scratch[8000000],arena_host[8000000];
+    char *data=i==1?arena_host:scratch;
     FILE *f=fopen(file,"rb");
     if(!f)exit(4);
-    size_t n=fread(data,1,sizeof data,f);
+    size_t n=fread(data,1,sizeof scratch,f);
     if(ferror(f)||fclose(f))exit(4);
-    if(!n||n==sizeof data)exit(3);
+    if(!n||n==sizeof scratch)exit(3);
     if(memchr(data,0,n))exit(5);
     data[n]=0;sc_sha256((const uint8_t *)data,n,digests+32*i);
     return data;
 }
 static bool verify19(const unsigned char *b,size_t n,Scope19 op){
-    return n==197&&!memcmp(b,"GD19h",5)&&!memcmp(b+5,digests,160)&&proof19(b+165,op);
+    return n==229&&!memcmp(b,"GD19i",5)&&!memcmp(b+5,digests,192)&&proof19(b+197,op);
 }
 #ifdef GD20_REPLAY
 #define main gd19_replay
 #endif
 int main(int argc,char **argv){
-    if(argc!=7)return 4;
+    if(argc!=8)return 4;
     const char *lower=input19(argv[1],0);
     Scope19 op=scope19(lower);
     const char *a=input19(argv[2],1);
     ArenaRule ar={};
-    const char *p=locate(a,"void sc_arena_init(ScArena *arena, size_t default_chunk_size) {",1);
-    EXPECT(void sc_arena_init(ScArena *arena,size_t default_chunk_size){
-        arena->head=nullptr;arena->default_chunk_size=default_chunk_size>=SC_ARENA_MIN_CHUNK?default_chunk_size:SC_ARENA_MIN_CHUNK;
-        arena->total_allocated=0;}
-        void sc_arena_destroy(ScArena *arena){ScArenaChunk *cur=arena->head;
-        while(cur!=nullptr){ScArenaChunk *next=cur->next;free(cur->data);free(cur);cur=next;}
-        arena->head=nullptr;arena->total_allocated=0;});
-    if(!cursor(locate(a,"static void sc_arena_oom(void) {",1),&ar)||
-       !allocate(locate(a,"void *sc_arena_alloc_aligned(ScArena *arena, size_t size, size_t align) {",1),&ar)||
-       !storage(ar))return 1;
-    const char *registry=input19(argv[3],2);
+    const char *core=input19(argv[3],2);
+    if(!su_decode_arena(a,core,&ar)||!storage(ar))return 1;
+    const char *registry=input19(argv[4],3);
     locate(registry,"\nh\tscope entry\tscope\tvalid parent\tstorage available\tpush child\tlink parent\tempty\tsc_enter_scope\t4,8,9\tarena allocation and depth\n",1);
-    const char *front=input19(argv[4],3);
+    const char *front=input19(argv[5],4);
     locate(front,"return sc_lower_to_mir(&fe->arena, &fe->intern, &fe->diag, &fe->sema, &fe->tu, &fe->mir);",1);
     locate(front,"sc_arena_init(&fe->arena, 64 * 1024);",1);
     locate(front,"sc_arena_destroy(&fe->arena);",1);
     locate(front,"sc_arena_reset(&fe->arena",0);
-    const char *region=input19(argv[5],4);
+    const char *region=input19(argv[6],5);
     locate(region,"static bool sc_region_store(",1);
     if(!closure19(walk19(region)))return 1;
     for(unsigned f=0;f<63;f++)if(closure19((Walk19){f&1,f&2,f&4,f&8,f&16,f&32}))return 1;
-    FILE *f=fopen(argv[6],"rb");
+    FILE *f=fopen(argv[7],"rb");
     if(!f)return 4;
-    unsigned char b[198];
+    unsigned char b[230];
     size_t n=fread(b,1,sizeof b,f);
     if(ferror(f)||fclose(f))return 4;
-    if(n!=197)return 5;
+    if(n!=229)return 5;
     if(!verify19(b,n,op))return 1;
     for(size_t i=0;i<n;i++){
         if(verify19(b,i,op))return 1;
@@ -173,6 +156,7 @@ int main(int argc,char **argv){
         Scope19 bad={op.entries,op.literals,m&1,m&2,m&4,m&8,m&16};
         if(verify19(b,n,bad))return 1;
     }
+    puts("GD19 six input digests, 229 byte mutations and 229 truncations rejected");
     puts("domain\tleaves\tdirect\tpairs\topen-helpers");
     dependencies19("docs/verification/gd18/local.tsv",0);
     dependencies19("docs/verification/gd18/strict.tsv",1);

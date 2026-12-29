@@ -3023,7 +3023,114 @@ static void storage_rejections(const Setup *s) {
     puts("PASS storage SC0226 and SC0405 before emission on both stages");
 }
 
+/* Fil-C emits a named entry and a signature-specific alias per
+ * definition. The hidden cross-partition entry must be local. Neither
+ * spelling of an internal helper may reach the dynamic export table. */
+static void storage_symbols(const Setup *s) {
+    static const char *const names[] = {
+        "arena_append", "storage_plan", "storage_copy", "storage_init", "storage_rehash", "storage_intern",
+        "sc_storage_add_slab", "sc_storage_arena_oom", "sc_arena_init", "sc_arena_destroy", "sc_arena_reset",
+        "sc_arena_alloc_aligned", "sc_arena_calloc_aligned", "sc_arena_strdup", "sc_arena_strndup",
+        "sc_intern_init", "sc_intern_destroy", "sc_intern_n", "sc_intern", "sc_intern_str", "sc_intern_len"
+    };
+    unsigned seen[sizeof names / sizeof *names][2] = {};
+    Blob symbols = command_output((const char *const[]){ "nm", "-P", "--defined-only", s->compiler, nullptr });
+    Blob dyn = command_output((const char *const[]){ "readelf", "--dyn-syms", "-W", s->compiler, nullptr });
+    REQUIRE(!strstr(dyn.data, "arena_append") && !strstr(dyn.data, "msc11_tu_") && !strstr(dyn.data, "sc_storage_"));
+    REQUIRE(!strstr(symbols.data, "_sc_arena_oom ") && !strstr(symbols.data, "_sc_intern_oom "));
+    char *next = nullptr;
+    for (char *line = strtok_r(symbols.data, "\n", &next); line; line = strtok_r(nullptr, "\n", &next)) {
+        char *end = strchr(line, ' ');
+        REQUIRE(end);
+        *end = 0;
+        const bool alias = !strncmp(line, "pizlonatedFIP", 13);
+        const char *name = line;
+        if (alias) {
+            name += 13;
+            size_t digits = strspn(name, "0123456789");
+            REQUIRE(digits && name[digits] == '_');
+            name += digits + 1;
+        } else if (!strncmp(line, "pizlonated_", 11)) name += 11;
+        if (!strncmp(name, "msc11_tu_", 9)) REQUIRE(end[1] == 't' || end[1] == 'r');
+        if (strncmp(name, "storage_", 8) && strncmp(name, "sc_storage_", 11) &&
+            strncmp(name, "sc_arena_", 9) && strncmp(name, "sc_intern", 9) && strcmp(name, "arena_append")) continue;
+        size_t i = 0;
+        while (i < sizeof names / sizeof *names && strcmp(name,names[i])) ++i;
+        REQUIRE(i < sizeof names / sizeof *names && end[1] == (!i && !alias ? 't' : 'T'));
+        REQUIRE(++seen[i][alias] == 1);
+    }
+    for (size_t i = 0; i < sizeof names / sizeof *names; ++i) REQUIRE(seen[i][0] == 1 && seen[i][1] == 1);
+    free(dyn.data);
+    free(symbols.data);
+    puts("PASS production storage symbols: unique host and partition definitions, no dynamic helpers");
+}
+
+static void storage_rebuild(const TestDir *work, bool emit, const char *only) {
+    const char *args[] = { "env", "-u", "MAKEFLAGS", "-u", "MFLAGS", "make", "--no-print-directory",
+                           "-j4", "-C", work->path, "release", nullptr };
+    Result r = run_command_timeout(args, 600);
+    if (r.status) fprintf(stderr,"%s\n%s",r.out.data,r.err.data);
+    REQUIRE(!r.status);
+    unsigned splits = 0, compiles = 0, preprocess = 0, links = 0;
+    char *next = nullptr;
+    for (char *p = strtok_r(r.out.data, "\n", &next); p; p = strtok_r(nullptr, "\n", &next)) {
+        if (strstr(p, " emit-c --lib --lib-root=. ")) ++splits;
+        if (strncmp(p,FILCC " ",strlen(FILCC " "))) continue;
+        if (strstr(p," -c ")) {
+            if (only) REQUIRE(strstr(p,only));
+            ++compiles;
+        } else if (strstr(p," -E ")) ++preprocess;
+        else if (strstr(p," -o build/safec23.new.")) ++links;
+        else REQUIRE(!only);
+    }
+    REQUIRE(splits == (unsigned)emit);
+    if (only) {
+        const unsigned count = *only ? 1 : 0;
+        REQUIRE(compiles == count && preprocess == count && links == count);
+    } else REQUIRE(compiles && links == 1);
+    free_result(r);
+}
+
+/* Exercise the shipped rules with private inputs and a completely
+ * independent build directory. No changes to the caller's checkout. */
+static void production_incremental(const TestDir *linked) {
+    TestDir work = make_test_dir("storage-make"), out;
+    int n = snprintf(out.path,sizeof out.path,"%s/build/selfhost/storage",work.path);
+    REQUIRE(n > 0 && (size_t)n < sizeof out.path);
+    require_success((const char *const[]){ "cp", "-R", "Makefile", "src", "include", "stdlib", "verification", work.path, nullptr });
+    storage_rebuild(&work,true,nullptr);
+    same_split_tree(linked,&out);
+    storage_rebuild(&work,false,"");
+    TestPath source = test_path(&work,STORAGE_INTERN);
+    Blob original = read_file(source.text);
+    char *prime = strstr(original.data,"1099511628211ULL");
+    REQUIRE(prime);
+    prime[12] = '3';
+    write_file(source.text,original.data);
+    const char *partition = " -c -o build/obj-release/selfhost/storage/intern_sc.o build/obj-release/selfhost/storage/intern_sc.i";
+    storage_rebuild(&work,true,partition);
+    storage_rebuild(&work,false,"");
+    prime[12] = '1';
+    write_file(source.text,original.data);
+    free(original.data);
+    storage_rebuild(&work,true,partition);
+    same_split_tree(linked,&out);
+    for (size_t i = 0; i < SPLIT_FILES; ++i) {
+        REQUIRE(unlink(test_path(&out,split_files[i]).text) == 0);
+        storage_rebuild(&work,true,nullptr);
+        same_split_tree(linked,&out);
+        storage_rebuild(&work,false,"");
+    }
+    require_success((const char *const[]){ "rm", "-rf", "--", work.path, nullptr });
+    puts("PASS production Makefile: 0 no-op compiles, 1 private partition, 6 missing outputs regenerated");
+}
+
 static void test_storage_bundle(const Setup *s) {
+    TestDir linked;
+    int n = snprintf(linked.path,sizeof linked.path,"%s/storage",s->generated);
+    REQUIRE(n > 0 && (size_t)n < sizeof linked.path);
+    storage_symbols(s);
+    production_incremental(&linked);
     storage_rejections(s);
     TestDir copy = make_test_dir("storage-root");
     TestPath src = test_path(&copy, "src"), common = test_path(&copy, "src/common");
@@ -3049,6 +3156,7 @@ static void test_storage_bundle(const Setup *s) {
             if (!variant) continue;
             same_split_tree(&baseline, &dir);
             if (!i && variant == 1) {
+                same_split_tree(&linked,&baseline);
                 Blob intern = read_file(test_path(&dir, "intern_sc.c").text);
                 REQUIRE(strstr(intern.data, "r.append = arena_append(") && !strstr(intern.data, "sc_arena_"));
                 free(intern.data);

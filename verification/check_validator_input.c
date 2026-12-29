@@ -1158,7 +1158,7 @@ int main(int argc, char **argv) {
         BuUnits *bits=bitset_units(argv+2);
         return bits==nullptr || borrow_transfer_proof(bits,argv[5]) || sweep_proof(bits,argv[5]) || decision_proof(argv[5]) || return_proof(argv[6]) || block_proof(bits,argv[5]);
     }
-    if (argc == 12 && strcmp(argv[1], "--ownership") == 0) return ownership_refinement(argv + 2);
+    if (argc == 17 && strcmp(argv[1], "--ownership") == 0) return ownership_refinement(argv + 2);
     if (argc == 5 && strcmp(argv[1], "--bitset") == 0) {
         BuUnits *u = bitset_units(argv + 2);
         if (u == nullptr || !bitset_source(u) ||

@@ -78,7 +78,9 @@ switching the bootstrap. Neither new flag is part of the first phase.
 |---|---|
 | 11.0 | Check a bounded byte arena and its shared interface. Test capacity and usage before writing. |
 | 11.1 | Call append directly from an interner. Compare stable IDs, exact bytes and failure behavior on both backends. |
-| 12 | Qualify shared storage and interning against the C implementations, including growth and stale views. |
+| 11.2–11.3 | Stabilize module identities, filter exports and split a checked graph into separately compiled partitions. |
+| 11.4a | Compare the growing arena and interner with their C twins, including failed allocations and retries, outside the compiler link. |
+| 11.4b | Link the split storage bundle through C hosts. Check the linked proof units, fixed point, symbols and incremental builds. |
 | 13 | Move spans and diagnostics to IDs. Compare locations and messages. |
 | 14 | Connect lexing and preprocessing. Replay token, expansion and budget cases. |
 | 15 | Move parsing and AST storage. Check nesting limits and rollback. |
@@ -94,6 +96,26 @@ switching the bootstrap. Neither new flag is part of the first phase.
 | 25 | Move encoders and image writers. Check each target ABI and image. |
 | 26 | Integrate the driver through audited host services. Rebuild independently and compare successive compiler generations. |
 
+## Milestone 11.4 cutover
+
+Stage 0 keeps the C23 arena and interner. It checks `arena.sc` and
+`intern.sc` together with the five public names in `storage.exports`.
+The two partitions share type and internal headers. Only the checked
+interner calls the hidden `arena_append`. The host allocates memory,
+refreshes views and publishes successful operations. The ten existing
+standalone emissions keep their own rules.
+
+Release objects come from four preprocessed units. Ownership checks
+both hosts and both partitions against fixed rules and exercises the
+C twins as negative controls. GD17 interprets the host and checked
+arena together. GD19 binds them with separate digests. The workflow
+compares all six outputs across stages for the host and five targets,
+compares the host files to the production build, audits the executable
+and rebuilds an isolated copy with the real Makefile.
+
+This is the 11.4b candidate. Production status remains pending musl CI
+on this revision. The 11.4a run covers the earlier comparison only.
+
 ## Evidence and limits
 
 [The workflow test](../../tests/selfhost_wf_test.c) exercises the
@@ -107,8 +129,8 @@ advancing either counter. No stored value or result carries a reference.
 
 The [shared spelling sequence](../../tests/selfhost_intern.c) compares
 symbol IDs, counts, lengths and stored bytes through the C interner
-and both checked backends. Growing the C table exercises its existing
-implementation. The checked storage stays bounded. The workflow
+and both checked backends. This earlier fixture uses bounded checked storage.
+The separate 11.4 test compares growing tables with independent C twins. The workflow
 also links a host C consumer against the emitted bundle and compares
 the default host emission with the explicit host target.
 
@@ -120,4 +142,4 @@ controls. A complete program retains direct-call inference.
 
 These are regression checks for MSC-001 through MSC-005, MSC-008,
 MSC-013 and MSC-016. They establish no general safety result for C
-callers, no production migration and no independence from Fil-C.
+callers or independence from Fil-C.

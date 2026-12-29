@@ -1,48 +1,7 @@
 /* Private compiler arena. A successful request owns a fresh suffix of
  * the active chunk or a prefix of fresh malloc storage. The allocation
  * counter is instrumentation, never a bound on the returned interval. */
-typedef struct {bool complement,end,advance,base,capacity,fresh,multiply,zero;} ArenaRule;
-static bool cursor(const char *p,ArenaRule *r){
-    return take(&p,"static void sc_arena_oom(void) {\n"
-        "    fputs(\"safec23: fatal: out of memory in arena allocator\\n\", ")
-        &&(take(&p,"stderr")||take(&p,"(stderr)"))
-        &&take(&p,");\n    abort();\n}\n\n"
-        "static size_t sc_align_up(size_t value, size_t align) {\n"
-        "    if (align <= 1) {\n        return value;\n    }\n    size_t rem = value % align;\n"
-        "    if (rem == 0) {\n        return value;\n    }\n    size_t add = ")
-        &&alt(&p,"align - rem","rem",&r->complement)
-        &&take(&p,";\n    size_t out = 0;\n    if (__builtin_add_overflow((value), (add), (&out))) {\n"
-        "        sc_arena_oom();\n    }\n    return out;\n}\n\n"
-        "static ScArenaChunk *sc_arena_new_chunk(size_t cap) {\n"
-        "    ScArenaChunk *chunk = malloc(sizeof(ScArenaChunk));\n"
-        "    if (chunk == nullptr) {\n        sc_arena_oom();\n    }\n    chunk->data = malloc(cap);\n"
-        "    if (chunk->data == nullptr) {\n        free(chunk);\n        sc_arena_oom();\n    }\n"
-        "    chunk->next = nullptr;\n    chunk->cap = cap;\n    chunk->used = 0;\n    return chunk;\n}\n");
-}
-static bool allocate(const char *p,ArenaRule *r){
-    return take(&p,"void *sc_arena_alloc_aligned(ScArena *arena, size_t size, size_t align) {\n"
-        "    if (align == 0) {\n        align = alignof(max_align_t);\n    }\n"
-        "    if (size == 0) {\n        size = 1;\n    }\n\n    if (arena->head != nullptr) {\n"
-        "        size_t aligned = sc_align_up(arena->head->used, align);\n        size_t end = 0;\n"
-        "        if (!__builtin_add_overflow((aligned), (size), (&end)) && ")
-        &&alt(&p,"end","aligned",&r->end)
-        &&take(&p," <= arena->head->cap) {\n            arena->head->used = ")
-        &&alt(&p,"end","aligned",&r->advance)
-        &&take(&p,";\n            arena->total_allocated += size;\n            return arena->head->data + ")
-        &&alt(&p,"aligned","end",&r->base)
-        &&take(&p,";\n        }\n    }\n\n    size_t chunk_cap = arena->default_chunk_size;\n"
-        "    if (chunk_cap ")&&alt(&p,"<",">",&r->capacity)
-        &&take(&p," size) {\n        chunk_cap = size;\n    }\n"
-        "    ScArenaChunk *chunk = sc_arena_new_chunk(chunk_cap);\n    chunk->next = arena->head;\n"
-        "    arena->head = chunk;\n    chunk->used = ")&&alt(&p,"size","0",&r->fresh)
-        &&take(&p,";\n    arena->total_allocated += size;\n    return chunk->data;\n}\n\n"
-        "void *sc_arena_calloc_aligned(ScArena *arena, size_t count, size_t size, size_t align) {\n"
-        "    size_t total = 0;\n    if (__builtin_")&&alt(&p,"mul","add",&r->multiply)
-        &&take(&p,"_overflow((count), (size), (&total))) {\n        sc_arena_oom();\n    }\n"
-        "    void *ptr = sc_arena_alloc_aligned(arena, total, align);\n"
-        "    if (total > 0) {\n        memset(ptr, 0, ")&&alt(&p,"total","count",&r->zero)
-        &&take(&p,");\n    }\n    return ptr;\n}\n");
-}
+#include "storage_units.h"
 static bool storage(ArenaRule r){
     /* Affine expressions over (alignment, nonzero remainder).
      * Exact quotient cancellation on success, overflow is terminal. */
@@ -54,7 +13,7 @@ static bool storage(ArenaRule r){
         bool overflow=flags&1,head=flags&2,add_overflow=flags&4,room=flags&8;
         bool short_chunk=flags&16,header=flags&32,data=flags&64,empty=flags&128;
         if(total!=PRODUCT)return false;
-        if(overflow)continue; /* no return from sc_arena_oom */
+        if(overflow)continue; /* failed plan cannot publish an address */
         bool fast=head&&!add_overflow&&(!r.end||room);
         if(fast){
             unsigned cursor=r.advance?END:ALIGNED,base=r.base?ALIGNED:END;
@@ -62,7 +21,10 @@ static bool storage(ArenaRule r){
         }else{
             if(!header||!data)continue;
             bool use_size=short_chunk==r.capacity;
-            unsigned cursor=r.fresh?PRODUCT:ZERO;
+            /* A zero product reserves one byte. A fresh slab starts
+             * at zero, and its used cursor is the planned end. */
+            unsigned cursor=r.fresh&&r.advance?PRODUCT:ZERO;
+            if(!r.base)return false;
             if((short_chunk&&!use_size)||cursor!=PRODUCT)return false;
         }
         if(!empty&&(r.zero?total:COUNT)!=PRODUCT)return false;
