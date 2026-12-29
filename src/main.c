@@ -77,6 +77,7 @@ int main(int argc, char **argv) {
         .target = &o.target, .diagnostics = stderr,
         .werror = o.werror, .recursion_limit = o.recursion_limit,
         .emit_library = o.emit_library,
+        .library_root_dir = o.library_root_dir,
     };
     bool interactive = !o.no_review && (o.command == SC_CMD_BUILD || o.command == SC_CMD_VERIFY_FILC) &&
                        sc_review_is_interactive();

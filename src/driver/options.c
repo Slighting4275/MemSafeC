@@ -26,6 +26,8 @@ static void sc_print_usage(FILE *out) {
             "  -o <path>            Output file path\n"
             "  --lib                With emit-c: emit a unit to link into a C program, without main\n"
             "  --lib-header=<path>  With emit-c --lib: also write a C header for its functions\n"
+            "  --lib-root=DIR       With emit-c --lib: order and name modules relative to DIR\n"
+            "  --lib-exports=FILE   With emit-c --lib: declare only listed functions (one name per line)\n"
             "  -I <dir>             Add header include directory\n"
             "  --target=<triple>    Target ABI (%s)\n"
             "  --backend=<mode>     Backend: filcc (default) or native (from-scratch cross-compiler)\n"
@@ -107,6 +109,10 @@ static int sc_validate(ScDriverOptions *o, const char *cpu_features, FILE *err) 
     }
     if (o->library_header_path != nullptr && (!o->emit_library || o->library_header_path[0] == '\0')) {
         sc_report_error(err, "SC0016", "--lib-header needs a path and requires emit-c --lib");
+        return 2;
+    }
+    if ((o->library_root_dir || o->library_exports_path) && !o->emit_library) {
+        sc_report_error(err, "SC0016", "--lib-root and --lib-exports require emit-c --lib");
         return 2;
     }
     if (o->command != SC_CMD_PKG && o->input_count == 0) {
@@ -197,6 +203,17 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
             o->emit_library = true;
         } else if (o->command == SC_CMD_EMIT_C && strncmp(arg, "--lib-header=", sizeof "--lib-header=" - 1) == 0) {
             o->library_header_path = arg + sizeof "--lib-header=" - 1;
+        } else if (strncmp(arg, "--lib-root=", sizeof "--lib-root=" - 1) == 0 ||
+                   strncmp(arg, "--lib-exports=", sizeof "--lib-exports=" - 1) == 0) {
+            const char *value = strchr(arg, '=') + 1;
+            const char **slot = strncmp(arg, "--lib-root=", sizeof "--lib-root=" - 1) == 0
+                ? &o->library_root_dir : &o->library_exports_path;
+            if (*slot || !*value || *value == '=' || strpbrk(value, "\r\n") || strncmp(value, "--", 2) == 0) {
+                sc_report_error(err, "SC0016", "expected one path per library option: '%s'", arg);
+                sc_driver_options_destroy(o);
+                return 2;
+            }
+            *slot = value;
         } else if (o->command == SC_CMD_PKG && strcmp(arg, "--lib") == 0) {
             o->pkg_init_lib = true;
         } else if (o->command == SC_CMD_PKG && strcmp(arg, "--bin") == 0) {

@@ -2525,13 +2525,58 @@ bool sc_emit_c23(const ScInterner *intern,
     return true;
 }
 
-static bool sc_library_exports(const ScDecl *d) {
-    return d->kind == SC_DECL_FUNC && d->func.body != nullptr && !d->func.is_static;
+static bool sc_library_exports(const ScDecl *d, const bool *selected) {
+    return d->kind == SC_DECL_FUNC && d->func.body != nullptr && !d->func.is_static &&
+           (selected == nullptr || selected[d->name]);
+}
+
+static void sc_library_types(ScReachedTypes *types, const ScTranslationUnit *tu, const bool *selected) {
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (!sc_library_exports(d, selected)) continue;
+        sc_reach_type(types, d->func.resolved_ret_type, true);
+        for (size_t p = 0; p < d->func.param_count; ++p) sc_reach_type(types, d->func.params[p].resolved_type, true);
+    }
+}
+
+/* A function-only list authorizes layouts through its API headers. A
+ * forward declaration there cannot authorize a private definition. */
+static bool sc_public_tag(const ScTranslationUnit *tu, const bool *selected, ScDeclKind kind, ScSymId name) {
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *tag = tu->decls[i];
+        if (tag->kind != kind || tag->name != name || tag->span.file_id == tag->tag_input) continue;
+        for (size_t j = 0; j < tu->decl_count; ++j) {
+            const ScDecl *d = tu->decls[j];
+            if (d->kind == SC_DECL_FUNC && selected[d->name] && !d->func.is_static &&
+                d->func.body == nullptr && d->span.file_id == tag->span.file_id) return true;
+        }
+    }
+    return false;
+}
+
+ScSymId sc_library_private_type(const ScSemaContext *sema, const ScTranslationUnit *tu, const bool *selected) {
+    ScEmitter reached = { .intern = sema->intern, .sema = sema };
+    ScReachedTypes types = { .em = &reached };
+    sc_library_types(&types, tu, selected);
+    ScSymId hidden = SC_SYM_NONE;
+    for (size_t i = 0; i < types.record_count && hidden == SC_SYM_NONE; ++i) {
+        const ScStructInfo *r = types.records[i].info;
+        if (!r->is_runtime_builtin && !sc_public_tag(tu, selected, SC_DECL_STRUCT, r->name)) hidden = r->name;
+    }
+    for (size_t i = 0; i < types.enum_count && hidden == SC_SYM_NONE; ++i) {
+        ScSymId name = types.enums[i]->name;
+        if (!sc_public_tag(tu, selected, SC_DECL_ENUM, name)) hidden = name;
+    }
+    free(types.records);
+    free(types.enums);
+    free(reached.slices);
+    return hidden;
 }
 
 bool sc_emit_library_header(const ScInterner *intern,
                             const ScSemaContext *sema,
                             const ScTranslationUnit *tu,
+                            const bool *selected,
                             const char *guard,
                             FILE *out) {
     ScEmitter em = { .intern = intern, .sema = sema, .out = out, .library = true };
@@ -2539,12 +2584,7 @@ bool sc_emit_library_header(const ScInterner *intern,
 
     ScEmitter reached = { .intern = intern, .sema = sema };
     ScReachedTypes types = { .em = &reached };
-    for (size_t i = 0; i < tu->decl_count; ++i) {
-        const ScDecl *d = tu->decls[i];
-        if (!sc_library_exports(d)) continue;
-        sc_reach_type(&types, d->func.resolved_ret_type, true);
-        for (size_t p = 0; p < d->func.param_count; ++p) sc_reach_type(&types, d->func.params[p].resolved_type, true);
-    }
+    sc_library_types(&types, tu, selected);
     bool uses_sync = false;
     for (size_t i = 0; i < types.record_count; ++i) uses_sync |= types.records[i].info->is_runtime_builtin;
 
@@ -2559,7 +2599,7 @@ bool sc_emit_library_header(const ScInterner *intern,
           out);
     sc_emit_unit_types(&em, &types);
     for (size_t i = 0; i < tu->decl_count; ++i) {
-        if (sc_library_exports(tu->decls[i])) sc_emit_function(&em, tu->decls[i], true);
+        if (sc_library_exports(tu->decls[i], selected)) sc_emit_function(&em, tu->decls[i], true);
     }
     fprintf(out, "\n#endif /* %s */\n", guard);
 

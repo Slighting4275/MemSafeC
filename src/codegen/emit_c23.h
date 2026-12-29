@@ -29,14 +29,21 @@ typedef struct ScFilcBridgeAbi {
                                const ScEmitOptions *opts,
                                FILE *out);
 
+/* selected is indexed by source symbol ID. Return the first private tag
+ * reached by a selected signature, or SC_SYM_NONE. */
+[[nodiscard]] ScSymId sc_library_private_type(const ScSemaContext *sema,
+                                              const ScTranslationUnit *tu, const bool *selected);
+
 /* Writes a C header for a unit emitted with opts->library: the prototypes of
  * the functions it defines with external linkage and the types their signatures
- * reach, directly or through other types, as sc_emit_c23
- * emits them. guard names the include guard. Slice types have guards of their own, so
- * one C file can include several of these headers. Returns false on a write error. */
+ * reach, directly or through other types, as sc_emit_c23 emits them. A null
+ * selection includes all exports. guard names the include guard. Slice types
+ * have guards of their own, so one C file can include several of these headers.
+ * Returns false on a write error. */
 [[nodiscard]] bool sc_emit_library_header(const ScInterner *intern,
                                           const ScSemaContext *sema,
                                           const ScTranslationUnit *tu,
+                                          const bool *selected,
                                           const char *guard,
                                           FILE *out);
 

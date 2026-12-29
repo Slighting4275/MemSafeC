@@ -42,6 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define SEMVER_HARNESS "tests/selfhost/semver_harness.sc"
@@ -211,6 +212,7 @@ typedef struct Emitted {
 /* Keep the test-only bundle separate from the production module inventory. */
 typedef struct Library {
     const char *unit, *header;
+    const char *root, *exports;
     const char *const *sources;
     size_t count;
     void (*inspect)(const Setup *, const Emitted *, const char *target);
@@ -237,12 +239,14 @@ static Emitted check_emission(const Setup *s, const Library *lib, const char *ta
     path_in(header, s->work, lib->header);
     snprintf(header_option, sizeof header_option, "--lib-header=%s", header);
     const char *const stages[] = { s->stage0, s->compiler };
-    const char **args = calloc(lib->count + 8, sizeof *args);
+    const char **args = calloc(lib->count + 10, sizeof *args);
     REQUIRE(args != nullptr);
     size_t n = 1; /* args[0] selects the stage. */
     args[n++] = "emit-c";
     args[n++] = "--lib";
     args[n++] = header_option;
+    if (lib->root) args[n++] = lib->root;
+    if (lib->exports) args[n++] = lib->exports;
     args[n++] = "-o";
     args[n++] = unit;
     for (size_t j = 0; j < lib->count; ++j) args[n++] = lib->sources[j];
@@ -1912,6 +1916,227 @@ static void test_bundle_emission(const Setup *s) {
     (void)check_fixed_point(s, &lib, nullptr);
 }
 
+static void inspect_filtered(const Setup *s, const Emitted *pair, const char *target) {
+    require_one_definition(pair->header.data, "struct ArenaResult {");
+    require_one_definition(pair->header.data, "enum ArenaStatus : uint8_t {");
+    require_one_definition(pair->header.data, " intern(");
+    REQUIRE(!strstr(pair->header.data, "arena_append"));
+    REQUIRE(strstr(pair->unit.data, "arena_append(bytes, (*used), text)"));
+    check_program(s, s->work, "#include \"filtered.h\"\nvoid use(void) { (void)&intern; }\n", nullptr);
+    printf("PASS filtered bundle: stage 0/1 and strict C23 header (%s)\n", target ? target : "host");
+}
+
+static void test_filtered_bundle(const Setup *s) {
+    char path[PATH_SIZE], exports[PATH_SIZE + 16];
+    path_in(path, s->work, "exports");
+    snprintf(exports, sizeof exports, "--lib-exports=%s", path);
+    const char *sources[] = { INTERN_SOURCE, ARENA_SOURCE };
+    Library lib = { .unit = "filtered.c", .header = "filtered.h", .sources = sources, .count = 2,
+                    .root = "--lib-root=tests/selfhost", .exports = exports, .inspect = inspect_filtered };
+    write_file(path, "intern\n");
+    (void)check_fixed_point(s, &lib, nullptr);
+    lib.root = nullptr;
+    sources[0] = ARENA_SOURCE;
+    sources[1] = INTERN_SOURCE;
+    Emitted filtered = check_emission(s, &lib, nullptr);
+    lib.inspect = nullptr;
+    write_file(path, "intern\r\narena_append");
+    Emitted both = check_emission(s, &lib, nullptr);
+    REQUIRE(same_blob(filtered.unit, both.unit));
+    free_emitted(filtered);
+    write_file(path, "arena_append\nintern\n");
+    Emitted reversed = check_emission(s, &lib, nullptr);
+    REQUIRE(same_emitted(&both, &reversed));
+    free_emitted(reversed);
+    lib.exports = nullptr;
+    Emitted unfiltered = check_emission(s, &lib, nullptr);
+    REQUIRE(same_emitted(&both, &unfiltered));
+    free_emitted(unfiltered);
+    free_emitted(both);
+    remove_file(s, "exports");
+}
+
+static void reject_contract(const Setup *s, const char *code, const char *option,
+                            const char *a, const char *b) {
+    char unit[PATH_SIZE], header[PATH_SIZE], header_arg[PATH_SIZE + 16];
+    path_in(unit, s->work, "reject.c");
+    path_in(header, s->work, "reject.h");
+    snprintf(header_arg, sizeof header_arg, "--lib-header=%s", header);
+    const char *stages[] = { s->stage0, s->compiler };
+    for (size_t i = 0; i < 2; ++i) {
+        Result r = run_command_timeout((const char *const[]){ stages[i], "emit-c", "--lib", header_arg,
+                                       "-o", unit, option, a, b, nullptr }, SECONDS);
+        if (r.status != 1 || !strstr(r.err.data, code))
+            fprintf(stderr, "%s %s expected %s, got %d\n%s", option, a, code, r.status, r.err.data);
+        REQUIRE(r.status == 1 && strstr(r.err.data, code));
+        REQUIRE(access(unit, F_OK) != 0 && access(header, F_OK) != 0);
+        free_result(r);
+    }
+}
+
+static void test_module_ids(const Setup *s) {
+    TestDir first = make_test_dir("root"), other = make_test_dir("relocated");
+    TestPath x = test_path(&first, "x.sc"), y = test_path(&first, "Y.sc"), a = test_path(&first, "A.sc");
+    TestPath copy = test_path(&other, "x.sc"), second = test_path(&other, "Y.sc");
+    static const char left[] = "static const int g = 4;\nstatic int f(void) { return g; }\nint x(void) { return f(); }\n";
+    static const char right[] = "static int f(void) { return 2; }\nint y(void) { return f(); }\n";
+    write_file(x.text, left);
+    write_file(copy.text, left);
+    write_file(y.text, right);
+    write_file(second.text, right);
+    write_file(a.text, "int earlier(void) { return 1; }\n");
+    char root[PATH_SIZE], relocated[PATH_SIZE];
+    snprintf(root, sizeof root, "--lib-root=%s/.", first.path);
+    snprintf(relocated, sizeof relocated, "--lib-root=%s", other.path);
+    const char *inputs[] = { x.text, y.text, a.text };
+    Library lib = { .unit = "id.c", .header = "id.h", .sources = inputs, .count = 2, .root = root };
+    Emitted original = check_emission(s, &lib, nullptr);
+    REQUIRE(strstr(original.unit.data, "msc11_tu_782e7363_n_66("));
+    REQUIRE(strstr(original.unit.data, "msc11_tu_782e7363_n_67"));
+    REQUIRE(strstr(original.unit.data, "msc11_tu_592e7363_n_66("));
+    REQUIRE(!strstr(original.unit.data, "__sc_tu") && !strstr(original.unit.data, first.path));
+    check_program(s, s->work, original.unit.data, nullptr);
+    inputs[0] = y.text;
+    inputs[1] = x.text;
+    Emitted reversed = check_emission(s, &lib, nullptr);
+    REQUIRE(same_emitted(&original, &reversed));
+    free_emitted(reversed);
+    lib.count = 3;
+    Emitted larger = check_emission(s, &lib, nullptr);
+    REQUIRE(strstr(larger.unit.data, "msc11_tu_782e7363_n_66(") &&
+            strstr(larger.unit.data, "msc11_tu_592e7363_n_66("));
+    free_emitted(larger);
+    lib.count = 2;
+    lib.root = relocated;
+    inputs[0] = second.text;
+    TestPath sub = test_path(&other, "sub");
+    REQUIRE(mkdir(sub.text, 0700) == 0);
+    TestPath alias = test_path(&other, ".//sub\\../x.sc");
+    inputs[1] = alias.text;
+    Emitted moved = check_emission(s, &lib, nullptr);
+    REQUIRE(same_emitted(&original, &moved));
+    free_emitted(original);
+    free_emitted(moved);
+    reject_contract(s, "duplicate library module", relocated, alias.text, copy.text);
+    REQUIRE(rmdir(sub.text) == 0);
+    const char *base = strrchr(other.path, '/');
+    REQUIRE(base);
+    char reentry[PATH_SIZE];
+    snprintf(reentry, sizeof reentry, "%s/..%s/x.sc", other.path, base);
+    reject_contract(s, "within --lib-root", relocated, reentry, nullptr);
+    reject_contract(s, "within --lib-root", root, copy.text, nullptr);
+    TestPath link = test_path(&first, "link.sc");
+    char *outside = realpath(copy.text, nullptr);
+    REQUIRE(outside && symlink(outside, link.text) == 0);
+    free(outside);
+    reject_contract(s, "within --lib-root", root, link.text, nullptr);
+    REQUIRE(unlink(link.text) == 0);
+    /* The encoded symbol alone exceeds the legacy stack buffer. */
+    char filename[164], expected[360] = "msc11_tu_";
+    memset(filename, 'a', 160);
+    memcpy(filename + 160, ".sc", sizeof ".sc");
+    char *digits = expected + strlen(expected);
+    for (size_t i = 0; i < 160; ++i) memcpy(digits + i * 2, "61", 2);
+    memcpy(digits + 320, "2e7363_n_66(", sizeof "2e7363_n_66(");
+    TestPath long_path = test_path(&other, filename);
+    write_file(long_path.text, right);
+    inputs[0] = long_path.text;
+    lib.count = 1;
+    Emitted wide = check_emission(s, &lib, nullptr);
+    REQUIRE(strstr(wide.unit.data, expected));
+    check_program(s, s->work, wide.unit.data, nullptr);
+    free_emitted(wide);
+    write_file(copy.text, "static int f(void) { return 1; }\nint x(int msc11_tu_782e7363_n_66) { return f(); }\n");
+    reject_contract(s, "collides with a source identifier", relocated, copy.text, nullptr);
+    remove_test_dir(&first);
+    remove_test_dir(&other);
+    puts("PASS canonical module IDs: reorder, relocation, insertion, duplicate, escape and collision controls");
+}
+
+static void test_export_contract(const Setup *s) {
+    TestDir dir = make_test_dir("exports");
+    TestPath src = test_path(&dir, "api.sc"), other = test_path(&dir, "other.sc");
+    TestPath list = test_path(&dir, "names"), api = test_path(&dir, "api.h");
+    char option[PATH_SIZE];
+    snprintf(option, sizeof option, "--lib-exports=%s", list.text);
+    write_file(src.text, "struct Tag { int n; };\nstatic const int value = 1;\n"
+                         "int proto(void);\nextern int foreign(void);\n"
+                         "static int local(void) { return value; }\nint entry(void) { return local(); }\n");
+    reject_contract(s, "unreadable", option, src.text, nullptr);
+    static const char *const invalid[] = {
+        "", "missing", "entry\nentry\n", "local", "Tag", "value", "proto", "foreign", "__sc_drop_Tag",
+        "entry ", " entry", "entry\n\n", "entry()", "entry,proto", "1abc", "#comment",
+    };
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        write_file(list.text, invalid[i]);
+        reject_contract(s, "error[SC0016]", option, src.text, nullptr);
+    }
+    FILE *f = fopen(list.text, "wb");
+    REQUIRE(f && fwrite("entry\0bad", 1, 9, f) == 9 && fclose(f) == 0);
+    reject_contract(s, "expected one function identifier", option, src.text, nullptr);
+    write_file(list.text, "entry\n");
+    write_file(other.text, "static int entry(void) { return 3; }\n");
+    reject_contract(s, "unique non-static", option, src.text, other.text);
+    write_file(other.text, "int entry(void) { return 3; }\n");
+    reject_contract(s, "error[SC0227]", option, src.text, other.text);
+    write_file(src.text, "[[sc::filc_extern]] int entry(void);\n");
+    reject_contract(s, "error[SC0226]", option, src.text, nullptr);
+    write_file(list.text, "arena_append\n");
+    reject_contract(s, "error[SC0226]", option, INTERN_SOURCE, nullptr);
+    write_file(src.text, "void keep(const int **out, const int *input) { *out = input; }\n");
+    write_file(other.text, "void keep(const int **out, const int *input);\n"
+                           "int entry(void) { int x = 1; const int *p = &x; keep(&p, &x); return *p; }\n");
+    write_file(list.text, "entry\n");
+    reject_contract(s, "error[SC0405]", option, src.text, other.text);
+    REQUIRE(unlink(list.text) == 0);
+    reject_contract(s, "error[SC0405]", option, other.text, src.text);
+
+    write_file(list.text, "entry\n");
+    write_file(src.text, "struct Secret { int n; };\nstruct Secret entry(void) { struct Secret x = { 1 }; return x; }\n");
+    reject_contract(s, "private type 'Secret'", option, src.text, nullptr);
+    /* Only the inner type is private. Reaching the public wrapper alone
+     * cannot detect a leak through any of these fields. */
+    static const char *const fields[] = {
+        "struct Secret rows[2];", "const struct Secret[_Slice] items;", "Visit visit;", "enum Private mode;",
+        "enum Kind tag; union { [[sc::when(A)]] int n; [[sc::when(B)]] struct Secret payload; };",
+    };
+    write_file(src.text, "#include <stdint.h>\nstruct Secret { int n; };\nenum Private : uint8_t { HIDDEN };\n"
+                         "typedef int (*Visit)(const struct Secret *s);\n#include \"api.h\"\n"
+                         "int entry(const struct Outer *o) { return 0; }\n");
+    for (size_t i = 0; i < sizeof fields / sizeof *fields; ++i) {
+        char text[512];
+        snprintf(text, sizeof text, "enum Kind : uint8_t { A, B };\n%sstruct Outer { %s };\n"
+                 "int entry(const struct Outer *o);\n", i == 4 ? "[[sc::tagged_by(tag)]] " : "", fields[i]);
+        write_file(api.text, text);
+        reject_contract(s, i == 3 ? "private type 'Private'" : "private type 'Secret'", option, src.text, nullptr);
+    }
+    remove_test_dir(&dir);
+    puts("PASS library exports: exact names, definitions, SC0226, SC0405 and transitive private types");
+}
+
+static void test_library_options(const Setup *s) {
+    static const char *const bad[][3] = {
+        { "--lib-root=" }, { "--lib-exports=" }, { "--lib-root" }, { "--lib-exports" },
+        { "--lib-root=.", "--lib-root=." }, { "--lib-exports=x", "--lib-exports=y" },
+        { "--lib-root==." }, { "--lib-exports=--lib" }, { "--lib-split=x" },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i) {
+        Result r = run_command((const char *const[]){ s->compiler, "emit-c", "--lib", ARENA_SOURCE,
+                                                      bad[i][0], bad[i][1], nullptr });
+        REQUIRE(r.status == 2);
+        free_result(r);
+    }
+    const char *options[] = { "--lib-root=.", "--lib-exports=x" };
+    const char *commands[] = { "check", "emit-c", "build" };
+    for (size_t i = 0; i < 2; ++i) {
+        for (size_t j = 0; j < 3; ++j) {
+            Result r = run_command((const char *const[]){ s->compiler, commands[j], options[i], ARENA_SOURCE, nullptr });
+            REQUIRE(r.status == 2);
+            free_result(r);
+        }
+    }
+}
+
 static void test_bundle_rejections(const Setup *s) {
     static const Rejection cases[] = {
         { "SC0226", nullptr }, /* Omit the definition of arena_append. */
@@ -2249,6 +2474,10 @@ int main(int argc, char **argv) {
     path_in(s.work, build, "selfhost-wf.XXXXXX");
     REQUIRE(mkdtemp(s.work) != nullptr);
     test_bundle_emission(&s);
+    test_library_options(&s);
+    test_module_ids(&s);
+    test_filtered_bundle(&s);
+    test_export_contract(&s);
     test_bundle_rejections(&s);
     test_export_outlives(&s);
     test_intern_harness(&s);

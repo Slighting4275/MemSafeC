@@ -1,3 +1,4 @@
+#define _XOPEN_SOURCE 700
 #include "driver/frontend.h"
 
 #include "check/check.h"
@@ -8,6 +9,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 void sc_frontend_init(ScFrontend *fe, const ScFrontendOptions *options) {
     *fe = (ScFrontend){ .options = *options };
@@ -34,15 +36,112 @@ static bool frontend_parse_source(ScFrontend *fe, const ScFrontendSource *source
            sc_parse(&fe->arena, &fe->intern, &fe->diag, &fe->tokens, out);
 }
 
+typedef struct LibraryInput {
+    ScFrontendSource source;
+    const char *id;
+} LibraryInput;
+
+static int compare_inputs(const void *a, const void *b) {
+    const LibraryInput *left = a, *right = b;
+    return strcmp(left->id, right->id);
+}
+
+static char *slash_path(ScArena *arena, const char *path) {
+    char *copy = sc_arena_strdup(arena, path);
+    for (char *p = copy; *p; ++p) if (*p == '\\') *p = '/';
+    return copy;
+}
+
+static bool within_root(const char *root, const char *path) {
+    size_t n = strlen(root);
+    return strncmp(root, path, n) == 0 && (n == 1 || path[n] == '/' || path[n] == '\0');
+}
+
+/* Resolve each prefix so neither ".." nor a symlink can leave the root
+ * and re-enter it. Retain the input spelling for quoted include lookup. */
+static const char *module_id(ScArena *arena, const char *root, char *path) {
+    char *resolved = realpath(*path == '/' ? "/" : ".", nullptr);
+    if (resolved == nullptr) return nullptr;
+    bool inside = within_root(root, resolved);
+    free(resolved);
+    for (char *p = path; *p;) {
+        p += strspn(p, "/");
+        if (!*p) break;
+        p += strcspn(p, "/");
+        if (!*p) break;
+        *p = '\0';
+        resolved = realpath(path, nullptr);
+        *p = '/';
+        if (resolved == nullptr) return nullptr;
+        bool was_inside = inside;
+        inside = within_root(root, resolved);
+        free(resolved);
+        if (was_inside && !inside) return nullptr;
+    }
+    resolved = realpath(path, nullptr);
+    if (resolved == nullptr) return nullptr;
+    const char *id = nullptr;
+    struct stat st;
+    if (within_root(root, resolved) && stat(resolved, &st) == 0 && S_ISREG(st.st_mode)) {
+        id = sc_arena_strdup(arena, resolved + strlen(root) + (strcmp(root, "/") != 0));
+    }
+    free(resolved);
+    return id;
+}
+
+static bool order_library_inputs(ScFrontend *fe, const char **ids) {
+    ScFrontendOptions *o = &fe->options;
+    ScSpan none = sc_span_make(SC_FILE_NONE, 0, 0);
+    char *root = realpath(slash_path(&fe->arena, o->library_root_dir), nullptr);
+    struct stat st;
+    if (!root || stat(root, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        free(root);
+        sc_diag_error(&fe->diag, "SC0016", none, "--lib-root must name an existing directory");
+        return false;
+    }
+    LibraryInput *inputs = sc_arena_alloc_array(&fe->arena, LibraryInput, o->source_count);
+    for (size_t i = 0; i < o->source_count; ++i) {
+        char *path = slash_path(&fe->arena, o->sources[i].path);
+        inputs[i].source = o->sources[i];
+        inputs[i].source.path = path;
+        inputs[i].id = module_id(&fe->arena, root, path);
+        if (!inputs[i].id) {
+            free(root);
+            sc_report_error(fe->diag.out, "SC0016", "expected a source within --lib-root: %s", path);
+            return false;
+        }
+    }
+    free(root);
+    qsort(inputs, o->source_count, sizeof *inputs, compare_inputs);
+    ScFrontendSource *sources = sc_arena_alloc_array(&fe->arena, ScFrontendSource, o->source_count);
+    for (size_t i = 0; i < o->source_count; ++i) {
+        ids[i] = inputs[i].id;
+        if (i && strcmp(ids[i - 1], ids[i]) == 0) {
+            sc_report_error(fe->diag.out, "SC0016", "duplicate library module: %s", ids[i]);
+            return false;
+        }
+        sources[i] = inputs[i].source;
+    }
+    o->sources = sources;
+    return true;
+}
+
 /* Each source is its own preprocessing unit; their declarations form one
  * whole-program translation unit in source order (Q19), with each top-level
  * declaration tagged by its originating tu_id. */
 static bool frontend_parse(ScFrontend *fe) {
     const ScFrontendOptions *o = &fe->options;
+    const char **ids = nullptr;
+    if (o->emit_library && o->library_root_dir != nullptr && o->source_count > 0) {
+        ids = sc_arena_alloc_array(&fe->arena, const char *, o->source_count);
+        if (!order_library_inputs(fe, ids)) return false;
+    }
     ScTranslationUnit *units = calloc(o->source_count != 0 ? o->source_count : 1, sizeof *units);
     if (units == nullptr) abort();
     size_t total = 0;
     bool ok = true;
+    bool *identifiers = nullptr;
+    size_t capacity = 0;
     for (size_t i = 0; ok && i < o->source_count; ++i) {
         const ScPpOptions pp = {
             .include_dirs = o->include_dirs,
@@ -52,6 +151,21 @@ static bool frontend_parse(ScFrontend *fe) {
             .target = o->target,
         };
         ok = frontend_parse_source(fe, &o->sources[i], &pp, &units[i]);
+        if (ok && ids) {
+            /* Include locals and macro expansions, but not string literals
+             * that happen to contain a generated name. */
+            if (capacity <= fe->intern.count) {
+                size_t next = (size_t)fe->intern.entry_cap + 1;
+                bool *grown = sc_arena_alloc_array(&fe->arena, bool, next);
+                if (capacity) memcpy(grown, identifiers, capacity * sizeof *grown);
+                identifiers = grown;
+                capacity = next;
+            }
+            for (size_t j = 0; j < fe->tokens.len; ++j) {
+                const ScToken *token = &fe->tokens.data[j];
+                if (token->kind == SC_TOK_IDENT) identifiers[token->sym] = true;
+            }
+        }
         if (units[i].decl_count > SIZE_MAX - total) abort();
         total += units[i].decl_count;
     }
@@ -78,6 +192,9 @@ static bool frontend_parse(ScFrontend *fe) {
             .decls = total > 0 ? sc_arena_alloc_array(&fe->arena, ScDecl *, total) : nullptr,
             .tu_count = (uint32_t)o->source_count,
             .tu_filc_externs = tu_filc_externs,
+            .module_ids = ids,
+            .source_identifiers = identifiers,
+            .source_identifier_capacity = capacity,
         };
         size_t at = 0;
         for (size_t i = 0; i < o->source_count; ++i) {

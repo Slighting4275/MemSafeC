@@ -44,7 +44,7 @@ The first automatic edits cover removing a retired `__unsafe` token when the enc
 | `SC0013` | | `-g` where debug information is not supported |
 | `SC0014` | | `--fp-reassociate` where it has no effect, or with a value |
 | `SC0015` | | `--retain-bounds-checks` without the native backend |
-| `SC0016` | | A library unit with a `main`, or `--lib-header` without `emit-c --lib` |
+| `SC0016` | | Invalid library option, module identity, export or public type, or a library declaring main |
 | `SC0020` | | `#include` nested too deeply |
 | `SC0021` | | `#if` nested too deeply |
 | `SC0022` | | `#elif` or `#else` without `#if`, or a second `#else` |
@@ -237,7 +237,7 @@ At file scope, `auto` reports `SC0214` unless its initializer is an arithmetic c
 
 `SC0015` reports `--retain-bounds-checks` outside a native build. Use the option with `build --backend=native` to build a reference executable for bounds-check comparisons.
 
-`SC0016` reports a library unit that `emit-c --lib` cannot emit: the source declares `main`, or `--lib-header=<path>` appears without `--lib` or without a path. Remove `main` from the unit, or drop `--lib` to emit a program.
+`SC0016` reports a library declaring `main`, an invalid library option, a duplicate or out-of-root module, a private name collision, or an invalid export. Use `--lib-header=PATH`, `--lib-root=DIR` and `--lib-exports=FILE` only with `emit-c --lib`. List one non-static checked function definition per line, with no duplicates. Define public tags in included API headers that declare a listed function. The compiler checks even types reached through pointers and nested members before writing either output.
 
 `SC0029` reports a malformed macro definition or invocation, invalid token paste, invalid numeric literal after preprocessing, or invalid preprocessing expression. For a macro error, check the arguments and replacement tokens. A function-like macro is checked where it is defined, even if nothing calls it. Choose a different macro name if it is `defined`, `__VA_ARGS__` or `__VA_OPT__`. If the generated text limit is exceeded, the strings and tokens that `#` and `##` make take more than 64 MiB together, so use shorter or fewer ones. Arithmetic diagnostics identify the failing operator and explain how to correct its operands. When a macro supplies the operator or invalid operand, the diagnostic shows the invocation and the original token or `##` site. Use a `U` suffix for decimal literals above the signed 64-bit range when the value should be unsigned. When a `#embed` limit depends on whether a macro is defined, use a separate `#if` to choose the numeric limit.
 

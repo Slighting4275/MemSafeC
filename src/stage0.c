@@ -31,6 +31,7 @@ int main(int argc, char **argv) {
         .target = &o.target, .diagnostics = stderr,
         .werror = o.werror, .recursion_limit = o.recursion_limit,
         .emit_library = o.emit_library,
+        .library_root_dir = o.library_root_dir,
     };
     ScFrontend fe;
     sc_frontend_init(&fe, &frontend);

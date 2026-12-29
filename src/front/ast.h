@@ -642,6 +642,9 @@ typedef struct ScTranslationUnit {
     ScDecl **decls;
     size_t decl_count;
     uint32_t tu_count;
+    const char *const *module_ids; /* Sorted root-relative paths indexed by tu_id, or null for ordinary inputs. */
+    const bool *source_identifiers; /* In module mode, identifier tokens indexed by intern ID. */
+    size_t source_identifier_capacity;
     const ScTuFilcExtern *tu_filc_externs; /* Per-TU package-scoped [[sc::filc_extern]] allowlist, or nullptr. */
 } ScTranslationUnit;
 

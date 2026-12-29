@@ -17,7 +17,7 @@ const ScDiagCode SC_DIAG_CODES[] = {
     { .code = "SC0013", .summary = "`-g` where debug information is not supported" },
     { .code = "SC0014", .summary = "`--fp-reassociate` where it has no effect, or with a value" },
     { .code = "SC0015", .summary = "`--retain-bounds-checks` without the native backend" },
-    { .code = "SC0016", .summary = "A library unit with a `main`, or `--lib-header` without `emit-c --lib`" },
+    { .code = "SC0016", .summary = "Invalid library option, module identity, export or public type, or a library declaring main" },
     { .code = "SC0020", .summary = "`#include` nested too deeply" },
     { .code = "SC0021", .summary = "`#if` nested too deeply" },
     { .code = "SC0022", .summary = "`#elif` or `#else` without `#if`, or a second `#else`" },

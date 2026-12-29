@@ -385,9 +385,40 @@ static const ScSymEntry *sc_lookup_sym_scoped(const ScTypeChecker *tc, ScSymId n
     return nullptr;
 }
 
-static ScSymId sc_mangle_tu_sym(ScInterner *intern, uint32_t tu_id, ScSymId name) {
+static char *sc_hex_bytes(char *out, const char *bytes, size_t count) {
+    static constexpr char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < count; ++i) {
+        unsigned char byte = (unsigned char)bytes[i];
+        *out++ = hex[byte >> 4];
+        *out++ = hex[byte & 15];
+    }
+    return out;
+}
+
+static ScSymId sc_mangle_tu_sym(ScSemaContext *ctx, const ScTranslationUnit *tu, const ScDecl *d) {
+    ScInterner *intern = ctx->intern;
+    ScSymId name = d->name;
+    uint32_t tu_id = d->tu_id;
     const char *raw = sc_intern_str(intern, name);
     size_t raw_len = sc_intern_len(intern, name);
+    if (tu->module_ids) {
+        const char *module = tu->module_ids[tu_id];
+        size_t length = strlen(module), size;
+        if (ckd_add(&size, length, raw_len) || ckd_mul(&size, size, 2) ||
+            ckd_add(&size, size, sizeof "msc11_tu_" "_n_")) abort();
+        char *buf = malloc(size);
+        if (buf == nullptr) abort();
+        memcpy(buf, "msc11_tu_", sizeof "msc11_tu_" - 1);
+        char *end = sc_hex_bytes(buf + sizeof "msc11_tu_" - 1, module, length);
+        memcpy(end, "_n_", 3);
+        *sc_hex_bytes(end + 3, raw, raw_len) = '\0';
+        ScSymId id = sc_intern_n(intern, buf, size - 1);
+        free(buf);
+        if (id < tu->source_identifier_capacity && tu->source_identifiers[id]) {
+            sc_diag_error(ctx->diag, "SC0016", d->span, "private module symbol collides with a source identifier");
+        }
+        return id;
+    }
     char prefix[32];
     int plen = snprintf(prefix, sizeof(prefix), "__sc_tu%u_", tu_id);
     if (plen <= 0 || (size_t)plen >= sizeof(prefix)) abort();
@@ -5139,14 +5170,15 @@ bool sc_typecheck(ScArena *arena,
     }
 
     /* Pass 3: Register function signatures & globals */
+    bool mangle_private = tu->module_ids != nullptr || tu->tu_count > 1;
     for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];
         tc.decl_order = i;
         tc.current_tu_id = d->tu_id;
         if (d->kind == SC_DECL_FUNC) {
-            bool mangle_static = tu->tu_count > 1 && d->func.is_static &&
+            bool mangle_static = mangle_private && d->func.is_static &&
                                  strcmp(sc_intern_str(intern, d->name), "main") != 0;
-            d->emitted_name = mangle_static ? sc_mangle_tu_sym(intern, d->tu_id, d->name) : d->name;
+            d->emitted_name = mangle_static ? sc_mangle_tu_sym(out_ctx, tu, d) : d->name;
             if (d->func.is_variadic) {
                 sc_diag_error(diag, "SC0205", d->span,
                               "C variadic function definition is forbidden in safe mode");
@@ -5284,8 +5316,8 @@ bool sc_typecheck(ScArena *arena,
                 sc_diag_error(diag, "SC0220", d->span, msg);
             }
         } else if (d->kind == SC_DECL_GLOBAL) {
-            bool mangle_static = tu->tu_count > 1 && d->global.is_static;
-            d->emitted_name = mangle_static ? sc_mangle_tu_sym(intern, d->tu_id, d->name) : d->name;
+            bool mangle_static = mangle_private && d->global.is_static;
+            d->emitted_name = mangle_static ? sc_mangle_tu_sym(out_ctx, tu, d) : d->name;
             for (size_t k = 0; k < i; ++k) {
                 const ScDecl *prev = tu->decls[k];
                 if (prev->name != d->name) continue;
@@ -5313,7 +5345,7 @@ bool sc_typecheck(ScArena *arena,
     /* Rewrite lock and custom-destructor references targeting TU-private static
      * symbols to their mangled emitted names so downstream checks and drop glue
      * match unambiguously across TUs. */
-    if (tu->tu_count > 1) {
+    if (mangle_private) {
         for (size_t i = 0; i < tu->decl_count; ++i) {
             ScDecl *d = tu->decls[i];
             tc.current_tu_id = d->tu_id;
