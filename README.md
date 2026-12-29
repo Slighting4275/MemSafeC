@@ -52,7 +52,7 @@ error[SC0401]: cannot use borrow because it was invalidated by a conflicting acc
    = help: finish using the borrow before mutating or re-borrowing the underlying value
 ```
 
-### Mutexes and borrows on `fix/mutex-pointer-authority` (unreleased)
+### Mutexes and borrows on `main` (unreleased)
 
 - **Keep each mutex in place.** Initialize a local with `ScMutex m = {};`. A mutex or a record containing one cannot be copied, assigned, passed by value or stored in `thread_local` storage. Manual lock and unlock calls need a named address such as `&m` or `&object.mu`. Unlocking through a pointer parameter is `SC0703`.
 - **Keep the mutex alive for the guard.** A helper taking `ScMutex *p` can acquire its own `ScLockGuard guard = sc_lock_acquire(p);`. Moving the guard carries the borrow with it. Returning a guard for a local mutex is `SC0402`.
@@ -258,9 +258,15 @@ SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer diffe
 
 GitHub Actions runs `make safety-validation` on Linux for pull requests and pushes to `main`. It saves the source manifest, environment, gate logs, and Markdown and JSON reports as a workflow artifact. [Linux safety workflow](.github/workflows/safety.yml) · [Package verification](.github/workflows/release-package.yml)
 
-**Branch validation.** All seven local gates passed at `354868d` with no omitted cases. The Linux `pre-tag` run at `c68746c` reported zero failures and three unsupported Mach-O checks. Runtime, checked `argv` and owned arrays still need native macOS coverage on this branch. The [earlier macOS smoke run](https://github.com/Slighting4275/MemSafeC/actions/runs/48950942087) covered a different revision.
+**Local validation.** All seven Linux safety gates and `verify-filc-policy` passed at `f72cf1b`.
 
-**Legacy inputs.** The separate `make test` suite still needs [eight archived ABI rejection fixtures](verification/gd5_rejection.sha256) and the native coverage objects. Those inputs were unavailable locally. The [legacy matrix](docs/verification/gd3-legacy.tsv) records earlier results, including 60 of 321 saved cases that failed strict encoding replay. See the [legacy input contract](docs/FILC_POLICY.md#legacy-rejection-inputs) and [release requirements](docs/SPEC.md#1-mission--non-negotiable-principles).
+**Native macOS validation.** [Run #52419336936](https://github.com/Slighting4275/MemSafeC/actions/runs/52419336936) of `macos-smoke.yml` passed at `f72cf1b`. The `ubuntu-24.04` cross-build took 1m 45s. Native checks passed on Apple Silicon (`macos-26`, 25s) and Intel (`macos-15-intel`, 39s).
+
+Both architectures passed `macho-runtime` (`runtime_probe`), `macho-argv` (`argv_probe`) and `macho-owned-arrays` (`owned_0`, `owned_1`) in default and debug builds. The runners checked signatures with `codesign --verify --strict` and debug symbols with `xcrun dwarfdump --verify`. Batch LLDB sessions injected runtime failures and checked the expected traps.
+
+**Linux limitation.** The foreign Mach-O trampoline remains unfinished. Linux `make pre-tag` still exits with status 2. The run at `c68746c` recorded zero failures and three unsupported checks, all covered by the native macOS run above.
+
+**Legacy inputs.** The separate `make test` suite still lacks [eight legacy ABI rejection fixtures](verification/gd5_rejection.sha256) locally, four each in `m5a_abi/` and `m5b_bf/`. These gaps predate the mutex changes. The native coverage objects were also unavailable. The [legacy matrix](docs/verification/gd3-legacy.tsv) records earlier results, including 60 of 321 saved cases that failed strict encoding replay. See the [legacy input contract](docs/FILC_POLICY.md#legacy-rejection-inputs) and [release requirements](docs/SPEC.md#1-mission--non-negotiable-principles).
 
 `make fuzz-runtime` defaults to 132 cases starting at case 0 with seed 0. The baseline suite checks slice reads and writes, fixed arrays with computed bounds, arena lifetimes, and owned-value cleanup. Select `SC_RUNTIME_FUZZ_SUITE=control-flow` to check tagged-union dispatch and fallthrough, arena resets on one branch, conditional moves and drops, and slice loops whose guards can become stale. Select `SC_RUNTIME_FUZZ_SUITE=lifetime` to check arena-backed borrows passed across source files through returns and conditional out-parameter writes. `make fuzz` runs all three suites.
 
@@ -279,9 +285,9 @@ make fuzz-runtime SC_RUNTIME_FUZZ_SUITE=lifetime SC_RUNTIME_FUZZ_SEED=42 SC_RUNT
 
 For a saved baseline compiler, use `IDENTITY_BASELINE=/path/to/safec23` or the default `build/arch/safec23-baseline`. Keep the compiler's matching `include/` and `stdlib/` available beside its build directory. When generated output changes intentionally, record the baseline revision in the changelog.
 
-**Fil-C 0.687 reproducibility.** With normal ASLR, two `-O2` compilations of the same preprocessed [ABI source](src/backend/abi.c) matched through 271 IR dumps. Dump 272, `FilPizlonatorPass` on the module, first changed the order of access-check origin records. The resulting machine code differed. A fixed LLVM seed and two check-scheduling options each produced three distinct objects in three runs. Two fresh paths produced identical objects with ASLR disabled, a fixed environment and prefix maps. Normal builds keep ASLR and all safety checks enabled.
+**Fil-C 0.687 reproducibility.** The upstream toolchain exhibits ASLR-sensitive code generation. With normal ASLR, two `-O2` compilations of the same preprocessed [ABI source](src/backend/abi.c) matched through 271 IR dumps. Dump 272, `FilPizlonatorPass` on the module, first changed the order of access-check origin records. The resulting machine code differed. A fixed LLVM seed and two check-scheduling options each produced three distinct objects in three runs. Two fresh paths produced identical objects with ASLR disabled, a fixed environment and prefix maps. Normal builds keep ASLR and all safety checks enabled.
 
-At `354868d`, two independent `build/safec23` builds still differed in `.text`. Their compiler outputs matched in **3,360/3,360 comparisons** (210 units × 16 configurations), including matching failures. The same matrix matched the saved compilers from `main` (`4213d97`) and the branch before the Makefile change (`c68746c`). The pass comparison isolates the ABI case. Other object differences have not been traced individually.
+At `354868d`, two independent `build/safec23` builds still differed in `.text`. Their compiler outputs matched in **3,360/3,360 comparisons** (210 units × 16 configurations), including matching failures. The same matrix matched the saved compilers from the previous `main` tip (`4213d97`) and the revision before the Makefile change (`c68746c`). The pass comparison isolates the ABI case. Other object differences have not been traced individually.
 
 `make bench-sc-wav`, `make bench-sc-img`, and `make bench-sc-pack` run each pair as three verified runs in rotating order: the reference, the Safe C23 build, and the reference again. The `median_control` column reports the reference against itself, measured under the same conditions as the paired ratio. Treat a ratio change within that band as measurement noise.
 
