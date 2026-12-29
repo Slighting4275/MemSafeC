@@ -120,13 +120,38 @@ static Exports graph(const char *s){
     locate(s,"sc_arena_destroy(storage",0);
     return g;
 }
+/* Fil-C's glibc and musl headers spell UINT32_MAX in decimal and hex.
+ * Include the comma so a sentinel followed by arithmetic cannot match. */
+static bool take_drop_limit(const char **p){
+    return take(p,"UINT32_MAX,")||
+           take(p,"(4294967295U),")||take(p,"4294967295U,")||
+           take(p,"(0xffffffffu),")||take(p,"0xffffffffu,");
+}
+static void check_drop_limits(void){
+    static const struct {const char *text; bool valid;} cases[]={
+        {"UINT32_MAX,",true},{"(4294967295U),",true},{"4294967295U,",true},
+        {"(0xffffffffu),",true},{"0xffffffffu,",true},
+        {"(0xfffffffeu),",false},{"4294967294U,",false},{"0,",false},
+        {"(0xffffffffu)-1,",false},{"4294967295UL,",false}
+    };
+    for(size_t i=0;i<sizeof cases/sizeof *cases;i++){
+        const char *p=cases[i].text;
+        if(take_drop_limit(&p)!=cases[i].valid||(cases[i].valid&&*p)){
+            fprintf(stderr,"unexpected GD18 drop limit result for %s\n",cases[i].text);
+            exit(1);
+        }
+    }
+}
 /* What the value leads to is exported by the same two bits of its input, or
  * without a summary for all of it. Its own lanes follow, unchanged. */
 static void deeper_reads(const char *s){
     const char *p=locate(s,"if (!precise) sc_region_drop_below(",1);
     match(&p,"if(!precise)sc_region_drop_below(check,state,stmt,view,0,");
-    if(!take(&p,"(4294967295U)"))match(&p,"UINT32_MAX");
-    match(&p,",true,diag);");
+    if(!take_drop_limit(&p)){
+        fprintf(stderr,"unsupported %.160s\nexpected UINT32_MAX\n",p);
+        exit(2);
+    }
+    match(&p,"true,diag);");
     EXPECT(for(uint32_t j=0;precise&&j<summary->input_count;++j){
         const ScRegionInput *in=&summary->inputs[j];
         bool writes=summary->mutates.words!=nullptr&&sc_bitset_test(&summary->mutates,SC_REGION_NULL+1+j);
@@ -168,6 +193,7 @@ static bool reads(const char *s){
 #include "gd18_export.h"
 int main(int argc,char **argv){
     if(argc!=4)return 4;
+    check_drop_limits();
     const char *p=subject(argv[2],"bool regions_ok = sc_check_regions(");
     EXPECT(bool regions_ok=sc_check_regions(arena,diag,prog);
         for(size_t i=0;i<prog->func_count;++i){sc_check_borrows_func(arena,diag,&prog->funcs[i]);}
