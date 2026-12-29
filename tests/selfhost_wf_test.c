@@ -192,17 +192,26 @@ static const Module MODULES[] = {
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
 
-/* Every .sc file of the compiler has a row, and every row a file. */
+#define STORAGE_ARENA "src/common/arena.sc"
+#define STORAGE_INTERN "src/common/intern.sc"
+
+/* Every standalone module has a row. The separately qualified bundle
+ * has exactly two inputs and neither is linked into the compiler. */
 static void test_every_module(void) {
     glob_t found;
     REQUIRE(glob("src/*/*.sc", 0, nullptr, &found) == 0);
+    size_t bundled = 0;
     for (size_t i = 0; i < found.gl_pathc; ++i) {
+        if (!strcmp(found.gl_pathv[i], STORAGE_ARENA) || !strcmp(found.gl_pathv[i], STORAGE_INTERN)) {
+            ++bundled;
+            continue;
+        }
         size_t row = 0;
         while (row < MODULE_COUNT && strcmp(MODULES[row].source, found.gl_pathv[i]) != 0) ++row;
         if (row == MODULE_COUNT) fprintf(stderr, "%s has no row in MODULES\n", found.gl_pathv[i]);
         REQUIRE(row < MODULE_COUNT);
     }
-    REQUIRE(found.gl_pathc == MODULE_COUNT);
+    REQUIRE(bundled == 2 && found.gl_pathc == MODULE_COUNT + bundled);
     globfree(&found);
 }
 
@@ -2918,6 +2927,145 @@ static void test_split_layouts(const Setup *s) {
     puts("PASS split layouts: tagged union ABI, private types and slices, distinct guards, shared global");
 }
 
+#define STORAGE_EXPORTS "--lib-exports=src/common/storage.exports"
+#define STORAGE_C STRICT_C, "-fwrapv", "-fvisibility=hidden", "-O2", "-Isrc", "-Itests"
+
+static void storage_object(const TestDir *dir, const char *src, const char *obj, bool faults, bool intercept) {
+    require_success((const char *const[]){ STORAGE_C, "-I", dir->path, "-c", src, "-o", test_path(dir, obj).text,
+        faults ? "-DSC_STORAGE_TEST" : nullptr, "-Dmalloc=storage_malloc", "-Dcalloc=storage_calloc",
+        "-Drealloc=storage_realloc", intercept ? "-Dsc_arena_strndup=reference_copy" : nullptr, nullptr });
+}
+
+/* Run the identical consumer against one implementation at a time. Even in
+ * fault mode, interception is confined to the two allocator objects. */
+static Blob storage_run(const TestDir *dir, bool checked, bool split, bool faults) {
+    TestPath exe = test_path(dir, "consumer");
+    TestPath arena = test_path(dir, "arena.o"), intern = test_path(dir, "intern.o");
+    TestPath core = test_path(dir, "core.o"), probe = test_path(dir, "probe.o");
+    storage_object(dir, checked ? "src/common/arena_host.c" : "src/common/arena.c", "arena.o", faults, false);
+    storage_object(dir, checked ? "src/common/intern_host.c" : "src/common/intern.c", "intern.o", faults, !checked);
+    const char *args[40] = { STORAGE_C, "-I", dir->path, "-o", exe.text, "tests/selfhost/storage_consumer.c",
+        "tests/selfhost_intern.c", "tests/test_process.c", arena.text, intern.text };
+    size_t n = 0;
+    while (args[n]) ++n;
+    if (faults) args[n++] = "-DSC_STORAGE_TEST";
+    if (checked) {
+        args[n++] = "-DSC_STORAGE_CHECKED";
+        args[n++] = core.text;
+        if (split) args[n++] = probe.text;
+    }
+    require_success(args);
+    Blob output = command_output((const char *const[]){ exe.text, nullptr });
+    REQUIRE(output.size > 0);
+    if (faults) {
+        const char *modes[] = { "multiply", "terminator", "round", "slab", "limit", "maximum", "threshold",
+                                "wrap", "init", "entries", "buckets" };
+        for (size_t i = 0; i < sizeof modes / sizeof *modes; ++i) {
+            Result r = run_command_timeout((const char *const[]){ exe.text, modes[i], nullptr }, SECONDS);
+            const char *message = i < 4 ? "safec23: fatal: out of memory in arena allocator\n"
+                                        : "safec23: fatal: out of memory in string interner\n";
+            if (r.status != target_trap_status(TEST_RUN_FILC) || !strstr(r.err.data, message))
+                fprintf(stderr, "storage %s: status %d, %s\n", modes[i], r.status, r.err.data);
+            REQUIRE(r.status == target_trap_status(TEST_RUN_FILC) && strstr(r.err.data, message));
+            free_result(r);
+        }
+    }
+    return output;
+}
+
+static void storage_differential(const Setup *s, const TestDir *split) {
+    TestDir ref = make_test_dir("storage-ref"), unified = make_test_dir("storage-unified");
+    const char *sources[] = { STORAGE_ARENA, STORAGE_INTERN };
+    const Library library = { .unit = "storage.c", .header = "intern_sc.h", .root = "--lib-root=.",
+                              .exports = STORAGE_EXPORTS, .sources = sources, .count = 2 };
+    Emitted pair = check_emission(s, &library, nullptr);
+    REQUIRE(!strstr(pair.header.data, "arena_append"));
+    write_file(test_path(&unified, "storage.c").text, pair.unit.data);
+    write_file(test_path(&unified, "intern_sc.h").text, pair.header.data);
+    write_file(test_path(&unified, "arena_sc.h").text, "#include \"intern_sc.h\"\n");
+    free_emitted(pair);
+    storage_object(&unified, test_path(&unified, "storage.c").text, "core.o", false, false);
+    storage_object(split, test_path(split, "arena_sc.c").text, "core.o", false, false);
+    storage_object(split, test_path(split, "intern_sc.c").text, "probe.o", false, false);
+    for (unsigned faults = 0; faults < 2; ++faults) {
+        Blob original = storage_run(&ref, false, false, faults);
+        Blob a = storage_run(split, true, true, faults);
+        Blob b = storage_run(&unified, true, false, faults);
+        REQUIRE(same_blob(original, a) && same_blob(original, b));
+        free(original.data);
+        free(a.data);
+        free(b.data);
+    }
+    remove_test_dir(&ref);
+    remove_test_dir(&unified);
+    puts("PASS storage C/split/unified: arena, 136 operations, 2600 stable spellings, collisions, duplicate rehash");
+    puts("PASS storage publication: four interrupted appends, all prior IDs, eleven fatal boundaries per implementation");
+}
+
+static void storage_rejections(const Setup *s) {
+    reject_contract(s, "error[SC0226]", STORAGE_EXPORTS, STORAGE_INTERN, nullptr);
+    TestDir dir = make_test_dir("storage-reject");
+    TestPath bad = test_path(&dir, "store.sc");
+    write_file(bad.text, "void keep(const int **out, const int *input) { *out = input; }\n");
+    const char *stages[] = { s->stage0, s->compiler };
+    for (size_t i = 0; i < 2; ++i) {
+        for (size_t j = 0; j < 2; ++j) {
+            Result r = run_command_timeout((const char *const[]){ stages[i], "emit-c", "--lib", "--lib-root=.",
+                STORAGE_EXPORTS, split_option("--lib-split=", dir.path).text, STORAGE_INTERN,
+                j ? STORAGE_ARENA : nullptr, bad.text, nullptr }, SECONDS);
+            REQUIRE(r.status == 1 && strstr(r.err.data, j ? "error[SC0405]" : "error[SC0226]"));
+            free_result(r);
+            for (size_t k = 0; k < SPLIT_FILES; ++k)
+                REQUIRE(access(test_path(&dir, split_files[k]).text, F_OK) != 0);
+        }
+    }
+    remove_test_dir(&dir);
+    puts("PASS storage SC0226 and SC0405 before emission on both stages");
+}
+
+static void test_storage_bundle(const Setup *s) {
+    storage_rejections(s);
+    TestDir copy = make_test_dir("storage-root");
+    TestPath src = test_path(&copy, "src"), common = test_path(&copy, "src/common");
+    REQUIRE(!mkdir(src.text, 0700) && !mkdir(common.text, 0700));
+    const char *inputs[] = { STORAGE_ARENA, STORAGE_INTERN, "src/common/storage_api.h", "src/common/storage.exports" };
+    for (size_t i = 0; i < 4; ++i) {
+        Blob file = read_file(inputs[i]);
+        write_file(test_path(&copy, inputs[i]).text, file.data);
+        free(file.data);
+    }
+    for (size_t i = 0; i <= SELFHOST_TARGET_COUNT; ++i) {
+        TestPath target = split_option("--target=", i ? SELFHOST_TRIPLES[i - 1] : "");
+        TestDir baseline = make_test_dir("storage0");
+        for (unsigned variant = 0; variant < 4; ++variant) {
+            bool relocated = variant == 3, reverse = variant == 2;
+            TestDir dir = variant ? make_test_dir("storage1") : baseline;
+            TestPath root = split_option("--lib-root=", relocated ? copy.path : ".");
+            TestPath filter = split_option("--lib-exports=", test_path(&copy, inputs[3]).text);
+            require_success((const char *const[]){ variant ? s->compiler : s->stage0, "emit-c", "--lib", root.text,
+                relocated ? filter.text : STORAGE_EXPORTS, split_option("--lib-split=", dir.path).text,
+                relocated ? test_path(&copy, inputs[0]).text : inputs[reverse],
+                relocated ? test_path(&copy, inputs[1]).text : inputs[!reverse], i ? target.text : nullptr, nullptr });
+            if (!variant) continue;
+            same_split_tree(&baseline, &dir);
+            if (!i && variant == 1) {
+                Blob intern = read_file(test_path(&dir, "intern_sc.c").text);
+                REQUIRE(strstr(intern.data, "r.append = arena_append(") && !strstr(intern.data, "sc_arena_"));
+                free(intern.data);
+                split_matrix(s, &dir, true);
+                storage_differential(s, &dir);
+            }
+            remove_test_dir(&dir);
+        }
+        remove_test_dir(&baseline);
+        printf("PASS storage stage 0/1: six identical files, reversed and relocated (%s)\n",
+               i ? SELFHOST_TRIPLES[i - 1] : "host");
+    }
+    for (size_t i = 0; i < 4; ++i) REQUIRE(!unlink(test_path(&copy, inputs[i]).text));
+    REQUIRE(!rmdir(common.text) && !rmdir(src.text));
+    remove_test_dir(&copy);
+}
+
 int main(int argc, char **argv) {
     REQUIRE(argc == 2);
     const char *slash = strrchr(argv[1], '/');
@@ -2935,6 +3083,7 @@ int main(int argc, char **argv) {
     test_library_options(&s);
     test_split_layouts(&s);
     test_split_fixed_point(&s);
+    test_storage_bundle(&s);
     test_split_contracts(&s);
     test_split_incremental(&s);
     test_module_ids(&s);
