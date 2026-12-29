@@ -365,7 +365,10 @@ static bool instructions_match(const Disassembly *dis, size_t at, const char *co
     return true;
 }
 
-static void check_abi(const Image *image, const Binds *binds, bool writes) {
+typedef struct { uint64_t stderr_call, map_return, unmap_return, close_call; } RuntimeSites;
+
+static RuntimeSites check_abi(const Image *image, const Binds *binds, bool writes) {
+    RuntimeSites sites = {};
     Disassembly dis = disassemble(image);
     bool seen[sizeof IMPORTS / sizeof *IMPORTS] = {};
     bool open_flags = false;
@@ -389,6 +392,13 @@ static void check_abi(const Image *image, const Binds *binds, bool writes) {
         size_t symbol = 0;
         while (symbol < sizeof IMPORTS / sizeof *IMPORTS && binds->address[symbol] != slot) ++symbol;
         REQUIRE(symbol < sizeof IMPORTS / sizeof *IMPORTS);
+        if (writes) {
+            uint64_t next = insn.pc + (arm ? 4 : 6);
+            if (!strcmp(IMPORTS[symbol], "_write") && seen[symbol]) sites.stderr_call = insn.pc;
+            if (!strcmp(IMPORTS[symbol], "_mmap") && !seen[symbol]) sites.map_return = next;
+            if (!strcmp(IMPORTS[symbol], "_munmap")) sites.unmap_return = next;
+            if (!strcmp(IMPORTS[symbol], "_close")) sites.close_call = insn.pc;
+        }
         seen[symbol] = true;
         if (strcmp(IMPORTS[symbol], "_open") == 0) {
             if (arm) {
@@ -415,6 +425,7 @@ static void check_abi(const Image *image, const Binds *binds, bool writes) {
     for (size_t i = 0; i < sizeof seen / sizeof *seen; ++i) REQUIRE(seen[i]);
     REQUIRE(open_flags);
     free_disassembly(dis);
+    return sites;
 }
 
 static void check_runtime(const Target *target, const char *work) {
@@ -430,7 +441,7 @@ static void check_runtime(const Target *target, const char *work) {
     free(image.file.data);
 }
 
-static void check_argv(const Target *target, const char *work) {
+static void check_argv_restrictions(const Target *target, const char *work) {
     static const struct {
         const char *label, *source, *message;
     } restrictions[] = {
@@ -443,15 +454,7 @@ static void check_argv(const Target *target, const char *work) {
             "main with checked argv access is a CRT entry point only" },
     };
     Path path, triple;
-    path_format(path, "%s/%s", work, target->name);
     path_format(triple, "--target=%s", target->name);
-    Image image = build_image(target, path, (const char *const[]){ "tests/m19/argv.sc", nullptr }, false);
-    check_signature(&image);
-    int trap = target->arm ? -SIGTRAP : -SIGILL;
-    static const char *const labels[] = { "zero-null", "valid", "negative", "equal-count" };
-    for (int count = 0; count <= 3; ++count) {
-        run_entry(&image, work, labels[count], count, count == 1 ? 42 : trap, nullptr, false, true);
-    }
     for (size_t i = 0; i < sizeof restrictions / sizeof *restrictions; ++i) {
         path_format(path, "%s/%s-%s.sc", work, target->name, restrictions[i].label);
         write_file(path, restrictions[i].source);
@@ -459,6 +462,19 @@ static void check_argv(const Target *target, const char *work) {
         REQUIRE(strstr(result.err.data, "SC0202") != nullptr);
         require_result(restrictions[i].label, result, 1, "", restrictions[i].message);
     }
+}
+
+static void check_argv(const Target *target, const char *work) {
+    Path path;
+    path_format(path, "%s/%s", work, target->name);
+    Image image = build_image(target, path, (const char *const[]){ "tests/m19/argv.sc", nullptr }, false);
+    check_signature(&image);
+    int trap = target->arm ? -SIGTRAP : -SIGILL;
+    static const char *const labels[] = { "zero-null", "valid", "negative", "equal-count" };
+    for (int count = 0; count <= 3; ++count) {
+        run_entry(&image, work, labels[count], count, count == 1 ? 42 : trap, nullptr, false, true);
+    }
+    check_argv_restrictions(target, work);
     printf("PASS [M19 argv] %s valid, negative, equal-count, zero/null and CRT restrictions\n", target->name);
     free(image.file.data);
 }
@@ -504,18 +520,25 @@ static void check_text(const Image *plain, const Image *debug) {
     REQUIRE(plain->text.size == debug->text.size && memcmp(plain->text.data, debug->text.data, plain->text.size) == 0);
 }
 
-static void check_owned_arrays(const Target *target, const char *work) {
+static void check_owned_arrays(const Target *target, const char *work, bool smoke) {
     static const char *const sources[] = { "tests/owned_arrays/take.sc", "tests/pass/20_owned_array_field.sc" };
     for (size_t i = 0; i < sizeof sources / sizeof *sources; ++i) {
         Path path, debug_path, companion;
-        path_format(path, "%s/%s-%zu", work, target->name, i);
-        path_format(debug_path, "%s.debug", path);
+        if (smoke) {
+            path_format(path, "%s/default/owned_%zu", work, i);
+            path_format(debug_path, "%s/debug/owned_%zu", work, i);
+        } else {
+            path_format(path, "%s/%s-%zu", work, target->name, i);
+            path_format(debug_path, "%s.debug", path);
+        }
         const char *const inputs[] = { sources[i], nullptr };
         Image plain = build_image(target, path, inputs, false), debug = build_image(target, debug_path, inputs, true);
         check_signature(&plain);
         check_signature(&debug);
-        run_entry(&plain, work, "owned", 0, 0, nullptr, false, false);
-        run_entry(&debug, work, "owned", 0, 0, nullptr, false, false);
+        if (!smoke) {
+            run_entry(&plain, work, "owned", 0, 0, nullptr, false, false);
+            run_entry(&debug, work, "owned", 0, 0, nullptr, false, false);
+        }
         check_text(&plain, &debug);
         dsym_path(companion, &debug);
         verify_dwarf(companion);
@@ -536,7 +559,7 @@ static void check_owned_arrays(const Target *target, const char *work) {
         free(plain.file.data);
         free(debug.file.data);
     }
-    printf("PASS [M19 owned arrays] %s indexed take, reverse drops, signature, DWARF and text parity\n", target->name);
+    if (!smoke) printf("PASS [M19 owned arrays] %s indexed take, reverse drops, signature, DWARF and text parity\n", target->name);
 }
 
 static const char *instruction_at(const Disassembly *dis, uint64_t pc) {
@@ -628,6 +651,7 @@ static const struct Application {
     { "sc_pack", { "tools/sc_pack/main.sc", "tools/sc_pack/frame.sc", "tools/sc_pack/codec.sc", "tools/sc_pack/crc.sc" } },
     { "argv_probe", { "tests/m19/argv.sc" } },
     { "file_probe", { "tests/cli_io/round_trip.sc" } },
+    { "runtime_probe", { "tests/m19/runtime.sc" } },
 };
 static constexpr size_t SHIPPING_APPS = 4;
 
@@ -718,6 +742,38 @@ static void smoke_fixtures(const char *directory, const Image *pack) {
     put_blob(path, (Blob){ (char *)pack_input, sizeof pack_input });
 }
 
+/* File addresses bound to the image move with its ASLR slide. Keep the
+ * signed images intact. Only change the inputs to the individual cases. */
+static void smoke_runtime(const char *dir, const Image *image) {
+    check_signature(image);
+    Binds binds = check_binds(image);
+    RuntimeSites s = check_abi(image, &binds, true);
+    REQUIRE(s.stderr_call && s.map_return && s.unmap_return && s.close_call);
+    const char *fd = image->target->arm ? "x0" : "rdi";
+    const char *result = image->target->arm ? "x0" : "rax";
+    static const char *const cases[] = { "mapped", "map-failed", "unmap-failed" };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        Path path;
+        path_format(path, "%s/%s.lldb", dir, cases[i]);
+        FILE *f = fopen(path, "w");
+        REQUIRE(f);
+        fprintf(f, "breakpoint set -s runtime_probe -a 0x%" PRIx64 "\n", s.stderr_call);
+        fprintf(f, "breakpoint set -s runtime_probe -a 0x%" PRIx64 "\n", s.map_return);
+        fprintf(f, "breakpoint set -s runtime_probe -a 0x%" PRIx64 "\n", s.unmap_return);
+        fprintf(f, "breakpoint set -s runtime_probe -a 0x%" PRIx64 "\n", s.close_call);
+        /* Invalid fd for stderr. A directory supplies the other I/O errors. */
+        fprintf(f, "process launch\nthread list\nregister write %s 0xffffffff\ncontinue\n", fd);
+        if (strcmp(cases[i], "map-failed")) fputs("thread list\ncontinue\n", f); /* real mmap */
+        if (!strcmp(cases[i], "mapped")) {
+            fprintf(f, "thread list\ncontinue\nregister write %s 0xffffffff\n", fd); /* real munmap, bad close */
+        } else {
+            fprintf(f, "register write %s 0xffffffffffffffff\n", result); /* mmap or munmap */
+        }
+        fputs("thread list\ncontinue\n", f);
+        REQUIRE(!ferror(f) && fclose(f) == 0);
+    }
+}
+
 void macho_smoke_build(const char *target_name, const char *directory) {
     const Target *target = nullptr;
     for (size_t i = 0; i < sizeof TARGETS / sizeof *TARGETS; ++i) {
@@ -733,9 +789,22 @@ void macho_smoke_build(const char *target_name, const char *directory) {
             path_format(path, "%s/%s", output_dir, APPS[i].name);
             Image image = build_image(target, path, APPS[i].sources, mode != 0);
             if (strcmp(APPS[i].name, "sc_pack") == 0) smoke_fixtures(output_dir, &image);
+            if (!strcmp(APPS[i].name, "runtime_probe")) smoke_runtime(output_dir, &image);
+            if (!strcmp(APPS[i].name, "argv_probe")) {
+                check_signature(&image);
+                Path script, commands;
+                path_format(script, "%s/zero-null.lldb", output_dir);
+                path_format(commands, "breakpoint set -s argv_probe -a 0x%" PRIx64 "\nprocess launch\n"
+                            "register write %s 0\nregister write %s 0\nthread list\ncontinue\n",
+                            image.segments[1].vm + image.entry, target->arm ? "x0" : "rdi",
+                            target->arm ? "x1" : "rsi");
+                write_file(script, commands);
+            }
             free(image.file.data);
         }
     }
+    check_argv_restrictions(target, directory);
+    check_owned_arrays(target, directory, true);
 }
 
 void macho_workflow(const char *mode) {
@@ -748,7 +817,7 @@ void macho_workflow(const char *mode) {
         const Target *target = &TARGETS[i];
         if (strcmp(mode, "macho-runtime") == 0) check_runtime(target, work);
         else if (strcmp(mode, "macho-argv") == 0) check_argv(target, work);
-        else if (strcmp(mode, "macho-owned-arrays") == 0) check_owned_arrays(target, work);
+        else if (strcmp(mode, "macho-owned-arrays") == 0) check_owned_arrays(target, work, false);
         else if (strcmp(mode, "macho-shipping") == 0) {
             Path directory;
             path_format(directory, "%s/%s", work, target->name);
