@@ -1,8 +1,6 @@
 #ifndef MSC_VERIFICATION_ALIGNMENT_RULES_H
 #define MSC_VERIFICATION_ALIGNMENT_RULES_H
 
-#include <stdbool.h>
-
 /* Induction over the low bits. Initially negation (~r + 1) carries one
  * and addition (r + negation) carries zero. Each bit preserves the
  * complementary carries and emits a zero sum bit. */

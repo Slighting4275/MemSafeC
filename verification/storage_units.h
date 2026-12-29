@@ -64,6 +64,7 @@ static bool su_take(const char **at, const char *rule, ArenaRule *a) {
             if (!su_take(&s,"stderr",nullptr) && !su_take(&s,"(stderr)",nullptr)) return false;
         } else if (n == 7 && !memcmp(rule,"SU_MAX_",7)) {
             if (!su_take(&s,"(18446744073709551615UL)",nullptr) &&
+                !su_take(&s,"(0xffffffffffffffffu)",nullptr) &&
                 !su_take(&s,"18446744073709551615UL",nullptr) &&
                 !su_take(&s,"(0xffffffffffffffffUL)",nullptr) &&
                 !su_take(&s,"0xffffffffffffffffUL",nullptr)) return false;
@@ -77,6 +78,8 @@ static bool su_take(const char **at, const char *rule, ArenaRule *a) {
     return true;
 }
 
+/* Keep C23 bool, true and false as keywords. Legacy <stdbool.h> macros
+ * would rewrite the expected SU_TEXT tokens before stringification. */
 #define SU_RAW(...) #__VA_ARGS__
 #define SU_TEXT(...) SU_RAW(__VA_ARGS__)
 #define SU_ARG [[maybe_unused]]
@@ -418,6 +421,25 @@ static bool su_admit(const char *const u[4]) {
 static bool su_controls(const char *const u[4], const char *intern, const char *arena) {
     if (!su_admit(u) || !strstr(intern,"ScSymId sc_intern_n(ScInterner *intern,") ||
         !strstr(arena,"static void sc_arena_oom(void) {")) return false;
+    /* Exercise both libc expansions on either host, including the closing
+     * delimiter so a matching prefix cannot hide an extra operand. */
+    static const struct { const char *text; bool valid; } limits[] = {
+        {"if (len == (18446744073709551615UL))",true},
+        {"if (len == (0xffffffffffffffffu))",true},
+        {"if (len == (18446744073709551614UL))",false},
+        {"if (len == (0xfffffffffffffffeu))",false},
+        {"if (len == (0xffffffffffffffffull))",false},
+        {"if (len == 0xffffffffffffffffu)",false},
+        {"if (len == (0xffffffffffffffffu) - 1)",false},
+    };
+    for (size_t i=0;i<sizeof limits/sizeof *limits;++i) {
+        const char *s=limits[i].text;
+        bool accepted=su_take(&s,"if (len == SU_MAX_)",nullptr) && !*su_space(s);
+        if (accepted!=limits[i].valid) {
+            fprintf(stderr,"REJECT storage limit control '%s'\n",limits[i].text);
+            return false;
+        }
+    }
     const char *trial[4] = {u[0],u[1],u[2],u[3]};
     for (unsigned i=0;i<4;i++) {
         trial[i]=i<2 ? intern : arena;
@@ -451,6 +473,9 @@ static bool su_controls(const char *const u[4], const char *intern, const char *
         {0,"t->count = r.id;","t->count = r.slot;",1},
         {0,"id <= t->count","id < t->count",3},
         {1,"if (_sc_i >= _sc_s.len) __builtin_trap();","if (_sc_i > _sc_s.len) __builtin_trap();",6},
+        {1,"static bool msc11_tu_","static _Bool msc11_tu_",2},
+        {1,"return true;","return 1;",2},
+        {1,"return false;","return 0;",4},
         {1,"1073741824U;","1073741825U;",1},
         {1,"2147483648U;","2147483649U;",1},
         {1,"(n & (n - 1))","(n & (n + 1))",1},
@@ -480,6 +505,7 @@ static bool su_controls(const char *const u[4], const char *intern, const char *
         {3,"_sc_cmp_x < _sc_cmp_y; })) != 0) ? (size)","_sc_cmp_x > _sc_cmp_y; })) != 0) ? (size)",1},
         {3,"if (_sc_i >= _sc_s.len) __builtin_trap();","",2},
         {3,"text.len, 1, true","text.len, 1, false",1},
+        {3,"text.len, 1, true","text.len, 1, 1",1},
         {3,"+(ST_OK)","+(ST_SLAB)",1},
         {3,"_sc_lo > _sc_hi || _sc_hi > _sc_b.len","false",1},
         {3,"_sc_b.ptr + _sc_lo","_sc_b.ptr + _sc_hi",1},

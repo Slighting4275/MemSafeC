@@ -1,7 +1,6 @@
 #ifndef MSC_VERIFICATION_ARENA_RULES_H
 #define MSC_VERIFICATION_ARENA_RULES_H
 
-#include <stdbool.h>
 #include <stddef.h>
 
 /* Ownership projection. Each linked or pending chunk owns one service

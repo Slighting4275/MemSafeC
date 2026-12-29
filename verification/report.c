@@ -165,7 +165,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          strstr(result.out.data, "PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend parity of every Safe C23 module, emit-c --lib linking & safety gates") == nullptr ||
                          strstr(result.out.data, "PASS production storage symbols: unique host and partition definitions, no dynamic helpers") == nullptr ||
                          strstr(result.out.data, "PASS production Makefile: 0 no-op compiles, 1 private partition, 6 missing outputs regenerated") == nullptr ||
-                         strstr(result.out.data, "PASS storage composition: 67 mutations and 4 Stage 0 substitutions rejected") == nullptr ||
+                         strstr(result.out.data, "PASS storage composition: 76 mutations and 4 Stage 0 substitutions rejected") == nullptr ||
                          strstr(result.out.data, "GD19 six input digests, 229 byte mutations and 229 truncations rejected") == nullptr ||
                          strstr(result.out.data, "PASS [static_init_wf_test] static values, string pointers, fail-closed initializers & nested subscripts") == nullptr;
         const char *summary = strstr(result.out.data, "PASS production translation summary: ");
