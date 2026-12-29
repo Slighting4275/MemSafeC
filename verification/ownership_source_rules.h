@@ -1318,7 +1318,7 @@ static bool admit_aliases(const char *unit) {
         "for (size_t i = 0; i < program.count; ++i) { "
         "program.functions[i].summary.names = sc_bitset_new(&arena, program.name_count); "
         "sc_region_use_names(&program.functions[i], &program); } sc_region_close_names(&program); "
-        "for (size_t i = 0; i < program.count; ++i) { const ScMirFunc *fn = program.functions[i].fn; "
+        "for (size_t i = 0; !prog->is_library && i < program.count; ++i) { const ScMirFunc *fn = program.functions[i].fn; "
         "for (uint32_t b = 0; b < fn->block_count; ++b) { const ScMirBlock *block = &fn->blocks[b]; "
         "for (size_t s = 0; s < block->stmt_count; ++s) { const ScMirStmt *stmt = &block->stmts[s]; "
         "if (stmt->kind != SC_MIR_CALL) continue; "

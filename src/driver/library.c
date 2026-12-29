@@ -38,6 +38,10 @@ static bool reject_main(ScFrontend *fe) {
 }
 
 bool sc_library_emit(ScFrontend *fe, const ScDriverOptions *options) {
+    if (fe->stage != SC_STAGE_CHECKED || fe->failed || !fe->mir.is_library) {
+        sc_diag_error(&fe->diag, "SC0016", sc_span_make(SC_FILE_NONE, 0, 0), "library emission requires a checked library");
+        return false;
+    }
     if (reject_main(fe)) return false;
 
     FILE *out = sc_output_open(&fe->diag, options->output_path);

@@ -61,6 +61,7 @@ typedef struct ScFrontendOptions {
     const ScTargetInfo *target; /* Must outlive the ScFrontend. */
     FILE *diagnostics;
     bool werror;
+    bool emit_library; /* Public functions must justify their outlives relationships. */
     uint32_t recursion_limit; /* 0: SC_DEFAULT_RECURSION_LIMIT. */
 } ScFrontendOptions;
 

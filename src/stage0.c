@@ -30,6 +30,7 @@ int main(int argc, char **argv) {
         .include_dirs = o.include_dirs, .include_dir_count = o.include_dir_count,
         .target = &o.target, .diagnostics = stderr,
         .werror = o.werror, .recursion_limit = o.recursion_limit,
+        .emit_library = o.emit_library,
     };
     ScFrontend fe;
     sc_frontend_init(&fe, &frontend);

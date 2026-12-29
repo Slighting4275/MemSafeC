@@ -2827,7 +2827,10 @@ bool sc_check_regions(ScArena *storage, ScDiagEngine *diag, const ScMirProgram *
         sc_region_use_names(&program.functions[i], &program);
     }
     sc_region_close_names(&program);
-    for (size_t i = 0; i < program.count; ++i) {
+    /* A library must justify every export without caller inference. Its
+     * private, non-address-taken helpers already infer above. A check-only
+     * fragment can also lack main without exporting anything to C. */
+    for (size_t i = 0; !prog->is_library && i < program.count; ++i) {
         const ScMirFunc *fn = program.functions[i].fn;
         for (uint32_t b = 0; b < fn->block_count; ++b) {
             const ScMirBlock *block = &fn->blocks[b];

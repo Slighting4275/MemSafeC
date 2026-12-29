@@ -27,6 +27,7 @@
 #include "pkg/toml.h"
 #include "selfhost_bitset.h"
 #include "selfhost_index.h"
+#include "selfhost_intern.h"
 #include "selfhost_lex.h"
 #include "selfhost_pp_eval.h"
 #include "selfhost_pp_expand.h"
@@ -207,19 +208,13 @@ typedef struct Emitted {
     Blob unit, header;
 } Emitted;
 
-static Emitted emit_module(const Setup *s, const char *stage, const Module *m, const char *target_option) {
-    char unit[PATH_SIZE], header[PATH_SIZE], header_option[PATH_SIZE + 16];
-    path_in(unit, s->work, m->unit);
-    path_in(header, s->work, m->header);
-    snprintf(header_option, sizeof header_option, "--lib-header=%s", header);
-    require_success((const char *const[]){ stage, "emit-c", "--lib", header_option, "-o", unit, m->source, target_option, nullptr });
-    Emitted out = { read_file(unit), read_file(header) };
-    REQUIRE(out.unit.size > 0 && out.header.size > 0);
-    REQUIRE(strstr(out.unit.data, "stdbool.h") == nullptr && strstr(out.unit.data, " main(") == nullptr);
-    remove_file(s, m->unit);
-    remove_file(s, m->header);
-    return out;
-}
+/* Keep the test-only bundle separate from the production module inventory. */
+typedef struct Library {
+    const char *unit, *header;
+    const char *const *sources;
+    size_t count;
+    void (*inspect)(const Setup *, const Emitted *, const char *target);
+} Library;
 
 static bool same_blob(Blob a, Blob b) {
     return a.size == b.size && memcmp(a.data, b.data, a.size) == 0;
@@ -234,37 +229,77 @@ static void free_emitted(Emitted e) {
     free(e.header.data);
 }
 
-/* Returns for how many targets the output is not the host's. */
+/* Compare fresh outputs at the same paths. Inspect the Stage 1 files only
+ * after byte equality, before retiring them. A null target selects the host. */
+static Emitted check_emission(const Setup *s, const Library *lib, const char *target) {
+    char unit[PATH_SIZE], header[PATH_SIZE], header_option[PATH_SIZE + 16], option[64];
+    path_in(unit, s->work, lib->unit);
+    path_in(header, s->work, lib->header);
+    snprintf(header_option, sizeof header_option, "--lib-header=%s", header);
+    const char *const stages[] = { s->stage0, s->compiler };
+    const char **args = calloc(lib->count + 8, sizeof *args);
+    REQUIRE(args != nullptr);
+    size_t n = 1; /* args[0] selects the stage. */
+    args[n++] = "emit-c";
+    args[n++] = "--lib";
+    args[n++] = header_option;
+    args[n++] = "-o";
+    args[n++] = unit;
+    for (size_t j = 0; j < lib->count; ++j) args[n++] = lib->sources[j];
+    if (target != nullptr) {
+        snprintf(option, sizeof option, "--target=%s", target);
+        args[n++] = option;
+    }
+    args[n] = nullptr;
+    Emitted pair[2];
+    for (size_t k = 0; k < 2; ++k) {
+        args[0] = stages[k];
+        require_success(args);
+        pair[k] = (Emitted){ read_file(unit), read_file(header) };
+        REQUIRE(pair[k].unit.size > 0 && pair[k].header.size > 0);
+        REQUIRE(strstr(pair[k].unit.data, "stdbool.h") == nullptr && strstr(pair[k].unit.data, " main(") == nullptr);
+        if (k == 1) {
+            if (!same_emitted(&pair[0], &pair[1])) {
+                fprintf(stderr, "stage mismatch for %s on %s\n", lib->unit, target ? target : "host");
+                REQUIRE(false);
+            }
+            if (lib->inspect != nullptr) lib->inspect(s, &pair[1], target);
+        }
+        remove_file(s, lib->unit);
+        remove_file(s, lib->header);
+    }
+    free(args);
+    free_emitted(pair[0]);
+    return pair[1];
+}
+
+/* Only the production modules have an additional, already linked copy. */
+static size_t check_fixed_point(const Setup *s, const Library *lib, const Emitted *linked) {
+    Emitted host = check_emission(s, lib, nullptr);
+    if (linked != nullptr) REQUIRE(same_emitted(&host, linked));
+    size_t others = 0;
+    for (size_t i = 0; i < SELFHOST_TARGET_COUNT; ++i) {
+        const char *triple = SELFHOST_TRIPLES[i];
+        Emitted explicit_target = check_emission(s, lib, triple);
+        bool as_host = same_emitted(&host, &explicit_target);
+        REQUIRE(as_host || strcmp(triple, sc_target_default().triple) != 0);
+        others += !as_host;
+        free_emitted(explicit_target);
+    }
+    free_emitted(host);
+    printf("PASS self-host fixed point: stage 0 and stage 1 emit identical %s and %s for the host and with each of %zu --target "
+           "values, %zu of which change them\n", lib->unit, lib->header, SELFHOST_TARGET_COUNT, others);
+    return others;
+}
+
 static size_t test_fixed_point(const Setup *s, const Module *m) {
     char unit[PATH_SIZE], header[PATH_SIZE];
     path_in(unit, s->generated, m->unit);
     path_in(header, s->generated, m->header);
     Emitted linked = { read_file(unit), read_file(header) };
-    /* Stage 0 runs again to show that the linked unit is not stale. */
-    Emitted stage0 = emit_module(s, s->stage0, m, nullptr), stage1 = emit_module(s, s->compiler, m, nullptr);
-    REQUIRE(same_emitted(&linked, &stage0) && same_emitted(&linked, &stage1));
-    free_emitted(stage0);
-    free_emitted(stage1);
-
-    test_every_module();
-    size_t others = 0;
-    const char *host = sc_target_default().triple;
-    for (size_t i = 0; i < SELFHOST_TARGET_COUNT; ++i) {
-        char option[64];
-        snprintf(option, sizeof option, "--target=%s", SELFHOST_TRIPLES[i]);
-        stage0 = emit_module(s, s->stage0, m, option);
-        stage1 = emit_module(s, s->compiler, m, option);
-        if (!same_emitted(&stage0, &stage1)) fprintf(stderr, "the stages emit different %s with %s\n", m->unit, option);
-        REQUIRE(same_emitted(&stage0, &stage1));
-        bool as_host = same_emitted(&linked, &stage0);
-        REQUIRE(as_host || strcmp(SELFHOST_TRIPLES[i], host) != 0);
-        others += !as_host;
-        free_emitted(stage0);
-        free_emitted(stage1);
-    }
+    const Library lib = { .unit = m->unit, .header = m->header, .sources = &m->source, .count = 1 };
+    size_t others = check_fixed_point(s, &lib, &linked);
     free_emitted(linked);
-    printf("PASS self-host fixed point: stage 0 and stage 1 emit identical %s and %s for the host and with each of %zu --target "
-           "values, %zu of which change them\n", m->unit, m->header, SELFHOST_TARGET_COUNT, others);
     return others;
 }
 
@@ -1825,45 +1860,56 @@ static void require_one_definition(const char *header, const char *definition) {
     REQUIRE(first != nullptr && strstr(first + 1, definition) == nullptr);
 }
 
+static void inspect_bundle(const Setup *s, const Emitted *pair, const char *target) {
+    require_one_definition(pair->header.data, "struct ArenaResult {");
+    require_one_definition(pair->header.data, "enum ArenaStatus : uint8_t {");
+    REQUIRE(strstr(pair->unit.data, "arena_append(bytes, (*used), text)") != nullptr);
+    static const char consumer[] =
+        "#include \"bundle.h\"\n"
+        "int main(void) {\n"
+        "    uint8_t bytes[5] = { 9, 9, 9, 9, 9 };\n"
+        "    const uint8_t key[] = { 'a', 0, 'b' };\n"
+        "    size_t ends[1] = {}, count = 0, used = 0;\n"
+        "    sc_slice_uint8_t b = { bytes, 5 };\n"
+        "    sc_slice_size_t e = { ends, 1 };\n"
+        "    sc_slice_c_uint8_t text = { key, 3 };\n"
+        "    struct ArenaResult r = intern(b, &used, e, &count, text);\n"
+        "    if (r.status != ARENA_OK || r.id != 1 || r.offset || r.used != 4 || ends[0] != 4) return 1;\n"
+        "    r = intern(b, &used, e, &count, text);\n"
+        "    if (r.status != ARENA_OK || r.id != 1 || used != 4 || count != 1) return 2;\n"
+        "    r = arena_append(b, used, (sc_slice_c_uint8_t){ key, 0 });\n"
+        "    if (r.status != ARENA_OK || r.offset != 4 || r.used != 5) return 3;\n"
+        "    return bytes[0] != 'a' || bytes[1] || bytes[2] != 'b' || bytes[3] || bytes[4];\n"
+        "}\n";
+    check_program(s, s->work, consumer, nullptr);
+    if (target == nullptr) {
+        char program[PATH_SIZE], unit[PATH_SIZE], binary[PATH_SIZE];
+        path_in(program, s->work, "consumer.c");
+        path_in(unit, s->work, "bundle.c");
+        path_in(binary, s->work, "consumer");
+        write_file(program, consumer);
+        require_success((const char *const[]){ FILCC, "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror",
+                                               "-Iinclude", "-Istdlib", "-o", binary, program, unit, nullptr });
+        require_success((const char *const[]){ binary, nullptr });
+        remove_file(s, "consumer");
+        remove_file(s, "consumer.c");
+        puts("PASS checked bundle: linked host consumer ran against the emitted library");
+    }
+    printf("PASS checked bundle: identical stage 0/1 C and header, strict C23 consumer (%s)\n", target ? target : "host");
+}
+
 static void test_bundle_emission(const Setup *s) {
-    char unit[PATH_SIZE], header[PATH_SIZE], option[PATH_SIZE + 16];
-    path_in(unit, s->work, "bundle.c");
-    path_in(header, s->work, "bundle.h");
-    snprintf(option, sizeof option, "--lib-header=%s", header);
+    static const char *const sources[] = { ARENA_SOURCE, INTERN_SOURCE };
+    const Library lib = { .unit = "bundle.c", .header = "bundle.h", .sources = sources,
+                          .count = sizeof sources / sizeof *sources, .inspect = inspect_bundle };
+    char unit[PATH_SIZE];
+    path_in(unit, s->work, lib.unit);
     const char *const stages[] = { s->stage0, s->compiler };
-    /* Without the cross-module call, append cannot rely on callee inference. */
     for (size_t k = 0; k < 2; ++k) {
         require_success((const char *const[]){ stages[k], "emit-c", "--lib", "-o", unit, ARENA_SOURCE, nullptr });
-        remove_file(s, "bundle.c");
+        remove_file(s, lib.unit);
     }
-
-    for (size_t i = 0; i <= SELFHOST_TARGET_COUNT; ++i) {
-        char target[64];
-        if (i != 0) snprintf(target, sizeof target, "--target=%s", SELFHOST_TRIPLES[i - 1]);
-        Emitted pair[2];
-        for (size_t k = 0; k < 2; ++k) {
-            require_success((const char *const[]){ stages[k], "emit-c", "--lib", option, "-o", unit,
-                                                   ARENA_SOURCE, INTERN_SOURCE, i == 0 ? nullptr : target, nullptr });
-            pair[k] = (Emitted){ read_file(unit), read_file(header) };
-            if (k == 1) {
-                REQUIRE(same_emitted(&pair[0], &pair[1]));
-                require_one_definition(pair[k].header.data, "struct ArenaResult {");
-                require_one_definition(pair[k].header.data, "enum ArenaStatus : uint8_t {");
-                REQUIRE(strstr(pair[k].unit.data, "arena_append(bytes, used, text)") != nullptr);
-                check_program(s, s->work,
-                              "#include \"bundle.h\"\n"
-                              "enum ArenaStatus use(sc_slice_uint8_t b, sc_slice_size_t ends, sc_slice_c_uint8_t t) {\n"
-                              "    struct ArenaResult r = intern(b, 0, ends, 0, t);\n"
-                              "    return r.status == ARENA_OK ? arena_append(b, r.used, t).status : r.status;\n"
-                              "}\n", nullptr);
-            }
-            remove_file(s, "bundle.c");
-            remove_file(s, "bundle.h");
-        }
-        free_emitted(pair[0]);
-        free_emitted(pair[1]);
-        printf("PASS checked bundle: identical stage 0/1 C and header, strict C23 consumer (%s)\n", i == 0 ? "host" : target);
-    }
+    (void)check_fixed_point(s, &lib, nullptr);
 }
 
 static void test_bundle_rejections(const Setup *s) {
@@ -1910,20 +1956,90 @@ static void test_bundle_rejections(const Setup *s) {
     }
 }
 
+/* A safe direct caller must not change the contract of an exported store.
+ * The same store is permitted in a private helper or a complete program. */
+static void test_export_outlives(const Setup *s) {
+    static const char store[] = "void keep(const int **out, const int *input) { *out = input; }\n";
+    static const char caller[] =
+        "void keep(const int **out, const int *input);\n"
+        "int use(void) { int x = 1; const int *p = &x; keep(&p, &x); return *p; }\n";
+    static const char private_store[] =
+        "static void keep(const int **out, const int *input) { *out = input; }\n"
+        "int use(void) { int x = 1; const int *p = &x; keep(&p, &x); return *p; }\n";
+    static const char explicit_store[] =
+        "void keep(const int *'a *out, const int *'a input) { *out = input; }\n";
+    char provider[PATH_SIZE], user[PATH_SIZE], unit[PATH_SIZE], header[PATH_SIZE], option[PATH_SIZE + 16];
+    path_in(provider, s->work, "store.sc");
+    path_in(user, s->work, "caller.sc");
+    path_in(unit, s->work, "store.c");
+    path_in(header, s->work, "store.h");
+    snprintf(option, sizeof option, "--lib-header=%s", header);
+    const char *const stages[] = { s->stage0, s->compiler };
+    write_file(user, caller);
+    for (size_t k = 0; k < 2; ++k) {
+        write_file(provider, store);
+        const char *const inputs[][2] = { { provider, nullptr }, { provider, user }, { user, provider } };
+        for (size_t i = 0; i < sizeof inputs / sizeof *inputs; ++i) {
+            Result r = run_command_timeout((const char *const[]){ stages[k], "emit-c", "--lib", option, "-o", unit,
+                                                                  inputs[i][0], inputs[i][1], nullptr }, SECONDS);
+            if (r.status != 1 || !strstr(r.err.data, "error[SC0405]")) fprintf(stderr, "export case %zu:\n%s", i, r.err.data);
+            REQUIRE(r.status == 1 && strstr(r.err.data, "error[SC0405]") != nullptr);
+            REQUIRE(access(unit, F_OK) != 0 && access(header, F_OK) != 0);
+            free_result(r);
+        }
+        const char *const valid[] = { private_store, explicit_store };
+        for (size_t i = 0; i < sizeof valid / sizeof *valid; ++i) {
+            write_file(provider, valid[i]);
+            require_success((const char *const[]){ stages[k], "emit-c", "--lib", option, "-o", unit, provider, nullptr });
+            Blob public = read_file(header);
+            REQUIRE((strstr(public.data, " keep(") != nullptr) == (valid[i] == explicit_store));
+            free(public.data);
+            remove_file(s, "store.c");
+            remove_file(s, "store.h");
+        }
+    }
+    write_file(provider, store);
+    require_success((const char *const[]){ s->compiler, "check", provider, user, nullptr });
+    write_file(user, "void keep(const int **out, const int *input);\n"
+                     "int main(void) { int x = 1; const int *p = &x; keep(&p, &x); return *p - 1; }\n");
+    require_success((const char *const[]){ s->compiler, "check", provider, user, nullptr });
+    remove_file(s, "store.sc");
+    remove_file(s, "caller.sc");
+    puts("PASS checked bundle: SC0405 with or without callers, private, explicit, fragment and complete-program controls accepted");
+}
+
 static void test_intern_harness(const Setup *s) {
     static const char expected[] = "empty\nordinary\nembedded NUL\nduplicate\nfull\nexact fit\ninvalid usage\n";
     static const char *const backends[] = { "--backend=filcc", "--backend=native" };
-    char binary[PATH_SIZE];
+    char binary[PATH_SIZE], input[PATH_SIZE];
     path_in(binary, s->work, "intern");
+    path_in(input, s->work, "spellings");
+    Blob reference = {};
+    FILE *queries = fopen(input, "wb"), *answers = open_memstream(&reference.data, &reference.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    size_t operations = selfhost_intern_cases(queries, answers);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
     for (size_t i = 0; i < 2; ++i) {
         require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-o", binary,
                                                ARENA_SOURCE, INTERN_SOURCE, INTERN_HARNESS, nullptr });
         Blob got = command_output((const char *const[]){ binary, nullptr });
         REQUIRE(got.size == sizeof expected - 1 && memcmp(got.data, expected, got.size) == 0);
         free(got.data);
+        got = command_output((const char *const[]){ binary, input, nullptr });
+        if (!same_blob(got, reference)) {
+            size_t line = 1;
+            for (size_t j = 0; j < got.size && j < reference.size && got.data[j] == reference.data[j]; ++j)
+                line += got.data[j] == '\n';
+            fprintf(stderr, "interner differs at spelling %zu with %s\n", line, backends[i]);
+            REQUIRE(false);
+        }
+        free(got.data);
         remove_file(s, "intern");
     }
+    free(reference.data);
+    remove_file(s, "spellings");
     puts("PASS checked bundle: seven arena and interner cases agree on Fil-C and native");
+    printf("PASS checked bundle: %zu operations agree on IDs, counts, lengths and bytes in C, Fil-C and native\n", operations);
 }
 
 static void test_rejections(const Setup *s) {
@@ -2134,6 +2250,7 @@ int main(int argc, char **argv) {
     REQUIRE(mkdtemp(s.work) != nullptr);
     test_bundle_emission(&s);
     test_bundle_rejections(&s);
+    test_export_outlives(&s);
     test_intern_harness(&s);
 
     test_every_module();

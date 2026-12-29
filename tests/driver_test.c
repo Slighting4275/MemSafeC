@@ -356,7 +356,7 @@ static void test_bridge_path_safety_and_cleanup(void) {
 }
 
 /* Checks `text` and returns the front end, whose messages go to *messages. */
-static void check_program(ScFrontend *fe, const char *text, FILE **messages) {
+static void check_source(ScFrontend *fe, const char *text, FILE **messages, bool library) {
     static ScTargetInfo target;
     target = sc_target_default();
     *messages = tmpfile();
@@ -364,8 +364,12 @@ static void check_program(ScFrontend *fe, const char *text, FILE **messages) {
     static ScFrontendSource source;
     source = (ScFrontendSource){ .path = "<driver>", .text = text, .length = strlen(text) };
     sc_frontend_init(fe, &(ScFrontendOptions){ .sources = &source, .source_count = 1, .target = &target,
-                                               .diagnostics = *messages });
+                                               .diagnostics = *messages, .emit_library = library });
     if (!sc_frontend_complete(fe)) abort();
+}
+
+static void check_program(ScFrontend *fe, const char *text, FILE **messages) {
+    check_source(fe, text, messages, false);
 }
 
 /* Ends the program check_program made. True if its messages are nothing but one `code`, or
@@ -408,11 +412,15 @@ static void test_output_failures(void) {
     CHECK(reported(&fe, messages, "SC0006"));
 
     ScDriverOptions unit = { .output_path = "/dev/full" };
+    /* A check-only fragment has not established its C export contracts. */
     check_program(&fe, library, &messages);
+    CHECK(!sc_library_emit(&fe, &unit));
+    CHECK(reported(&fe, messages, "SC0016"));
+    check_source(&fe, library, &messages, true);
     CHECK(!sc_library_emit(&fe, &unit));
     CHECK(reported(&fe, messages, "SC0006"));
     unit = (ScDriverOptions){ .output_path = "/dev/null", .library_header_path = "/dev/full" };
-    check_program(&fe, library, &messages);
+    check_source(&fe, library, &messages, true);
     CHECK(!sc_library_emit(&fe, &unit));
     CHECK(reported(&fe, messages, "SC0006"));
 

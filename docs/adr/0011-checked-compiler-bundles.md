@@ -53,14 +53,15 @@ switching the bootstrap. Neither new flag is part of the first phase.
 
 ## Cross-module safety contracts
 
-- **Outlives.** [Region checking](../../src/check/regionck.c) can enable
-  inference for a non-static, non-address-taken callee reached directly
-  from another function. A checked caller can discharge a relation that
-  a C caller never sees. Gate every export by rechecking without reliance
-  on inferred-only obligations. Require an explicit checkable contract,
-  change the interface to values or keep the function internal with
-  checked callers only. Apply the gate to all non-static functions in
-  phase 1. A successful library build alone cannot certify this property.
+- **Outlives.** [Region checking](../../src/check/regionck.c) permits
+  caller-based inference for non-static callees during ordinary
+  checking, even for a fragment without `main`. With `emit-c --lib`,
+  check every export without that assumption
+  during the ordinary region pass. Adding a direct checked call must
+  never discharge a relation that an unseen C caller would need to know.
+  Express the relation with matching lifetimes, pass values instead, or
+  keep the helper private with checked callers only. Address-taken
+  functions still have to establish the relation themselves.
 - **Identity.** After mangling, revalidate agreement of declarations,
   definitions and shared tags on the resolved identities of mutexes
   (`guarded_by` and `requires_lock`) and custom destructors. Identically
@@ -68,8 +69,8 @@ switching the bootstrap. Neither new flag is part of the first phase.
   functions. Reject disagreements before lock checking and drop generation.
   Test both input orders, including a positive control with a shared
   identity. Preserve [lock authority](0010-mutexes-and-borrows.md).
-- These are admission requirements for production. This experiment adds
-  neither a general export checker nor a new name resolution pass.
+- The outlives rule applies today. Post-mangling identity revalidation
+  remains a separate requirement before production admission.
 
 ## Proposed migration milestones
 
@@ -97,11 +98,25 @@ switching the bootstrap. Neither new flag is part of the first phase.
 
 [The workflow test](../../tests/selfhost_wf_test.c) exercises the
 [test bundle](../../tests/selfhost/intern.sc) separately from production.
-In the two-input library, `arena_append` qualifies for inference via
-`intern`. The reverse edge is absent. Neither function stores a reference
-into caller storage or returns one. Only bytes and integer metadata are
-written, and the result contains values. Neither export needs an
-inferred-only outlives relation.
+The original Stage 11 experiment allowed inference for `arena_append`
+through the call from `intern`. Neither export needed it. The caller
+now supplies the backing slices and two zero-initialized counters.
+The interner publishes a new end offset, usage and count only after
+append succeeds. A duplicate returns its original symbol ID without
+advancing either counter. No stored value or result carries a reference.
+
+The [shared spelling sequence](../../tests/selfhost_intern.c) compares
+symbol IDs, counts, lengths and stored bytes through the C interner
+and both checked backends. Growing the C table exercises its existing
+implementation. The checked storage stays bounded. The workflow
+also links a host C consumer against the emitted bundle and compares
+the default host emission with the explicit host target.
+
+An exported store of an unrelated input reference through an output
+parameter must give `SC0405` alone and with a valid direct caller in
+either input order. Both stages check these cases before writing C or
+a header. Matching explicit lifetimes and a private helper are positive
+controls. A complete program retains direct-call inference.
 
 These are regression checks for MSC-001 through MSC-005, MSC-008,
 MSC-013 and MSC-016. They establish no general safety result for C

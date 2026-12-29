@@ -101,6 +101,7 @@ static bool pass_ranges(ScFrontend *fe) { return sc_run_vrp(&fe->sema, &fe->tu);
 static bool pass_threads(ScFrontend *fe) { return sc_check_threads(&fe->diag, &fe->sema, &fe->tu); }
 
 static bool pass_mir(ScFrontend *fe) {
+    fe->mir.is_library = fe->options.emit_library;
     return sc_lower_to_mir(&fe->arena, &fe->intern, &fe->diag, &fe->sema, &fe->tu, &fe->mir);
 }
 

@@ -289,6 +289,7 @@ typedef struct ScMirProgram {
     ScMirFunc *funcs;
     size_t func_count;
     bool is_complete; /* It defines main, so all of its callers are known. */
+    bool is_library; /* emit-c --lib, distinct from checking a fragment without main. */
 } ScMirProgram;
 
 void sc_mir_program_destroy(ScMirProgram *prog);
