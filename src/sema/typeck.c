@@ -4670,11 +4670,25 @@ static bool sc_same_tag_definition(const ScDecl *a, const ScDecl *b) {
     return true;
 }
 
+/* Token equality cannot establish that two drop attributes name the same
+ * function. Keep the discarded definitions until static names are resolved. */
+typedef struct ScRepeatedDrop {
+    const ScDecl *decl;
+    struct ScRepeatedDrop *next;
+} ScRepeatedDrop;
+
+static ScSymId sc_resolved_drop(const ScTypeChecker *tc, ScSymId name) {
+    if (name == SC_SYM_NONE) return name;
+    const ScSymEntry *fn = sc_lookup_sym_scoped(tc, name);
+    return fn != nullptr && fn->emitted_name != SC_SYM_NONE ? fn->emitted_name : name;
+}
+
 /* Each input preprocesses headers independently. In the whole-program type
  * namespace identical tag definitions from distinct inputs share one layout.
  * Compare expanded tokens so a different header macro cannot change a layout
  * after references to it have already been resolved. */
-static bool sc_merge_tags(ScDiagEngine *diag, ScTranslationUnit *tu) {
+static bool sc_merge_tags(ScSemaContext *ctx, ScTranslationUnit *tu, ScRepeatedDrop **drops) {
+    ScDiagEngine *diag = ctx->diag;
     bool *repeated = calloc(tu->decl_count, sizeof(*repeated));
     if (tu->decl_count != 0 && repeated == nullptr) abort();
     for (size_t i = 0; i < tu->decl_count; ++i) {
@@ -4711,7 +4725,15 @@ static bool sc_merge_tags(ScDiagEngine *diag, ScTranslationUnit *tu) {
     }
     size_t count = 0;
     for (size_t i = 0; i < tu->decl_count; ++i) {
-        if (!repeated[i]) tu->decls[count++] = tu->decls[i];
+        ScDecl *d = tu->decls[i];
+        if (!repeated[i]) {
+            tu->decls[count++] = d;
+        } else if (d->kind == SC_DECL_STRUCT && !d->record.is_forward &&
+                   (d->record.drop_fn != SC_SYM_NONE || d->record.drop_ptr_fn != SC_SYM_NONE)) {
+            ScRepeatedDrop *entry = sc_arena_alloc(ctx->arena, ScRepeatedDrop);
+            *entry = (ScRepeatedDrop){ .decl = d, .next = *drops };
+            *drops = entry;
+        }
     }
     tu->decl_count = count;
     free(repeated);
@@ -4793,7 +4815,8 @@ bool sc_typecheck(ScArena *arena,
     out_ctx->intern = intern;
     out_ctx->diag = diag;
     out_ctx->target = target;
-    if (!sc_merge_tags(diag, tu)) return false;
+    ScRepeatedDrop *repeated_drops = nullptr;
+    if (!sc_merge_tags(out_ctx, tu, &repeated_drops)) return false;
 
     out_ctx->ty_void = sc_make_prim(arena, SC_PRIM_VOID, false);
     out_ctx->ty_bool = sc_make_prim(arena, SC_PRIM_BOOL, false);
@@ -5315,18 +5338,35 @@ bool sc_typecheck(ScArena *arena,
                         }
                     }
                 }
+                /* The spelling check in pass 3 precedes static name resolution.
+                 * All earlier declarations now carry their resolved locks. */
+                if (d->func.is_static) continue;
+                for (size_t j = 0; j < i; ++j) {
+                    const ScDecl *prior = tu->decls[j];
+                    if (prior->kind != SC_DECL_FUNC || prior->func.is_static || prior->name != d->name) continue;
+                    if (!sc_func_locks_equal(prior->func.requires_locks, prior->func.requires_lock_count,
+                                             d->func.requires_locks, d->func.requires_lock_count)) {
+                        sc_diag_error(diag, "SC0703", d->span,
+                                      "[[sc::requires_lock]] resolves to different mutexes across declarations");
+                    }
+                    break;
+                }
             }
         }
         for (size_t i = 0; i < out_ctx->struct_count; ++i) {
             ScStructInfo *si = out_ctx->structs[i];
             tc.current_tu_id = si->decl_tu_id;
-            if (si->drop_fn != SC_SYM_NONE) {
-                const ScSymEntry *fn = sc_lookup_sym_scoped(&tc, si->drop_fn);
-                if (fn != nullptr && fn->emitted_name != SC_SYM_NONE) si->drop_fn = fn->emitted_name;
-            }
-            if (si->drop_ptr_fn != SC_SYM_NONE) {
-                const ScSymEntry *fn = sc_lookup_sym_scoped(&tc, si->drop_ptr_fn);
-                if (fn != nullptr && fn->emitted_name != SC_SYM_NONE) si->drop_ptr_fn = fn->emitted_name;
+            si->drop_fn = sc_resolved_drop(&tc, si->drop_fn);
+            si->drop_ptr_fn = sc_resolved_drop(&tc, si->drop_ptr_fn);
+        }
+        for (const ScRepeatedDrop *entry = repeated_drops; entry != nullptr; entry = entry->next) {
+            const ScDecl *d = entry->decl;
+            const ScStructInfo *si = sc_lookup_struct(out_ctx, d->name);
+            tc.current_tu_id = d->tu_id;
+            if (si->drop_fn != sc_resolved_drop(&tc, d->record.drop_fn) ||
+                si->drop_ptr_fn != sc_resolved_drop(&tc, d->record.drop_ptr_fn)) {
+                sc_diag_error(diag, "SC0227", d->span,
+                              "repeated record definition resolves to a different destructor");
             }
         }
     }
