@@ -1815,6 +1815,117 @@ static const Rejection REJECTIONS[] = {
     { "SC0501", "int f(const int *_Nullable p) { return *p; }\n" },
 };
 
+/* Two checked translation units, outside the production module inventory. */
+#define ARENA_SOURCE "tests/selfhost/arena.sc"
+#define INTERN_SOURCE "tests/selfhost/intern.sc"
+#define INTERN_HARNESS "tests/selfhost/intern_harness.sc"
+
+static void require_one_definition(const char *header, const char *definition) {
+    const char *first = strstr(header, definition);
+    REQUIRE(first != nullptr && strstr(first + 1, definition) == nullptr);
+}
+
+static void test_bundle_emission(const Setup *s) {
+    char unit[PATH_SIZE], header[PATH_SIZE], option[PATH_SIZE + 16];
+    path_in(unit, s->work, "bundle.c");
+    path_in(header, s->work, "bundle.h");
+    snprintf(option, sizeof option, "--lib-header=%s", header);
+    const char *const stages[] = { s->stage0, s->compiler };
+    /* Without the cross-module call, append cannot rely on callee inference. */
+    for (size_t k = 0; k < 2; ++k) {
+        require_success((const char *const[]){ stages[k], "emit-c", "--lib", "-o", unit, ARENA_SOURCE, nullptr });
+        remove_file(s, "bundle.c");
+    }
+
+    for (size_t i = 0; i <= SELFHOST_TARGET_COUNT; ++i) {
+        char target[64];
+        if (i != 0) snprintf(target, sizeof target, "--target=%s", SELFHOST_TRIPLES[i - 1]);
+        Emitted pair[2];
+        for (size_t k = 0; k < 2; ++k) {
+            require_success((const char *const[]){ stages[k], "emit-c", "--lib", option, "-o", unit,
+                                                   ARENA_SOURCE, INTERN_SOURCE, i == 0 ? nullptr : target, nullptr });
+            pair[k] = (Emitted){ read_file(unit), read_file(header) };
+            if (k == 1) {
+                REQUIRE(same_emitted(&pair[0], &pair[1]));
+                require_one_definition(pair[k].header.data, "struct ArenaResult {");
+                require_one_definition(pair[k].header.data, "enum ArenaStatus : uint8_t {");
+                REQUIRE(strstr(pair[k].unit.data, "arena_append(bytes, used, text)") != nullptr);
+                check_program(s, s->work,
+                              "#include \"bundle.h\"\n"
+                              "enum ArenaStatus use(sc_slice_uint8_t b, sc_slice_size_t ends, sc_slice_c_uint8_t t) {\n"
+                              "    struct ArenaResult r = intern(b, 0, ends, 0, t);\n"
+                              "    return r.status == ARENA_OK ? arena_append(b, r.used, t).status : r.status;\n"
+                              "}\n", nullptr);
+            }
+            remove_file(s, "bundle.c");
+            remove_file(s, "bundle.h");
+        }
+        free_emitted(pair[0]);
+        free_emitted(pair[1]);
+        printf("PASS checked bundle: identical stage 0/1 C and header, strict C23 consumer (%s)\n", i == 0 ? "host" : target);
+    }
+}
+
+static void test_bundle_rejections(const Setup *s) {
+    static const Rejection cases[] = {
+        { "SC0226", nullptr }, /* Omit the definition of arena_append. */
+        { "SC0227", "#include <stddef.h>\n#include <stdint.h>\n"
+                    "struct ArenaResult;\n"
+                    "struct ArenaResult arena_append(uint8_t[_Slice] _Owned b, size_t used, const uint8_t[_Slice] t);\n" },
+        { "SC0227", "struct ArenaResult { int offset; };\n" },
+        { "SC0401", "#include \"arena_api.h\"\n"
+                    "uint8_t overlap(void) {\n"
+                    "    uint8_t b[2] = { 1, 2 };\n"
+                    "    const uint8_t[_Slice] live = b[..2];\n"
+                    "    (void)arena_append(b[..2], 0, \"x\");\n"
+                    "    return live[0];\n}\n" },
+        { "SC0402", "#include \"arena_api.h\"\n"
+                    "const uint8_t[_Slice] escape(void) {\n"
+                    "    uint8_t b[2] = { 1, 2 };\n"
+                    "    struct ArenaResult r = arena_append(b[..2], 0, \"x\");\n"
+                    "    return b[..r.used];\n}\n" },
+    };
+    char source[PATH_SIZE], unit[PATH_SIZE], header[PATH_SIZE], option[PATH_SIZE + 16];
+    path_in(source, s->work, "bad.sc");
+    path_in(unit, s->work, "bad.c");
+    path_in(header, s->work, "bad.h");
+    snprintf(option, sizeof option, "--lib-header=%s", header);
+    const char *const stages[] = { s->stage0, s->compiler };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        const Rejection *c = &cases[i];
+        if (c->source != nullptr) write_file(source, c->source);
+        char code[32];
+        snprintf(code, sizeof code, "error[%s]", c->code);
+        for (size_t k = 0; k < 2; ++k) {
+            Result r = run_command_timeout((const char *const[]){ stages[k], "emit-c", "--lib", option, "-o", unit,
+                                           "-I", "tests/selfhost", INTERN_SOURCE, c->source ? ARENA_SOURCE : nullptr,
+                                           source, nullptr }, SECONDS);
+            if (r.status != 1 || !strstr(r.err.data, code)) fprintf(stderr, "bundle case %zu expected %s:\n%s", i, code, r.err.data);
+            REQUIRE(r.status == 1 && strstr(r.err.data, code) != nullptr);
+            REQUIRE(access(unit, F_OK) != 0 && access(header, F_OK) != 0);
+            free_result(r);
+        }
+        if (c->source != nullptr) remove_file(s, "bad.sc");
+        printf("PASS checked bundle: both stages rejected case %zu with %s\n", i + 1, c->code);
+    }
+}
+
+static void test_intern_harness(const Setup *s) {
+    static const char expected[] = "empty\nordinary\nembedded NUL\nduplicate\nfull\nexact fit\ninvalid usage\n";
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    char binary[PATH_SIZE];
+    path_in(binary, s->work, "intern");
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-o", binary,
+                                               ARENA_SOURCE, INTERN_SOURCE, INTERN_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, nullptr });
+        REQUIRE(got.size == sizeof expected - 1 && memcmp(got.data, expected, got.size) == 0);
+        free(got.data);
+        remove_file(s, "intern");
+    }
+    puts("PASS checked bundle: seven arena and interner cases agree on Fil-C and native");
+}
+
 static void test_rejections(const Setup *s) {
     char source[PATH_SIZE], unit[PATH_SIZE], header[PATH_SIZE], option[PATH_SIZE + 16];
     path_in(source, s->work, "reject.sc");
@@ -2021,6 +2132,9 @@ int main(int argc, char **argv) {
     path_in(s.generated, build, "selfhost");
     path_in(s.work, build, "selfhost-wf.XXXXXX");
     REQUIRE(mkdtemp(s.work) != nullptr);
+    test_bundle_emission(&s);
+    test_bundle_rejections(&s);
+    test_intern_harness(&s);
 
     test_every_module();
     size_t others = 0;
