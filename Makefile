@@ -79,7 +79,6 @@ COMMON_SRCS := \
 	src/common/diag.c \
 	src/common/diag_codes.c \
 	src/common/bitset_host.c \
-	src/common/union_find.c \
 	src/common/target_host.c
 
 FRONT_SRCS := \
@@ -204,6 +203,7 @@ STAGE0_SRCS := $(patsubst %_host.c,%.c,$(COMMON_SRCS) $(FRONT_SRCS)) $(SEMA_SRCS
 	src/driver/frontend.c src/driver/options.c src/driver/output.c src/driver/library.c src/stage0.c
 STAGE0_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(STAGE0_SRCS))
 DEPS := $(sort $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d) $(STAGE0_OBJS:.o=.d))
+DEPS += $(OBJ_REL_DIR)/common/union_find.d
 
 # What the proofs of the bit sets read: the two units that are linked, and stage 0's
 # bitset.c, which they must refuse.
@@ -435,7 +435,7 @@ $(OBJ_REL_DIR)/common/span.o $(OBJ_REL_DIR)/common/diag.o $(OBJ_REL_DIR)/front/l
 # ---------------------------------------------------------------------------
 # Test targets (unit + Fil-C C23 smoke + Fil-C OOB oracle + M1 end-to-end)
 # ---------------------------------------------------------------------------
-$(TEST_DIR)/m0_common_test: tests/m0_common_test.c $(COMMON_REL_OBJS) Makefile
+$(TEST_DIR)/m0_common_test: tests/m0_common_test.c $(COMMON_REL_OBJS) $(OBJ_REL_DIR)/common/union_find.o Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 

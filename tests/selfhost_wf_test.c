@@ -195,8 +195,8 @@ static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
 #define STORAGE_ARENA "src/common/arena.sc"
 #define STORAGE_INTERN "src/common/intern.sc"
 
-/* Every standalone module has a row. The separately qualified bundle
- * has exactly two inputs and neither is linked into the compiler. */
+/* Every standalone module has a row. The compiler also links the two
+ * checked storage partitions, qualified together in test_storage_bundle. */
 static void test_every_module(void) {
     glob_t found;
     REQUIRE(glob("src/*/*.sc", 0, nullptr, &found) == 0);
@@ -2973,6 +2973,35 @@ static Blob storage_run(const TestDir *dir, bool checked, bool split, bool fault
     return output;
 }
 
+static void storage_growth(const Setup *s, const TestDir *split) {
+    TestDir dir = make_test_dir("storage-growth");
+    const char *backends[] = { "--backend=filcc", "--backend=native" };
+    Blob traces[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        TestPath exe = test_path(&dir, i ? "native" : "filcc");
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i],
+            "-I", "src/common", "-o", exe.text, STORAGE_ARENA, STORAGE_INTERN,
+            "tests/selfhost/storage_growth.sc", nullptr });
+        traces[i] = command_output((const char *const[]){ exe.text, nullptr });
+    }
+    REQUIRE(same_blob(traces[0], traces[1]) && strstr(traces[0].data, "80 keys, 80 hits, 3240 bytes\n"));
+    free(traces[0].data);
+    free(traces[1].data);
+    puts("PASS growing checked storage: identical Fil-C and native hash, placement and hit traces");
+
+    TestPath stress = test_path(&dir, "stress");
+    require_success((const char *const[]){ STORAGE_C, "-I", split->path, "-o", stress.text,
+        "tests/selfhost/storage_stress.c", test_path(split, "core.o").text,
+        test_path(split, "probe.o").text, nullptr });
+    const char *args[] = { stress.text, "100000", nullptr };
+    Blob first = command_output(args), second = command_output(args);
+    REQUIRE(first.size && same_blob(first, second));
+    printf("PASS repeated storage model and 12 lifetime cycles: %s", first.data);
+    free(first.data);
+    free(second.data);
+    remove_test_dir(&dir);
+}
+
 static void storage_differential(const Setup *s, const TestDir *split) {
     TestDir ref = make_test_dir("storage-ref"), unified = make_test_dir("storage-unified");
     const char *sources[] = { STORAGE_ARENA, STORAGE_INTERN };
@@ -2987,6 +3016,7 @@ static void storage_differential(const Setup *s, const TestDir *split) {
     storage_object(&unified, test_path(&unified, "storage.c").text, "core.o", false, false);
     storage_object(split, test_path(split, "arena_sc.c").text, "core.o", false, false);
     storage_object(split, test_path(split, "intern_sc.c").text, "probe.o", false, false);
+    storage_growth(s, split);
     for (unsigned faults = 0; faults < 2; ++faults) {
         Blob original = storage_run(&ref, false, false, faults);
         Blob a = storage_run(split, true, true, faults);

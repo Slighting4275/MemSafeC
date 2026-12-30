@@ -59,7 +59,7 @@ int main(void){
         {"selfhost/storage/arena_sc","build/selfhost/storage/arena_sc.c"},
         {"selfhost/storage/intern_sc","build/selfhost/storage/intern_sc.c"}};
     unsigned split=0,stage0=0,links=0,prepared[4]={},objects[4]={};
-    unsigned count=0,bootstraps[UNITS]={};
+    unsigned count=0,bootstraps[UNITS]={},uf_compiles=0,uf_links=0;
     for(char *p=strtok(r.out.data,"\n");p;p=strtok(nullptr,"\n")){
         if(strstr(p,"--lib-split")){
             REQUIRE(!strcmp(p,"./build/safec23-stage0 emit-c --lib --lib-root=. "
@@ -70,6 +70,19 @@ int main(void){
         }
         if(strstr(p," emit-c --lib"))REQUIRE(strstr(p," --lib-header=")&&strstr(p," -o "));
         if(!strstr(p," -o "))continue;
+        /* Union-find belongs only to the common unit test. */
+        const char *uf=strstr(p,"/common/union_find.o");
+        if(uf){
+            REQUIRE(!strstr(uf+1,"/common/union_find.o"));
+            if(strstr(p," -c -o build/obj-release/common/union_find.o ")&&
+               !strcmp(uf,"/common/union_find.o src/common/union_find.c"))
+                uf_compiles++;
+            else{
+                REQUIRE(strstr(p," -o build/tests/m0_common_test.new.$$ ")&&
+                        strstr(p," build/obj-release/common/union_find.o "));
+                uf_links++;
+            }
+        }
         const bool boot=strstr(p," -o build/safec23-stage0.new.$$ ");
         const bool debug_link=strstr(p," -o build/safec23-debug.new.$$ ");
         const bool production=debug_link||strstr(p," -o build/safec23.new.$$ ")||
@@ -154,6 +167,7 @@ int main(void){
     }
     free_result(r);
     REQUIRE(count>=155);
+    REQUIRE(uf_compiles==1&&uf_links==1);
     REQUIRE(split==1&&stage0==1&&links==6);
     for(unsigned i=0;i<4;i++)REQUIRE(prepared[i]==1&&objects[i]==1);
     for(unsigned i=0;i<UNITS;i++)REQUIRE(bootstraps[i]==1);
