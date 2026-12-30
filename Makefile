@@ -814,7 +814,11 @@ verify-optimizations: $(BIN_RELEASE) $(TEST_DIR)/lir_op_test $(TEST_DIR)/lir_val
 	./$(TEST_DIR)/simd_validation
 	./$(TEST_DIR)/runtime_fuzz ./$(BIN_RELEASE) --control-flow 0 48
 
-safety-validation: verification-report
+safety-validation: verification-report $(BUILD_DIR)/codex-clipboard-key
+
+$(BUILD_DIR)/codex-clipboard-key: tools/codex-clipboard-key.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$ $^ && mv -f $@.new.$$ $@
 
 verification-report: $(TEST_DIR)/verification_report
 	+./$(TEST_DIR)/verification_report run "$(FILCC)"
