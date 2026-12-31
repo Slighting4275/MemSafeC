@@ -37,7 +37,8 @@ int main(void){
     /* The Safe C23 modules, one row each. This list does not come from the Makefile's, which it checks. */
     static const struct{const char *dir,*name;}modules[]={
         {"pkg","semver"},{"backend","sha256"},{"pkg","toml"},{"pkg","index"},{"pkg","resolve"},
-        {"common","target"},{"common","bitset"},{"front","lex"},{"front","pp_eval"},{"front","pp_expand"}};
+        {"common","target"},{"common","bitset"},{"front","lex"},{"front","pp_eval"},{"front","pp_expand"},
+        {"common","span"}};
     static constexpr unsigned UNITS=sizeof modules/sizeof *modules;
     static char emitted[UNITS][512];
     for(unsigned i=0;i<UNITS;i++){
@@ -52,7 +53,7 @@ int main(void){
     static const char *const proved[]={
         " -c -o build/obj-release/selfhost/bitset_sc.o build/obj-release/selfhost/bitset_sc.i",
         " -c -o build/obj-release/common/bitset_host.o build/obj-release/common/bitset_host.i"};
-    unsigned compiled[2]={},linked=0,preprocessors=0;
+    unsigned compiled[2]={},linked=0,span_debug=0,preprocessors=0;
     static const struct { const char *stem,*src; } storage[]={
         {"common/arena_host","src/common/arena_host.c"},
         {"common/intern_host","src/common/intern_host.c"},
@@ -92,11 +93,13 @@ int main(void){
             strstr(p," -o build/tests/selfhost_wf_test.new.$$ ");
         if(boot){
             REQUIRE(strstr(p," build/obj-release/common/arena.o ")&&
-                    strstr(p," build/obj-release/common/intern.o ")&&!strstr(p,"/selfhost/")&&!strstr(p,"_host.o "));
+                    strstr(p," build/obj-release/common/intern.o ")&&
+                    strstr(p," build/obj-release/common/span.o ")&&!strstr(p,"/selfhost/")&&!strstr(p,"_host.o "));
             stage0++;
         }else if(strstr(p,".new.$$ ")&&!strstr(p," emit-c ")){
             REQUIRE(!strstr(p,"/common/arena.o ")&&!strstr(p,"/common/intern.o ")&&
-                    !strstr(p,"/common/arena.c ")&&!strstr(p,"/common/intern.c "));
+                    !strstr(p,"/common/arena.c ")&&!strstr(p,"/common/intern.c ")&&
+                    !strstr(p,"/common/span.o ")&&!strstr(p,"/common/span.c "));
         }
         if(production)links++;
         for(unsigned i=0;i<4;i++){
@@ -133,7 +136,14 @@ int main(void){
             /* Nor is stage 0's lexer. */
             REQUIRE(strstr(p," build/obj-release/selfhost/lex_sc.o ")&&strstr(p," build/obj-release/front/lex_host.o ")&&
                     !strstr(p," build/obj-release/front/lex.o "));
+            REQUIRE(strstr(p," build/obj-release/selfhost/span_sc.o ")&&strstr(p," build/obj-release/common/span_host.o ")&&
+                    !strstr(p," build/obj-release/common/span.o "));
             linked++;
+        }
+        if(debug_link){
+            REQUIRE(strstr(p," build/obj-debug/selfhost/span_sc.o ")&&strstr(p," build/obj-debug/common/span_host.o ")&&
+                    !strstr(p," build/obj-debug/common/span.o ")&&!strstr(p," build/obj-release/common/span.o "));
+            span_debug++;
         }
         /* Stage 0's #if evaluator and macro expander are in neither the compiler nor the test of pp.c. */
         if(strstr(p," -o build/safec23.new.$$ ")||strstr(p," -o build/tests/pp_wf_test.new.$$ ")){
@@ -171,7 +181,7 @@ int main(void){
     REQUIRE(split==1&&stage0==1&&links==6);
     for(unsigned i=0;i<4;i++)REQUIRE(prepared[i]==1&&objects[i]==1);
     for(unsigned i=0;i<UNITS;i++)REQUIRE(bootstraps[i]==1);
-    REQUIRE(compiled[0]==1&&compiled[1]==1&&linked==1&&preprocessors==2);
+    REQUIRE(compiled[0]==1&&compiled[1]==1&&linked==1&&span_debug==1&&preprocessors==2);
     Blob source=read_file("Makefile");
     REQUIRE(strstr(source.data,"override MAKEFLAGS += -rR")&&strstr(source.data,".SUFFIXES:"));
     for(char *p=strtok(source.data,"\n");p;p=strtok(nullptr,"\n")){
@@ -183,5 +193,5 @@ int main(void){
     }
     free(source.data);
     printf("PASS Fil-C policy: %u dry-run commands, %zu overrides and 2 implicit rules rejected\n",count,sizeof bad/sizeof *bad);
-    puts("PASS storage policy: 10 standalone, 1 split, 4 proof routes, Stage 0 twins and 6 production links");
+    puts("PASS storage policy: 11 standalone, 1 split, 4 proof routes, Stage 0 twins and 6 production links");
 }

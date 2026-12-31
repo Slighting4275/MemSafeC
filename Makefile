@@ -75,7 +75,7 @@ BIN_STAGE0  := $(BUILD_DIR)/safec23-stage0
 COMMON_SRCS := \
 	src/common/arena_host.c \
 	src/common/intern_host.c \
-	src/common/span.c \
+	src/common/span_host.c \
 	src/common/diag.c \
 	src/common/diag_codes.c \
 	src/common/bitset_host.c \
@@ -172,7 +172,7 @@ COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_S
 # as NAME_sc.c and NAME_sc.h. A NAME_host.c is not in stage 0, which has src/DIR/NAME.c. The
 # list that must also have a new module is MODULES in tests/selfhost_wf_test.c, and
 # verification/filc_policy.c keeps its own to check this one.
-SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host
+SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host common/span_host
 SELFHOST_UNITS := $(patsubst %,%_sc,$(notdir $(SELFHOST_HOSTS:_host=)))
 SELFHOST_HEADERS = $(SELFHOST_UNITS:%=$(SELFHOST_DIR)/%.h)
 
@@ -189,7 +189,7 @@ REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_U
 DBG_OBJS := $(patsubst src/%.c,$(OBJ_DBG_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_DBG_DIR)/selfhost/%.o) $(STORAGE_PARTS:%=$(OBJ_DBG_DIR)/selfhost/storage/%.o)
 # The target table: target_host.c over target.sc.
 TARGET_OBJS := $(OBJ_REL_DIR)/common/target_host.o $(OBJ_REL_DIR)/selfhost/target_sc.o
-COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS)) $(OBJ_REL_DIR)/selfhost/bitset_sc.o $(OBJ_REL_DIR)/selfhost/target_sc.o $(STORAGE_OBJS)
+COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS)) $(OBJ_REL_DIR)/selfhost/bitset_sc.o $(OBJ_REL_DIR)/selfhost/target_sc.o $(OBJ_REL_DIR)/selfhost/span_sc.o $(STORAGE_OBJS)
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 
 # SHA-256 for the tools that do not link the whole compiler.

@@ -33,6 +33,7 @@
 #include "selfhost_pp_eval.h"
 #include "selfhost_pp_expand.h"
 #include "selfhost_resolve.h"
+#include "selfhost_span.h"
 #include "selfhost_target.h"
 #include "target_sc.h" /* For enum TgTarget. */
 #include "test_process.h"
@@ -57,6 +58,7 @@
 #define LEX_HARNESS "tests/selfhost/lex_harness.sc"
 #define PP_EVAL_HARNESS "tests/selfhost/pp_eval_harness.sc"
 #define PP_EXPAND_HARNESS "tests/selfhost/pp_expand_harness.sc"
+#define SPAN_HARNESS "tests/selfhost/span_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -91,7 +93,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -188,6 +190,20 @@ static const Module MODULES[] = {
       "    const size_t count = sc_pp_expand_core_define(macros, 0, macro);\n"
       "    const struct PmTables tables = { .macros = { macros.ptr, count }, .work = work };\n"
       "    return sc_pp_expand_core_run(run, &tables) == PM_GROW ? run->room : sc_pp_expand_core_find(tables.macros, macro.name);\n"
+      "}\n" },
+    { "src/common/span.sc", "span_sc.c", "span_sc.h",
+      test_span,
+      { "struct SpanCore {", "struct SpanLineCol {", "struct SpanLineRange {",
+        "} sc_slice_c_uint8_t;", "} sc_slice_uint32_t;", "} sc_slice_c_uint32_t;" },
+      { "SPAN_FILE_NONE", "SPAN_U32_MAX", "span_end_sat", "span_bytes_equal", "sync.h" },
+      "struct SpanCore use_span(sc_slice_c_uint8_t text, sc_slice_uint32_t starts, struct SpanCore a, struct SpanCore b) {\n"
+      "    const uint32_t n = span_count_lines(text);\n"
+      "    if (n > 0 && n <= starts.len) (void)span_fill_line_starts(text, starts);\n"
+      "    const sc_slice_c_uint32_t ro = { starts.ptr, starts.len };\n"
+      "    (void)span_line_col(ro, text.len, a.offset);\n"
+      "    (void)span_line_range(text, ro, 1);\n"
+      "    (void)span_grow_files_cap(1, 8);\n"
+      "    return span_same_source(text, text, text, text) ? span_merge(a, b) : a;\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1408,6 +1424,43 @@ static void test_pp_expand(const Setup *s) {
            "pp_expand.sc: %zu written cases, %zu limits, %zu random sources and %zu files, all %zu messages, %zu lines and %zu limits "
            "on them alike on filcc and native, and %zu traps\n", counts.lines, counts.tokens, counts.errors, counts.cases, counts.limits,
            counts.random, counts.files, counts.messages, counts.queries, counts.runs, sizeof PAST / sizeof *PAST);
+}
+
+/* ------------------------------------------------------------------------- */
+
+/* Stage 0's span.c against span_host.c and span.sc, which the compiler links. */
+static void test_span(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "spans");
+    path_in(binary, s->work, "span");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    const SpanCounts counts = selfhost_span_cases(s->work, queries, answers);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = { "fill_empty", "fill_short", "range_oob" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               SPAN_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong span answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "span");
+    }
+    free(expected.data);
+    remove_file(s, "spans");
+    printf("PASS self-host spans: %zu edge-case families (%zu buffers, %zu comparisons, %zu merges, %zu planted faults detected) "
+           "alike in stage 0's span.c and the shipped span.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.families, counts.buffers, counts.comparisons, counts.merges, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
 }
 
 /* ------------------------------------------------------------------------- */
