@@ -27,6 +27,7 @@
 #include "pkg/toml.h"
 #include "selfhost_bitset.h"
 #include "selfhost_contract_cases.h"
+#include "selfhost_diag.h"
 #include "selfhost_index.h"
 #include "selfhost_intern.h"
 #include "selfhost_lex.h"
@@ -59,6 +60,7 @@
 #define PP_EVAL_HARNESS "tests/selfhost/pp_eval_harness.sc"
 #define PP_EXPAND_HARNESS "tests/selfhost/pp_expand_harness.sc"
 #define SPAN_HARNESS "tests/selfhost/span_harness.sc"
+#define DIAG_HARNESS "tests/selfhost/diag_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -93,7 +95,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -204,6 +206,23 @@ static const Module MODULES[] = {
       "    (void)span_line_range(text, ro, 1);\n"
       "    (void)span_grow_files_cap(1, 8);\n"
       "    return span_same_source(text, text, text, text) ? span_merge(a, b) : a;\n"
+      "}\n" },
+    { "src/common/diag.sc", "diag_sc.c", "diag_sc.h",
+      test_diag,
+      { "enum DiagSeverity : uint8_t {", "enum DiagRecursionStep : uint8_t {",
+        "struct DiagEmitState {", "struct DiagEmitFlags {", "struct DiagEmitPlan {", "struct DiagCaretPlan {",
+        "} sc_slice_c_uint8_t;", "} sc_slice_uint8_t;" },
+      { "DIAG_FILE_NONE", "DIAG_U32_MAX", "sync.h" },
+      "bool use_diag(sc_slice_c_uint8_t line, sc_slice_uint8_t buf) {\n"
+      "    const struct DiagEmitState st = { .warnings_as_errors = true };\n"
+      "    const struct DiagEmitFlags fl = { .severity = (uint8_t)DIAG_SEV_WARNING, .has_out = true };\n"
+      "    const struct DiagEmitPlan p = diag_plan_emit(st, fl);\n"
+      "    const struct DiagCaretPlan c = diag_plan_caret(2, line.len, 1, true);\n"
+      "    (void)diag_severity_name((uint8_t)p.display_severity);\n"
+      "    if (c.indent_len <= buf.len) (void)diag_fill_indent(line, buf, c.col0);\n"
+      "    if (buf.len >= 64) (void)diag_format_recursion_limit(128, buf);\n"
+      "    return diag_has_errors(p.error_count) && diag_should_suggest_edit(true, 1, 0) &&\n"
+      "           diag_recursion_step(false, 0, 128) == DIAG_RECURSION_ALLOW;\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1460,6 +1479,41 @@ static void test_span(const Setup *s) {
     printf("PASS self-host spans: %zu edge-case families (%zu buffers, %zu comparisons, %zu merges, %zu planted faults detected) "
            "alike in stage 0's span.c and the shipped span.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
            counts.families, counts.buffers, counts.comparisons, counts.merges, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
+}
+
+/* Stage 0's diag.c against diag_host.c and diag.sc, which the compiler links. */
+static void test_diag(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "diags");
+    path_in(binary, s->work, "diag");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    const DiagCounts counts = selfhost_diag_cases(queries, answers);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = { "indent_empty", "indent_short", "limit_short", "limit_no_nul" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               DIAG_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong diag answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "diag");
+    }
+    free(expected.data);
+    remove_file(s, "diags");
+    printf("PASS self-host diags: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
+           "alike in stage 0's diag.c and the shipped diag.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.families, counts.comparisons, counts.faults, counts.queries,
            sizeof PAST / sizeof *PAST);
 }
 
