@@ -31,6 +31,7 @@
 #include "selfhost_index.h"
 #include "selfhost_intern.h"
 #include "selfhost_lex.h"
+#include "selfhost_pp.h"
 #include "selfhost_pp_eval.h"
 #include "selfhost_pp_expand.h"
 #include "selfhost_resolve.h"
@@ -61,6 +62,7 @@
 #define PP_EXPAND_HARNESS "tests/selfhost/pp_expand_harness.sc"
 #define SPAN_HARNESS "tests/selfhost/span_harness.sc"
 #define DIAG_HARNESS "tests/selfhost/diag_harness.sc"
+#define PP_HARNESS "tests/selfhost/pp_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -95,7 +97,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -223,6 +225,21 @@ static const Module MODULES[] = {
       "    if (buf.len >= 64) (void)diag_format_recursion_limit(128, buf);\n"
       "    return diag_has_errors(p.error_count) && diag_should_suggest_edit(true, 1, 0) &&\n"
       "           diag_recursion_step(false, 0, 128) == DIAG_RECURSION_ALLOW;\n"
+      "}\n" },
+    { "src/front/pp.sc", "pp_sc.c", "pp_sc.h",
+      test_pp,
+      { "enum PpTokKind : uint16_t {", "enum PpEvalKind : uint8_t {", "enum PpDirectiveKind : uint8_t {",
+        "enum PpCondStatus : uint8_t {", "enum PpMacroErr : uint8_t {", "struct PpTok {", "struct PpCondStack {",
+        "struct PpDefineResult {", "} sc_slice_c_struct_PpTok;", "} sc_slice_c_uint8_t;", "} sc_slice_uint8_t;" },
+      { "PP_MAX_INCLUDE_DEPTH", "PP_MAX_IF_DEPTH", "PP_MAX_EMBED_BYTES", "pp_bytes_eq", "sync.h" },
+      "bool use_pp(sc_slice_c_uint8_t name, sc_slice_uint8_t buf, sc_slice_c_struct_PpTok toks) {\n"
+      "    struct PpCondStack st = {};\n"
+      "    const struct PpReservedSyms syms = { 1, 2, 3 };\n"
+      "    const enum PpDirectiveKind dk = pp_classify_directive(PP_TOK_IDENT, name);\n"
+      "    const struct PpDefineResult def = pp_parse_define(toks, syms);\n"
+      "    const struct PpPathResult pr = pp_join_path(buf, name, name);\n"
+      "    return dk != PP_DIR_UNKNOWN && def.err == PP_MACRO_OK && pr.ok &&\n"
+      "           pp_cond_push(&st, true, true) == PP_COND_OK && pp_include_depth_ok(0);\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1513,6 +1530,41 @@ static void test_diag(const Setup *s) {
     remove_file(s, "diags");
     printf("PASS self-host diags: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
            "alike in stage 0's diag.c and the shipped diag.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.families, counts.comparisons, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
+}
+
+/* Stage 0's pp.c against pp_host.c and pp.sc, which the compiler links. */
+static void test_pp(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "pps");
+    path_in(binary, s->work, "pp");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    const PpCounts counts = selfhost_pp_cases(s->work, queries, answers);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = { "splice_empty", "splice_short", "angle_oob", "defined_oob" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               PP_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong pp answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "pp");
+    }
+    free(expected.data);
+    remove_file(s, "pps");
+    printf("PASS self-host pp: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
+           "alike in stage 0's pp.c and the shipped pp.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
            counts.families, counts.comparisons, counts.faults, counts.queries,
            sizeof PAST / sizeof *PAST);
 }

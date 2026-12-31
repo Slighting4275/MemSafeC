@@ -8,7 +8,7 @@
  *  - Nested arguments take a frame each, up to the recursion limit
  *  - End-to-end sc_preprocess_file and sc_run_bindgen success & failure paths
  */
-#include "../src/front/pp.c"
+#include "../src/front/pp_host.c"
 #include "front/pp_expand_host.h"
 
 #include "tools/bindgen.h"

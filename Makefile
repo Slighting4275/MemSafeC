@@ -83,7 +83,7 @@ COMMON_SRCS := \
 
 FRONT_SRCS := \
 	src/front/lex_host.c \
-	src/front/pp.c \
+	src/front/pp_host.c \
 	src/front/pp_eval_host.c \
 	src/front/pp_expand_host.c \
 	src/front/parse.c
@@ -172,7 +172,7 @@ COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_S
 # as NAME_sc.c and NAME_sc.h. A NAME_host.c is not in stage 0, which has src/DIR/NAME.c. The
 # list that must also have a new module is MODULES in tests/selfhost_wf_test.c, and
 # verification/filc_policy.c keeps its own to check this one.
-SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host common/span_host common/diag_host
+SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host common/span_host common/diag_host front/pp_host
 SELFHOST_UNITS := $(patsubst %,%_sc,$(notdir $(SELFHOST_HOSTS:_host=)))
 SELFHOST_HEADERS = $(SELFHOST_UNITS:%=$(SELFHOST_DIR)/%.h)
 
@@ -525,9 +525,9 @@ $(TEST_DIR)/builtins_test: tests/builtins_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
-$(TEST_DIR)/pp_wf_test: tests/pp_wf_test.c src/front/pp.c src/front/pp_eval.h src/front/pp_expand.h src/front/pp_expand_host.h $(filter-out $(OBJ_REL_DIR)/front/pp.o,$(LIB_REL_OBJS))
+$(TEST_DIR)/pp_wf_test: tests/pp_wf_test.c src/front/pp_host.c $(SELFHOST_DIR)/pp_sc.h src/front/pp_eval.h src/front/pp_expand.h src/front/pp_expand_host.h $(filter-out $(OBJ_REL_DIR)/front/pp_host.o,$(LIB_REL_OBJS))
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$(filter-out src/front/pp.c,$^)) && mv -f $@.new.$$$$ $@
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$(filter-out src/front/pp_host.c,$^)) && mv -f $@.new.$$$$ $@
 
 .PHONY: pp-wf-test
 pp-wf-test: $(TEST_DIR)/pp_wf_test
