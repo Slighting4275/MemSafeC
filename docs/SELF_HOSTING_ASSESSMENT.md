@@ -43,10 +43,19 @@ The build has three steps and uses no checked-in generated C:
 
 ### Adding a module
 
+**Standalone module** (checked alone via `emit-c --lib`):
+
 1. Write `src/DIR/NAME.sc`, and the C file that includes `NAME_sc.h`: `src/DIR/NAME.c`, or `src/DIR/NAME_host.c` if stage 0 needs the module too and keeps a `NAME.c` in C23.
 2. Add `DIR/NAME` or `DIR/NAME_host` to `SELFHOST_HOSTS` in the `Makefile`, and the C file to the list of its folder.
 3. Add a row to `MODULES` in `tests/selfhost_wf_test.c`, with a test.
 4. Add a row to `modules` in `verification/filc_policy.c`. That file checks what the `Makefile` runs, so it does not read the list from there.
+
+**Checked multi-module bundle** (checked together via `emit-c --lib --lib-split --lib-exports`, per [ADR 0011](adr/0011-checked-compiler-bundles.md)):
+
+1. Place the checked `.sc` partitions and any shared checked headers in `src/DIR/`, declare the exact C-callable public entry points in an explicit `.exports` file, and keep each Stage 0 C23 twin (`NAME.c`) alongside its Stage 1 C host adapter (`NAME_host.c`).
+2. Wire the bundle inputs, split `.c`/`.h` outputs (`selfhost_types.h`, `selfhost_internal.h`, the public header, and per-partition `.c` files), and `.i` -> `.o` proof compilation rules in `Makefile` without disturbing standalone `SELFHOST_HOSTS`.
+3. Register the bundle descriptor, fixed-point output list (across the host and all five targets), linked symbol audit, and real-Makefile incremental rebuild checks in `tests/selfhost_wf_test.c`.
+4. Register every bundle emission, preprocessing, compilation, and link command—plus Stage 0 twin exclusion rules—in `verification/filc_policy.c`, and update `verification/report.c` and any live proof validators that pin the replaced module.
 
 ## Stage 2: SHA-256
 
@@ -192,7 +201,7 @@ If such a module were ported as `target` was, its C file would stay in the repos
 1. the `.sc` source, or
 2. the preprocessed `.i` file of the unit that stage 0 emits from it, built from the same bytes that are linked.
 
-The change that ports the module must also move its proofs. A proof that reads only the stage 0 C file may be kept for stage 0, but must say so and does not count as evidence for the shipped compiler. A proof that cannot be moved yet blocks the port. Comparing the two implementations, as the gate does for `target`, is a test and does not replace the proof.
+The change that ports the module must also move its proofs. A proof that reads only the stage 0 C file may be kept for stage 0, but must say so and does not count as evidence for the shipped compiler. A proof that cannot be moved yet blocks the port. Comparing the two implementations, as the gate does for `target`, is a test and does not replace the proof. For a `--lib-split` bundle, every linked C host adapter and every emitted `.sc` partition that participates in the pinned contract must be compiled from its preprocessed `.i` file (`foo.i` -> `foo.o`) and verified together, with the Stage 0 C23 twins exercised as negative controls.
 
 ## Stage 7: the bit sets
 
@@ -399,3 +408,64 @@ No rule had to be relaxed and the module has no `__unsafe`.
 97 faults were planted in `pp_expand.sc`. The comparisons, the harness and the watched arrays found 93. The other four change nothing that `pp.c` lets through: it refuses `__VA_ARGS__` in a macro that is not variadic, an unused argument is never looked at, a `#` and its parameter differ in no field that the string takes, and the token before those of a `__VA_OPT__` is always its `(`. Five of the 93 were found only after the written cases were extended.
 
 The change was also compared once with the `pp.c` before it. Tokens and messages agreed for 1.1 million random files. For 175 thousand of them `filcc -E` gave the same breakdown for both: 148559 the same text, 24846 refused by both, and 1494 different, which are the same files before and after. Most of those are joins that `filcc` accepts and MemSafeC refuses, or `..`, which MemSafeC takes as one token. These programs are not part of the repository.
+
+## Stage 11: checked compiler bundles and production storage cutover
+
+The eleventh and twelfth checked compiler modules are `src/common/arena.sc` and `src/common/intern.sc`. Unlike the first ten standalone modules, the interner calls the checked arena directly (`arena_append`), so they are checked together as a single semantic graph and emitted as a two-module `--lib-split` storage bundle under [ADR 0011](adr/0011-checked-compiler-bundles.md).
+
+### Split bundle architecture and Stage 0 twins
+
+| | Stage 0, `build/safec23-stage0` | Stage 1, `build/safec23` |
+|---|---|---|
+| Checked storage logic | `src/common/arena.c`, `src/common/intern.c` | `src/common/arena.sc`, `src/common/intern.sc` emitted with `--lib-split --lib-exports=src/common/storage.exports` |
+| Allocation and C API (`arena.h`, `intern.h`) | `src/common/arena.c`, `src/common/intern.c` | `src/common/arena_host.c`, `src/common/intern_host.c` |
+
+`src/common/storage.exports` exposes exactly five C-callable entry points (`storage_plan`, `storage_copy`, `storage_init`, `storage_rehash`, and `storage_intern`). `arena_append` remains hidden at link time and is called directly only by `intern.sc` inside the checked bundle. Stage 0 preserves `src/common/arena.c` and `src/common/intern.c` as its C23 twins; `build/safec23` links only the four release storage units (`arena_host`, `intern_host`, `arena_sc`, and `intern_sc`).
+
+The ten standalone modules (`semver`, `sha256`, `toml`, `index`, `resolve`, `target`, `bitset`, `lex`, `pp_eval`, `pp_expand`) keep their existing per-module rules and produce 20/20 byte-identical `.c`/`.h` emissions across stages. The storage bundle adds a 6-file Stage 0/1 fixed point across the host and all five `--target` triples.
+
+### Verified 11.4b production cutover evidence (musl CI)
+
+Production admission of the split storage bundle was verified at commit `79e4f2f057ca4baf4f68b727a81120fcd7cb5db1` by GitHub Actions `safety.yml` Run #175 (`52634658254`):
+
+- **CI outcome:** `SUCCESS` in 30m 15s (safety job 30m 11s), 7/7 validation gates passed, 0 omitted cases, `linux-safety-validation` artifact SHA-256 `5f844f522509fff4a6fb5e53c507a78f69f6d5526c4e9ee11243dcc6ab8333bc`.
+- **Linked proof units:** All four production storage objects (`arena_host`, `intern_host`, `arena_sc`, `intern_sc`) are compiled from their preprocessed `.i` files (`foo.i` -> `foo.o`) and verified directly by the live proof gates.
+- **Negative controls & proof validators:**
+  - 76 storage mutations + 4 Stage 0 twin substitutions rejected by the ownership/storage proof checks.
+  - 255 GD17 incomplete-state rejections.
+  - 489 GD19 refusals and verified 229-byte 6-digest certificate binding the linked units.
+  - 68+2 preserved bitset controls unchanged.
+  - 75/75 refinement hashes matched.
+- **Fixed point, symbols & incremental builds:** 20/20 byte-identical standalone emissions, 6-file storage bundle fixed point across the host and five target triples, linked executable symbol audit confirming `arena_append` stays hidden and Stage 0 twins are absent, and isolated real-Makefile incremental rebuild checks.
+
+## Stage 12: extended storage qualification
+
+Stage 12 extends qualification of the production checked storage bundle at commit `be9fcfc6a66161e87d09da66f8d1ba4a446db755` (direct parent `79e4f2f057ca4baf4f68b727a81120fcd7cb5db1`).
+
+**Verification scope distinction:** Commit `79e4f2f` is verified by musl CI (Run #175 above). Commit `be9fcfc` has passed 8/8 local glibc gates under Fil-C 0.687 (`36f07a2`)—all seven `safety-validation` gates with zero omissions plus `verify-filc-policy` (314 commands)—with musl CI pending workflow dispatch on `selfhost/stage12-storage-qual`.
+
+### P0 and P1 qualification coverage (`be9fcfc`)
+
+- **P0 dual-backend parity (`tests/selfhost/storage_growth.sc`):** Exercises the actual `arena.sc` and `intern.sc` sources with identical Fil-C and native traces across 80 inserts (including zero-length and embedded-NUL keys), 80 lookups, 3 entry-array expansions, and 2 full rehashes.
+- **P0 stale-view survival across forced moves (`tests/selfhost/storage_stress.c`):** Intercepts host allocations so every entry-table growth moves to a fresh allocation before freeing the old buffer, verifying every live spelling pointer, length, hash, byte, NUL terminator, and checked view after each move and rehash.
+- **P0 arena lifetime discipline:** 12 destroy/reset/reuse cycles verify that resets are blocked while borrowed, the interner is destroyed before reset, previous slabs are released, and the newest head chunk is retained and reused across fresh interner initializations.
+- **P1 scale stress & independent reference model:**
+  - **100k keys** (run in the default `selfhost-wf-test` suite): 13 forced moves, 13 duplicate-triggered rehashes, 610 slabs, 24 oversized spellings, 3,125 typed records, embedded-NUL keys, 274,115 modeled probe steps.
+  - **1M keys** (isolated stress qualification, kept outside the default suite): 16 forced moves, 16 duplicate-triggered rehashes, 6,108 slabs, 244 oversized spellings, 31,250 typed records, embedded-NUL keys, 2,209,370 modeled probe steps.
+  - Both scales reconstruct and match an independent ID-ordered linear-probing and chunk-accounting reference model before comparing summaries across isolated processes.
+- **`union_find.c` isolation:** Moved `src/common/union_find.c` out of production and Stage 0 `COMMON_SRCS` into `m0_common_test` only, enforced by `verify-filc-policy` (314 commands) and verified with zero `sc_uf_`/`union_find` symbols in the compiler executables.
+
+### Checked storage vs. Stage 0 C benchmark comparison (`be9fcfc`, local glibc Fil-C 0.687)
+
+Five isolated fresh processes per workload and variant in alternating pair order, reporting medians (checked storage hosts + split objects vs. Stage 0 C23 twins linked against the same release compiler objects):
+
+| Workload | Variant | Wall (ms) | CPU (ms) | Peak RSS (KiB) | Allocs | Rehashes | Rehash (ms) | Peak `StorageEntry` reserve |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| 100k keys | Checked storage | 70.35 (+20.3%) | 127.66 | 88,144 (+15,432) | 1,248 | 13 | 1.173 | 3 MiB (131,072 cap) |
+| 100k keys | Stage 0 C | 58.46 | 99.12 | 72,712 | 1,248 | 13 | 1.234 | 0 |
+| 1M keys | Checked storage | 711.40 (+25.1%) | 1,416.03 | 348,520 (+120,280) | 12,250 | 16 | 10.517 | 24 MiB (1,048,576 cap) |
+| 1M keys | Stage 0 C | 568.78 | 1,193.76 | 228,240 | 12,250 | 16 | 11.773 | 0 |
+| Self-host emit | Checked storage | 359.68 (+7.0%) | 483.20 | 123,504 (+1,988) | 5,991 | 1 | 0.003911 | 12 KiB (512 cap) |
+| Self-host emit | Stage 0 C | 336.06 | 449.71 | 121,516 | 5,991 | 1 | 0.003354 | 0 |
+
+The logical `StorageEntry` reservation accounts for 3 MiB at 100k keys (131,072 capacity), 24 MiB at 1M keys (1,048,576 capacity), and 12 KiB during whole-compiler self-host emission (512 capacity); the remaining peak RSS delta—particularly at 1M keys (+120,280 KiB total vs. 24 MiB logical view reserve)—includes allocator behavior and Fil-C runtime overhead rather than logical view storage alone.
