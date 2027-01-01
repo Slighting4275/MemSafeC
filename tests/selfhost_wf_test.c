@@ -27,6 +27,7 @@
 #include "pkg/toml.h"
 #include "selfhost_ast_query.h"
 #include "selfhost_bitset.h"
+#include "selfhost_checks.h"
 #include "selfhost_contract_cases.h"
 #include "selfhost_ctype.h"
 #include "selfhost_diag.h"
@@ -71,6 +72,7 @@
 #define LAYOUT_HARNESS "tests/selfhost/layout_harness.sc"
 #define CTYPE_HARNESS "tests/selfhost/ctype_harness.sc"
 #define AST_QUERY_HARNESS "tests/selfhost/ast_query_harness.sc"
+#define CHECKS_HARNESS "tests/selfhost/checks_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -105,7 +107,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query, test_checks;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -327,6 +329,33 @@ static const Module MODULES[] = {
       "    return aq_call_target_sym(cd) == 0U && aq_call_builtin_id(cd) == 58U &&\n"
       "           aq_operand_slot(ed, 0U) != AQ_OP_NONE && aq_switch_case_stmts(sc) == 1U &&\n"
       "           step.has_part;\n"
+      "}\n" },
+    { "src/sema/checks.sc", "checks_sc.c", "checks_sc.h",
+      test_checks,
+      { "enum CkExprKind : uint8_t {", "enum CkTypeKind : uint8_t {", "enum CkPrimKind : uint8_t {",
+        "enum CkTokKind : uint16_t {", "enum CkIndexKind : uint8_t {", "enum CkArithCheck : uint8_t {",
+        "enum CkScalarKind : uint8_t {", "struct CkIndexPlan {", "struct CkCallPlan {",
+        "struct CkByteCallPlan {", "struct CkArithPlan {" },
+      { "CK_NONE", "CK_BUILTIN_MAX_PARAMS", "ck_is_assign_tok", "ck_index_check", "sync.h" },
+      "bool use_checks(struct CkIndexDesc id, struct CkCallDesc cd, struct CkScalar sc,\n"
+      "                sc_slice_c_struct_CkEffectNode effs, sc_slice_c_struct_CkPlaceStep place,\n"
+      "                sc_slice_c_uint8_t arg_eff, sc_slice_c_struct_CkExtentArgDesc eargs,\n"
+      "                sc_slice_c_struct_CkExtentBufferPlan bufs) {\n"
+      "    const struct CkIndexPlan ip = ck_index_plan(id, place, place.len, true);\n"
+      "    const struct CkCallPlan cp = ck_call_plan(cd);\n"
+      "    const struct CkExtentPlan ep = ck_extent_check(0, -1, 1, eargs.len, eargs);\n"
+      "    const struct CkByteCallPlan bp = ck_byte_call_plan(true, 1, 2U, bufs.len, bufs);\n"
+      "    const struct CkArithPlan ap = ck_arith_plan(CK_TOK_PLUS, sc, sc, sc, sc, true);\n"
+      "    const struct CkArithPlan inc = ck_arith_plan_incdec(CK_TOK_PLUSPLUS, sc, sc, sc, true);\n"
+      "    const struct CkArithPlan neg = ck_arith_plan_negate(sc, sc, true);\n"
+      "    return ip.kind != CK_INDEX_RAW && cp.has_signature && ep.length_arg == 1 &&\n"
+      "           bp.step_count <= 5U && ap.wraps && inc.wraps && neg.wraps &&\n"
+      "           ck_has_effects(effs, effs.len) && ck_is_fixed_place(place, place.len) &&\n"
+      "           ck_assign_target_first(false, false, true) &&\n"
+      "           ck_assign_value_first(false, true, place, place.len) &&\n"
+      "           ck_call_param(cd, 1U, 0U) && ck_call_holds_arg(CK_TY_SLICE, 0U, arg_eff.len, arg_eff) &&\n"
+      "           ck_arith_check(CK_TOK_SLASH) == CK_ARITH_DIVISOR &&\n"
+      "           ck_arith_base_op(CK_TOK_PLUS_EQ) == CK_TOK_PLUS && ck_arith_traps(sc, true);\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1804,6 +1833,44 @@ static void test_ast_query(const Setup *s) {
     printf("PASS self-host ast_query: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
            "alike in stage 0's ast_query.c and the shipped ast_query.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
            counts.families, counts.comparisons, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
+}
+
+static void test_checks(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "checks_queries");
+    path_in(binary, s->work, "checks");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    ChecksCounts counts;
+    selfhost_checks_cases(queries, answers, &counts);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = {
+        "effects_short_slice", "place_short_slice", "holds_short_slice",
+        "extent_short_slice", "byte_call_short_slice",
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               CHECKS_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong checks answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "checks");
+    }
+    free(expected.data);
+    remove_file(s, "checks_queries");
+    printf("PASS self-host checks: %zu targets, %zu edge-case families (%zu comparisons, %zu planted faults detected) "
+           "alike in stage 0's checks.c and the shipped checks.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.targets, counts.families, counts.comparisons, counts.faults, counts.queries,
            sizeof PAST / sizeof *PAST);
 }
 

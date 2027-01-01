@@ -557,7 +557,7 @@ static void record_refinement_inputs(const char *dir) {
         "verification/summary_replacement.sc","verification/summary_replace_one.sc","verification/summary_scaling.h",
         "verification/frontend_model.h","verification/frontend_rules.h","verification/frontend.sc",
         "verification/expression_rules.h","verification/expression_scalar.h","verification/expression_model.h",
-        "verification/expression_views.h","verification/expression.sc","verification/expression_order.sc","build/obj-release/sema/checks.i",
+        "verification/expression_views.h","verification/expression.sc","verification/expression_order.sc","build/obj-release/sema/checks_host.i",
         "verification/statement_rules.h","verification/statement_model.h","verification/statement.sc",
         "verification/simulation_rules.h","verification/simulation_producer.h","verification/simulation_invariant.h",
         "verification/simulation_model.h","verification/deferred_return.sc","verification/deferred_nested.sc",
