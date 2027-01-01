@@ -47,6 +47,7 @@
 #include "test_process.h"
 #include "toml_sc.h" /* For enum TmStatus. */
 
+#include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
 #include <signal.h>
@@ -54,6 +55,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define SEMVER_HARNESS "tests/selfhost/semver_harness.sc"
@@ -2172,18 +2174,156 @@ static size_t test_shared_slices(const Setup *s) {
     return shared;
 }
 
-/* These module headers in this order in one C file, which uses each of them. */
-static void check_order(const Setup *s, const size_t *order, size_t count, const char *more) {
-    char text[16384];
-    size_t n = 0;
-    for (size_t i = 0; i < count; ++i) n += (size_t)snprintf(text + n, sizeof text - n, "#include \"%s\"\n", MODULES[order[i]].header);
-    for (size_t i = 0; i < count; ++i) {
-        n += (size_t)snprintf(text + n, sizeof text - n, "%s", MODULES[order[i]].use);
-        REQUIRE(n < sizeof text);
+typedef struct HeaderOrderJob {
+    size_t indices[MODULE_COUNT];
+    size_t count;
+    const char *more;
+} HeaderOrderJob;
+
+typedef struct HeaderWorker {
+    pid_t pid;
+    size_t job_index;
+    char src_path[PATH_SIZE];
+    char err_path[PATH_SIZE];
+} HeaderWorker;
+
+static size_t shared_header_workers(void) {
+    static constexpr size_t DEFAULT_MAX = 4;
+    static constexpr size_t ENV_MAX = 8;
+    const char *override = getenv("SELFHOST_JOBS");
+    if (override != nullptr && override[0] != '\0') {
+        char *end = nullptr;
+        unsigned long parsed = strtoul(override, &end, 10);
+        if (end != override && *end == '\0' && parsed > 0) {
+            return parsed > ENV_MAX ? ENV_MAX : (size_t)parsed;
+        }
     }
-    n += (size_t)snprintf(text + n, sizeof text - n, "%s", more);
-    REQUIRE(n < sizeof text);
-    check_program(s, s->generated, text, nullptr);
+    long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+    size_t workers = ncpu > 1 ? (size_t)ncpu : 1;
+    return workers > DEFAULT_MAX ? DEFAULT_MAX : workers;
+}
+
+static void format_header_order(char text[static 16384], const HeaderOrderJob *job) {
+    size_t n = 0;
+    for (size_t i = 0; i < job->count; ++i) {
+        n += (size_t)snprintf(text + n, 16384 - n, "#include \"%s\"\n", MODULES[job->indices[i]].header);
+        REQUIRE(n < 16384);
+    }
+    for (size_t i = 0; i < job->count; ++i) {
+        n += (size_t)snprintf(text + n, 16384 - n, "%s", MODULES[job->indices[i]].use);
+        REQUIRE(n < 16384);
+    }
+    n += (size_t)snprintf(text + n, 16384 - n, "%s", job->more);
+    REQUIRE(n < 16384);
+}
+
+static void print_header_order(FILE *out, const HeaderOrderJob *job) {
+    for (size_t i = 0; i < job->count; ++i) {
+        fprintf(out, "%s%s", i == 0 ? "" : ", ", MODULES[job->indices[i]].header);
+    }
+}
+
+static bool reap_header_worker(HeaderWorker *workers, size_t worker_count, const HeaderOrderJob *jobs, size_t *active) {
+    int status = 0;
+    pid_t done;
+    do {
+        done = waitpid(-1, &status, 0);
+    } while (done < 0 && errno == EINTR);
+    REQUIRE(done > 0);
+    size_t slot = worker_count;
+    for (size_t i = 0; i < worker_count; ++i) {
+        if (workers[i].pid == done) {
+            slot = i;
+            break;
+        }
+    }
+    REQUIRE(slot < worker_count);
+    HeaderWorker *w = &workers[slot];
+    w->pid = 0;
+    --*active;
+
+    Blob err = {};
+    FILE *err_file = fopen(w->err_path, "rb");
+    if (err_file != nullptr) {
+        err = read_stream(err_file);
+        REQUIRE(fclose(err_file) == 0);
+    }
+    const int rm_src = unlink(w->src_path);
+    const int rm_err = unlink(w->err_path);
+    const bool ok = err_file != nullptr && WIFEXITED(status) && WEXITSTATUS(status) == 0 && err.size == 0;
+    if (!ok) {
+        fprintf(stderr, "FAIL shared header order [");
+        print_header_order(stderr, &jobs[w->job_index]);
+        if (WIFEXITED(status)) fprintf(stderr, "]: exit %d\n", WEXITSTATUS(status));
+        else if (WIFSIGNALED(status)) fprintf(stderr, "]: signal %d\n", WTERMSIG(status));
+        else fprintf(stderr, "]: status %d\n", status);
+        if (err.size > 0) fwrite(err.data, 1, err.size, stderr);
+    }
+    free(err.data);
+    REQUIRE(rm_src == 0 && (rm_err == 0 || errno == ENOENT));
+    return ok;
+}
+
+static void run_header_orders(const Setup *s, const HeaderOrderJob *jobs, size_t job_count) {
+    const size_t worker_count = shared_header_workers();
+    HeaderWorker *workers = calloc(worker_count, sizeof *workers);
+    REQUIRE(workers != nullptr);
+    char include_opt[PATH_SIZE + 2];
+    const int inc_len = snprintf(include_opt, sizeof include_opt, "-I%s", s->generated);
+    REQUIRE(inc_len > 0 && (size_t)inc_len < sizeof include_opt);
+    const long parent_pid = (long)getpid();
+
+    size_t next_job = 0, active = 0;
+    bool failed = false;
+    while ((next_job < job_count && !failed) || active > 0) {
+        while (next_job < job_count && !failed && active < worker_count) {
+            size_t slot = worker_count;
+            for (size_t i = 0; i < worker_count; ++i) {
+                if (workers[i].pid == 0) {
+                    slot = i;
+                    break;
+                }
+            }
+            REQUIRE(slot < worker_count);
+            HeaderWorker *w = &workers[slot];
+            char src_name[64], err_name[64], text[16384];
+            snprintf(src_name, sizeof src_name, "hdr_%ld_%zu.c", parent_pid, slot);
+            snprintf(err_name, sizeof err_name, "hdr_%ld_%zu.err", parent_pid, slot);
+            path_in(w->src_path, s->work, src_name);
+            path_in(w->err_path, s->work, err_name);
+            format_header_order(text, &jobs[next_job]);
+            write_file(w->src_path, text);
+            w->job_index = next_job;
+
+            fflush(stdout);
+            fflush(stderr);
+            const pid_t pid = fork();
+            if (pid < 0) {
+                (void)unlink(w->src_path);
+                REQUIRE(pid >= 0);
+            }
+            if (pid == 0) {
+                const int err_fd = open(w->err_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+                if (err_fd < 0 || dup2(err_fd, STDOUT_FILENO) < 0 || dup2(err_fd, STDERR_FILENO) < 0) _exit(126);
+                if (err_fd != STDOUT_FILENO && err_fd != STDERR_FILENO) close(err_fd);
+                alarm(SECONDS);
+                const char *const argv[] = {
+                    FILCC, "-std=c23", "-Wall", "-Wextra", "-Werror",
+                    "-Iinclude", "-Istdlib", include_opt, "-fsyntax-only", w->src_path, nullptr,
+                };
+                execv(FILCC, (char *const *)argv);
+                _exit(127);
+            }
+            w->pid = pid;
+            ++active;
+            ++next_job;
+        }
+        if (active > 0) {
+            if (!reap_header_worker(workers, worker_count, jobs, &active)) failed = true;
+        }
+    }
+    free(workers);
+    REQUIRE(!failed);
 }
 
 /* The module headers alone, in both orders of each pair, and all of them forward and in
@@ -2191,17 +2331,6 @@ static void check_order(const Setup *s, const size_t *order, size_t count, const
  * what every longer order would. Then small units that share slice names with each other. */
 static void test_shared_headers(const Setup *s) {
     const size_t shared = test_shared_slices(s);
-    size_t orders = 0, forward[MODULE_COUNT], reverse[MODULE_COUNT];
-    for (size_t i = 0; i < MODULE_COUNT; ++i) {
-        forward[i] = i;
-        reverse[i] = MODULE_COUNT - 1 - i;
-        check_order(s, &i, 1, "");
-        for (size_t k = 0; k < MODULE_COUNT; ++k) {
-            if (i == k) continue;
-            check_order(s, (const size_t[]){ i, k }, 2, "");
-            ++orders;
-        }
-    }
     /* A slice made once goes to every module that takes text. */
     static const char ALL[] =
         "bool use_all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version, enum TgTarget *target) {\n"
@@ -2210,10 +2339,30 @@ static void test_shared_headers(const Setup *s) {
         "    return sc_semver_core_parse(text, version) == SV_OK && sc_index_core_is_version(package.name) &&\n"
         "           sc_target_core_find(text, target) && sc_lex_core_is_pp_number(text);\n"
         "}\n";
-    check_order(s, forward, MODULE_COUNT, ALL);
-    check_order(s, reverse, MODULE_COUNT, ALL);
+    const size_t job_count = MODULE_COUNT + MODULE_COUNT * (MODULE_COUNT - 1) + 2;
+    HeaderOrderJob *jobs = calloc(job_count, sizeof *jobs);
+    REQUIRE(jobs != nullptr);
+    size_t j = 0, orders = 0;
+    for (size_t i = 0; i < MODULE_COUNT; ++i) {
+        jobs[j++] = (HeaderOrderJob){ .indices = { i }, .count = 1, .more = "" };
+        for (size_t k = 0; k < MODULE_COUNT; ++k) {
+            if (i == k) continue;
+            jobs[j++] = (HeaderOrderJob){ .indices = { i, k }, .count = 2, .more = "" };
+            ++orders;
+        }
+    }
+    HeaderOrderJob fwd = { .count = MODULE_COUNT, .more = ALL };
+    HeaderOrderJob rev = { .count = MODULE_COUNT, .more = ALL };
+    for (size_t i = 0; i < MODULE_COUNT; ++i) {
+        fwd.indices[i] = i;
+        rev.indices[i] = MODULE_COUNT - 1 - i;
+    }
+    jobs[j++] = fwd;
+    jobs[j++] = rev;
     orders += 2;
-    REQUIRE(orders == MODULE_COUNT * (MODULE_COUNT - 1) + 2);
+    REQUIRE(j == job_count && orders == MODULE_COUNT * (MODULE_COUNT - 1) + 2);
+    run_header_orders(s, jobs, job_count);
+    free(jobs);
 
     /* Tags that differ in case only, and elements that once shared the name `any`:
      * enums, _BitInt, pointers and slices, beside integers spelled with several words. */

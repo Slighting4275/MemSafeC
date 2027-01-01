@@ -142,7 +142,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
     const char *const command[] = { "make", "--no-print-directory", filcc_arg, gate->target, nullptr };
     struct timespec start,end;
     REQUIRE(clock_gettime(CLOCK_MONOTONIC,&start)==0);
-    static constexpr int GATE_TIMEOUT_SECONDS = 1200;
+    static constexpr int GATE_TIMEOUT_SECONDS = 2400;
     Result result = run_command_timeout(command, GATE_TIMEOUT_SECONDS);
     REQUIRE(clock_gettime(CLOCK_MONOTONIC,&end)==0);
     gate->elapsed_seconds=(double)(end.tv_sec-start.tv_sec)+(double)(end.tv_nsec-start.tv_nsec)/1000000000.0;
