@@ -94,7 +94,7 @@ SEMA_SRCS := \
 	src/sema/ast_query.c \
 	src/sema/checks.c \
 	src/sema/exits.c \
-	src/sema/ctype.c \
+	src/sema/ctype_host.c \
 	src/sema/typeck.c
 
 MIR_SRCS := \
@@ -172,7 +172,7 @@ COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_S
 # as NAME_sc.c and NAME_sc.h. A NAME_host.c is not in stage 0, which has src/DIR/NAME.c. The
 # list that must also have a new module is MODULES in tests/selfhost_wf_test.c, and
 # verification/filc_policy.c keeps its own to check this one.
-SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host common/span_host common/diag_host front/pp_host front/parse_host sema/layout_host
+SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host common/span_host common/diag_host front/pp_host front/parse_host sema/layout_host sema/ctype_host
 SELFHOST_UNITS := $(patsubst %,%_sc,$(notdir $(SELFHOST_HOSTS:_host=)))
 SELFHOST_HEADERS = $(SELFHOST_UNITS:%=$(SELFHOST_DIR)/%.h)
 
@@ -350,7 +350,7 @@ $(STORAGE_PARTS:%=$(OBJ_DBG_DIR)/selfhost/storage/%.o): $(OBJ_DBG_DIR)/selfhost/
 
 # The headers must exist before the first compile. After it, the .d files say which object
 # needs which header.
-$(SELFHOST_HOSTS:%=$(OBJ_REL_DIR)/%.o) $(SELFHOST_HOSTS:%=$(OBJ_DBG_DIR)/%.o) $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_REL_DIR)/front/parse_host.i: | $(SELFHOST_HEADERS)
+$(SELFHOST_HOSTS:%=$(OBJ_REL_DIR)/%.o) $(SELFHOST_HOSTS:%=$(OBJ_DBG_DIR)/%.o) $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_REL_DIR)/front/parse_host.i $(OBJ_REL_DIR)/sema/ctype_host.i: | $(SELFHOST_HEADERS)
 
 $(OBJ_REL_DIR)/selfhost/%.o: $(SELFHOST_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -428,11 +428,11 @@ $(OBJ_REL_DIR)/codegen/emit_c23.i: src/codegen/emit_c23.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/codegen/emit_c23.d -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/common/span.i $(OBJ_REL_DIR)/common/diag.i $(OBJ_REL_DIR)/front/lex.i $(OBJ_REL_DIR)/front/pp.i $(OBJ_REL_DIR)/tools/bindgen.i $(OBJ_REL_DIR)/driver/frontend.i $(OBJ_REL_DIR)/common/arena.i $(OBJ_REL_DIR)/sema/checks.i $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/front/parse_host.i $(OBJ_REL_DIR)/common/intern.i $(OBJ_REL_DIR)/sema/ast_query.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
+$(OBJ_REL_DIR)/common/span.i $(OBJ_REL_DIR)/common/diag.i $(OBJ_REL_DIR)/front/lex.i $(OBJ_REL_DIR)/front/pp.i $(OBJ_REL_DIR)/tools/bindgen.i $(OBJ_REL_DIR)/driver/frontend.i $(OBJ_REL_DIR)/common/arena.i $(OBJ_REL_DIR)/sema/checks.i $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/front/parse_host.i $(OBJ_REL_DIR)/common/intern.i $(OBJ_REL_DIR)/sema/ast_query.i $(OBJ_REL_DIR)/sema/ctype_host.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(@:.i=.d) -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/common/span.o $(OBJ_REL_DIR)/common/diag.o $(OBJ_REL_DIR)/front/lex.o $(OBJ_REL_DIR)/front/pp.o $(OBJ_REL_DIR)/tools/bindgen.o $(OBJ_REL_DIR)/driver/frontend.o $(OBJ_REL_DIR)/common/arena.o $(OBJ_REL_DIR)/sema/checks.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/common/bitset_host.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/front/parse_host.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o $(OBJ_REL_DIR)/sema/ast_query.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
+$(OBJ_REL_DIR)/common/span.o $(OBJ_REL_DIR)/common/diag.o $(OBJ_REL_DIR)/front/lex.o $(OBJ_REL_DIR)/front/pp.o $(OBJ_REL_DIR)/tools/bindgen.o $(OBJ_REL_DIR)/driver/frontend.o $(OBJ_REL_DIR)/common/arena.o $(OBJ_REL_DIR)/sema/checks.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/common/bitset_host.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/front/parse_host.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o $(OBJ_REL_DIR)/sema/ast_query.o $(OBJ_REL_DIR)/sema/ctype_host.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
 	$(FILCC) $(filter-out $(CPP_ONLY),$(CFLAGS_RELEASE)) -c -o $@ $<
 
 # ---------------------------------------------------------------------------
@@ -1243,15 +1243,11 @@ $(TEST_DIR)/gd3_address: verification/gd3_address.c
 $(TEST_DIR)/gd3_decisions: verification/gd3_decisions.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
-$(TEST_DIR)/gd3_ctype.i: src/sema/ctype.c $(OBJ_REL_DIR)/sema/ctype.o
-	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -E $< -o $@
-
 GD3_CHECKS := verify-gd3-predicates verify-predicate-edges verify-cross-projection verify-aggregate-ownership verify-partial-moves verify-destruction-eligibility verify-reborrow-demand verify-gd3-replay
 .PHONY: verify-gd3 $(GD3_CHECKS) verify-historical-decisions verify-filc-legacy
 $(GD3_CHECKS): verify-gd3
-verify-gd3: $(GD3_TOOLS) $(BIN_RELEASE) $(TEST_DIR)/gd3_ctype.i
-	./$(TEST_DIR)/gd3_address $(TEST_DIR)/gd3_ctype.i
+verify-gd3: $(GD3_TOOLS) $(BIN_RELEASE) $(OBJ_REL_DIR)/sema/ctype_host.i
+	./$(TEST_DIR)/gd3_address $(OBJ_REL_DIR)/sema/ctype_host.i
 	./$(BIN_RELEASE) emit-c --no-review -o $(TEST_DIR)/gd3.c verification/gd3.sc
 	./$(TEST_DIR)/gd3_extract verification/gd3.sc $(TEST_DIR)/gd3.cert
 	./$(TEST_DIR)/gd3_check verification/gd3.sc $(TEST_DIR)/gd3.c $(TEST_DIR)/gd3.cert

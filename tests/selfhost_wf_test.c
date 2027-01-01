@@ -27,6 +27,7 @@
 #include "pkg/toml.h"
 #include "selfhost_bitset.h"
 #include "selfhost_contract_cases.h"
+#include "selfhost_ctype.h"
 #include "selfhost_diag.h"
 #include "selfhost_index.h"
 #include "selfhost_intern.h"
@@ -67,6 +68,7 @@
 #define PP_HARNESS "tests/selfhost/pp_harness.sc"
 #define PARSE_HARNESS "tests/selfhost/parse_harness.sc"
 #define LAYOUT_HARNESS "tests/selfhost/layout_harness.sc"
+#define CTYPE_HARNESS "tests/selfhost/ctype_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -101,7 +103,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -281,6 +283,30 @@ static const Module MODULES[] = {
       "    const struct LayResult r = lay_record(target, flags, in, out);\n"
       "    return p.size > 0 && b.size == 16 && s.size == a.size &&\n"
       "           lay_prim_bit_cast_valid(LAY_PRIM_U64) && lay_record_bit_cast_valid(flags, r, in);\n"
+      "}\n" },
+    { "src/sema/ctype.sc", "ctype_sc.c", "ctype_sc.h",
+      test_ctype,
+      { "enum CtKind : uint8_t {", "enum CtPrimKind : uint8_t {", "enum CtTypeKind : uint8_t {",
+        "struct CtTarget {", "struct CtScalar {", "struct CtMatchRules {", "struct CtRefRelation {",
+        "struct CtTypeNode {", "struct CtRecordNode {", "struct CtExprNode {", "struct CtValResult {" },
+      { "CT_NONE", "CtQuals", "CtMatchFrame", "CtSeenRecords", "sync.h" },
+      "bool use_ctype(struct CtTarget target, sc_slice_c_struct_CtTypeNode nodes, sc_slice_c_struct_CtParamNode params,\n"
+      "               sc_slice_c_uint32_t locks, sc_slice_c_struct_CtRecordNode recs, sc_slice_c_struct_CtFieldNode flds,\n"
+      "               sc_slice_c_struct_CtExprNode exprs, sc_slice_struct_CtValResult scratch) {\n"
+      "    const struct CtScalar s = ct_of_prim_or_bitint(target, CT_TY_PRIM, CT_PRIM_U8, false, CT_PRIM_VOID, 0, false);\n"
+      "    const struct CtScalar p = ct_promote(s);\n"
+      "    const struct CtScalar c = ct_common(p, s);\n"
+      "    const struct CtScalar cf = ct_common_float(s, c);\n"
+      "    const struct CtScalar bf = ct_bitfield_place_type(p, true, 5);\n"
+      "    const struct CtMatchRules r = { .target = target, .use_target = true };\n"
+      "    const struct CtRefRelation rr = ct_ref_relation(nodes, params, locks, recs, flds, 0, 0);\n"
+      "    const struct CtValResult vr = ct_eval_expr_type(target, exprs, 0, scratch);\n"
+      "    return ct_is_int(p) && ct_is_unsigned(target, CT_TY_PRIM, CT_PRIM_U8, false, CT_PRIM_VOID, false) &&\n"
+      "           cf.kind == CT_OTHER && bf.bits == 5 && ct_generic_primitive(target, CT_PRIM_I64) != CT_PRIM_VOID &&\n"
+      "           ct_integer_rank(target, CT_TY_PRIM, CT_PRIM_I32, p) > 0 &&\n"
+      "           ct_common_arithmetic_prim(target, CT_PRIM_LONG) == CT_PRIM_ULONG &&\n"
+      "           ct_func_locks_equal(locks, locks) && ct_types_match(r, nodes, params, locks, 0, 0) &&\n"
+      "           rr.copied && vr.kind != CT_TY_ERROR;\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1681,6 +1707,44 @@ static void test_layout(const Setup *s) {
     remove_file(s, "layouts");
     printf("PASS self-host layout: %zu targets x %zu edge-case families (%zu comparisons, %zu planted faults detected) "
            "alike in stage 0's layout.c and the shipped layout.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.targets, counts.families, counts.comparisons, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
+}
+
+static void test_ctype(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "ctypes");
+    path_in(binary, s->work, "ctype");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    CtypeCounts counts;
+    selfhost_ctype_cases(queries, answers, &counts);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = {
+        "match_node_oob", "match_param_oob", "match_lock_oob",
+        "ref_rec_oob", "ref_field_oob", "eval_scratch_short", "eval_root_oob",
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               CTYPE_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong ctype answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "ctype");
+    }
+    free(expected.data);
+    remove_file(s, "ctypes");
+    printf("PASS self-host ctype: %zu targets x %zu edge-case families (%zu comparisons, %zu planted faults detected) "
+           "alike in stage 0's ctype.c and the shipped ctype.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
            counts.targets, counts.families, counts.comparisons, counts.faults, counts.queries,
            sizeof PAST / sizeof *PAST);
 }

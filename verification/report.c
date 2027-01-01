@@ -575,7 +575,7 @@ static void record_refinement_inputs(const char *dir) {
         "verification/gd2.sc","verification/gd2_order.sc","verification/filc_policy.c","build/tests/gd2.cert",
         "verification/gd3.sc","verification/gd3_state.sc","verification/gd3_order.sc","verification/gd3_format.h",
         "verification/gd3_extract.c","verification/gd3_check.c","verification/gd3_address.c","verification/gd3_state.c",
-        "build/tests/gd3.cert","build/tests/gd3.c","build/tests/gd3_ctype.i",
+        "build/tests/gd3.cert","build/tests/gd3.c","build/obj-release/sema/ctype_host.i",
         "verification/gd4.sc","verification/gd4_effect.sc","verification/gd4_values.sc",
         "verification/gd4_extract.c","verification/gd4_format.h","verification/gd4_check.c",
         "verification/gd4_state.c","verification/gd4_flags.c","build/tests/gd4.cert",
