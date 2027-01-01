@@ -110,11 +110,10 @@ typedef struct MemStream {
     size_t size;
 } MemStream;
 
-static MemStream mem_open(void) {
-    MemStream m = {};
-    m.fp = open_memstream(&m.data, &m.size);
-    REQUIRE(m.fp != nullptr);
-    return m;
+static void mem_open(MemStream *m) {
+    *m = (MemStream){};
+    m->fp = open_memstream(&m->data, &m->size);
+    REQUIRE(m->fp != nullptr);
 }
 
 static void mem_close(MemStream *m) {
@@ -171,7 +170,9 @@ static size_t compare_apis(const DiagApi *a, const DiagApi *b, size_t *total) {
 
     /* ---- Family 1: Null ScSourceManager, SC_FILE_NONE, out-of-range file_id, lc.line == 0 ---- */
     {
-        MemStream ma = mem_open(), mb = mem_open();
+        MemStream ma, mb;
+        mem_open(&ma);
+        mem_open(&mb);
         ScDiagEngine da = {}, db = {};
         a->init(&da, nullptr, ma.fp);
         b->init(&db, nullptr, mb.fp);
@@ -187,8 +188,8 @@ static size_t compare_apis(const DiagApi *a, const DiagApi *b, size_t *total) {
         mem_free(&mb);
 
         /* Out-of-range file_id and synthetic lc.line == 0. */
-        ma = mem_open();
-        mb = mem_open();
+        mem_open(&ma);
+        mem_open(&mb);
         a->init(&da, &sm, ma.fp);
         b->init(&db, &sm, mb.fp);
         a->emit(&da, SC_DIAG_ERROR, "SC0212", sc_span_make(sm.count + 5, 0, 2), "bad fid", nullptr, 0, "n", "h");
@@ -236,7 +237,9 @@ static size_t compare_apis(const DiagApi *a, const DiagApi *b, size_t *total) {
 
     /* ---- Family 3: Zero-length spans, EOF/empty/trailing-nl, col0 >= line_len, col0 == 0 max ---- */
     {
-        MemStream ma = mem_open(), mb = mem_open();
+        MemStream ma, mb;
+        mem_open(&ma);
+        mem_open(&mb);
         ScDiagEngine da = {}, db = {};
         a->init(&da, &sm, ma.fp);
         b->init(&db, &sm, mb.fp);
@@ -266,7 +269,9 @@ static size_t compare_apis(const DiagApi *a, const DiagApi *b, size_t *total) {
 
     /* ---- Family 4: Multi-line spans clamped to starting line (line_len - col0, min 1) ---- */
     {
-        MemStream ma = mem_open(), mb = mem_open();
+        MemStream ma, mb;
+        mem_open(&ma);
+        mem_open(&mb);
         ScDiagEngine da = {}, db = {};
         a->init(&da, &sm, ma.fp);
         b->init(&db, &sm, mb.fp);
@@ -291,7 +296,9 @@ static size_t compare_apis(const DiagApi *a, const DiagApi *b, size_t *total) {
 
     /* ---- Family 5: Tabs, UTF-8 multi-byte chars, embedded NUL bytes, and >256 byte line ---- */
     {
-        MemStream ma = mem_open(), mb = mem_open();
+        MemStream ma, mb;
+        mem_open(&ma);
+        mem_open(&mb);
         ScDiagEngine da = {}, db = {};
         a->init(&da, &sm, ma.fp);
         b->init(&db, &sm, mb.fp);
@@ -325,7 +332,9 @@ static size_t compare_apis(const DiagApi *a, const DiagApi *b, size_t *total) {
 
     /* ---- Family 6: warnings_as_errors promotion, NOTE/HELP invariance, out-of-range severity ---- */
     {
-        MemStream ma = mem_open(), mb = mem_open();
+        MemStream ma, mb;
+        mem_open(&ma);
+        mem_open(&mb);
         ScDiagEngine da = {}, db = {};
         a->init(&da, &sm, ma.fp);
         b->init(&db, &sm, mb.fp);
@@ -371,7 +380,9 @@ static size_t compare_apis(const DiagApi *a, const DiagApi *b, size_t *total) {
 
     /* ---- Family 7: Null/empty code/note/help, row->help fallback on ERROR only, unknown codes, sticky safety ---- */
     {
-        MemStream ma = mem_open(), mb = mem_open();
+        MemStream ma, mb;
+        mem_open(&ma);
+        mem_open(&mb);
         ScDiagEngine da = {}, db = {};
         a->init(&da, &sm, ma.fp);
         b->init(&db, &sm, mb.fp);
@@ -415,7 +426,9 @@ static size_t compare_apis(const DiagApi *a, const DiagApi *b, size_t *total) {
 
     /* ---- Family 8: Labels array (0/nullptr, mixed primary/secondary, null/empty/text msgs, invalid fid) ---- */
     {
-        MemStream ma = mem_open(), mb = mem_open();
+        MemStream ma, mb;
+        mem_open(&ma);
+        mem_open(&mb);
         ScDiagEngine da = {}, db = {};
         a->init(&da, &sm, ma.fp);
         b->init(&db, &sm, mb.fp);
@@ -488,7 +501,9 @@ static size_t compare_apis(const DiagApi *a, const DiagApi *b, size_t *total) {
 
     /* ---- Family 10: sc_recursion_enter / sc_recursion_leave / sc_diag_recursion_limit + stack floor ---- */
     {
-        MemStream ma = mem_open(), mb = mem_open();
+        MemStream ma, mb;
+        mem_open(&ma);
+        mem_open(&mb);
         ScDiagEngine da = {}, db = {};
         a->init(&da, &sm, ma.fp);
         b->init(&db, &sm, mb.fp);
@@ -541,8 +556,8 @@ static size_t compare_apis(const DiagApi *a, const DiagApi *b, size_t *total) {
         mem_free(&mb);
 
         /* Direct sc_diag_recursion_limit call with limit 0 and 256. */
-        ma = mem_open();
-        mb = mem_open();
+        mem_open(&ma);
+        mem_open(&mb);
         a->init(&da, &sm, ma.fp);
         b->init(&db, &sm, mb.fp);
         da.recursion_limit = 256;
@@ -558,8 +573,8 @@ static size_t compare_apis(const DiagApi *a, const DiagApi *b, size_t *total) {
 
 #ifdef __linux__
         /* Constrained stack-floor path: force stack floor above current frame address. */
-        ma = mem_open();
-        mb = mem_open();
+        mem_open(&ma);
+        mem_open(&mb);
         a->init(&da, &sm, ma.fp);
         b->init(&db, &sm, mb.fp);
         da.recursion_stack_floor = UINTPTR_MAX;
@@ -583,7 +598,9 @@ static size_t compare_apis(const DiagApi *a, const DiagApi *b, size_t *total) {
 
     /* ---- Family 11: sc_report_error variadic formatting (with/without .help and unknown code) ---- */
     {
-        MemStream ma = mem_open(), mb = mem_open();
+        MemStream ma, mb;
+        mem_open(&ma);
+        mem_open(&mb);
         /* Code with .help (SC0901). */
         a->report_error(ma.fp, "SC0901", "cannot write %s (%d bytes)", "safec23.toml", 42);
         b->report_error(mb.fp, "SC0901", "cannot write %s (%d bytes)", "safec23.toml", 42);
@@ -614,7 +631,8 @@ static void check_shipped_overflow_and_direct(void) {
     ScFileId fid = sc_srcmgr_add_buffer(&sm, "wrap.sc", src, strlen(src));
 
     /* col0 = 2, line_len = 10, span.len = UINT32_MAX -> MUST clamp to 8 carets (no wrap). */
-    MemStream m = mem_open();
+    MemStream m;
+    mem_open(&m);
     ScDiagEngine diag = {};
     sc_diag_init(&diag, &sm, m.fp);
     sc_diag_error(&diag, "SC0110", sc_span_make(fid, 2, UINT32_MAX), "overflow-safe caret");
