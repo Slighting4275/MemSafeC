@@ -25,6 +25,7 @@
 #include "common/target.h"
 #include "pkg/semver.h"
 #include "pkg/toml.h"
+#include "selfhost_ast_query.h"
 #include "selfhost_bitset.h"
 #include "selfhost_contract_cases.h"
 #include "selfhost_ctype.h"
@@ -69,6 +70,7 @@
 #define PARSE_HARNESS "tests/selfhost/parse_harness.sc"
 #define LAYOUT_HARNESS "tests/selfhost/layout_harness.sc"
 #define CTYPE_HARNESS "tests/selfhost/ctype_harness.sc"
+#define AST_QUERY_HARNESS "tests/selfhost/ast_query_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -103,7 +105,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -307,6 +309,24 @@ static const Module MODULES[] = {
       "           ct_common_arithmetic_prim(target, CT_PRIM_LONG) == CT_PRIM_ULONG &&\n"
       "           ct_func_locks_equal(locks, locks) && ct_types_match(r, nodes, params, locks, 0, 0) &&\n"
       "           rr.copied && vr.kind != CT_TY_ERROR;\n"
+      "}\n" },
+    { "src/sema/ast_query.sc", "ast_query_sc.c", "ast_query_sc.h",
+      test_ast_query,
+      { "enum AqExprKind : uint8_t {", "enum AqStmtKind : uint8_t {", "enum AqTypeKind : uint8_t {",
+        "enum AqOperandSlot : uint8_t {", "enum AqPartSlot : uint8_t {", "struct AqCallDesc {",
+        "struct AqExprDesc {", "struct AqStmtDesc {", "struct AqSwitchCase {",
+        "struct AqPartCursor {", "struct AqPartStep {" },
+      { "AQ_NONE", "AQ_SYM_NONE", "AQ_BUILTIN_NONE", "aq_is_direct_call", "sync.h" },
+      "bool use_ast_query(struct AqCallDesc cd, struct AqExprDesc ed, struct AqStmtDesc sd,\n"
+      "                   sc_slice_c_uint32_t cases, sc_slice_enum_AqOperandSlot slots) {\n"
+      "    const struct AqPartCursor cur = {};\n"
+      "    const struct AqPartStep step = aq_next_part(sd, cases, cur);\n"
+      "    const size_t n = aq_operand_count(ed);\n"
+      "    if (n <= slots.len) (void)aq_fill_operand_slots(ed, slots);\n"
+      "    const struct AqSwitchCase sc = { .stmt_count = 1U };\n"
+      "    return aq_call_target_sym(cd) == 0U && aq_call_builtin_id(cd) == 58U &&\n"
+      "           aq_operand_slot(ed, 0U) != AQ_OP_NONE && aq_switch_case_stmts(sc) == 1U &&\n"
+      "           step.has_part;\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1746,6 +1766,44 @@ static void test_ctype(const Setup *s) {
     printf("PASS self-host ctype: %zu targets x %zu edge-case families (%zu comparisons, %zu planted faults detected) "
            "alike in stage 0's ctype.c and the shipped ctype.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
            counts.targets, counts.families, counts.comparisons, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
+}
+
+static void test_ast_query(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "ast_queries");
+    path_in(binary, s->work, "ast_query");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    AstQueryCounts counts;
+    selfhost_ast_query_cases(queries, answers, &counts);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = {
+        "switch_empty_slice", "switch_short_slice", "switch_skip_past_end",
+        "operand_out_empty", "operand_out_short",
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               AST_QUERY_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong ast_query answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "ast_query");
+    }
+    free(expected.data);
+    remove_file(s, "ast_queries");
+    printf("PASS self-host ast_query: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
+           "alike in stage 0's ast_query.c and the shipped ast_query.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.families, counts.comparisons, counts.faults, counts.queries,
            sizeof PAST / sizeof *PAST);
 }
 

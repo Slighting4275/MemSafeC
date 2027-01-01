@@ -32,13 +32,13 @@ int main(void){
         REQUIRE(r.status==2&&!strstr(r.out.data," -o "));
         free_result(r);
     }
-    Result r=run_command((const char *[]){"make","-Bn","build/tests/m0_common_test","build/tests/m1_5_target_layout_test","build/tests/pp_wf_test","build/tests/parse_wf_test","build/tests/thread_wf_test","build/tests/builtins_wf_test","build/tests/opt_wf_test","build/tests/intern_wf_test","build/tests/runtime_contract_test","build/tests/arena_exit_wf_test","build/tests/multi_tu_wf_test","build/tests/pkg_wf_test","build/tests/selfhost_wf_test","build/tests/static_init_wf_test","build/tests/verification_report","build/tests/gd19_generate","build/tests/gd19_check","build/tests/gd18_events","build/tests/gd18_generate","build/tests/gd18_check","build/tests/gd18_source","build/tests/gd17_rows","build/tests/gd17_generate","build/tests/gd17_check","build/tests/gd17_source","build/tests/gd16_events","build/tests/gd16_generate","build/tests/gd16_check","build/tests/gd16_source","build/tests/gd16_discharge","build/tests/gd14_events","build/tests/gd14_trace","build/tests/gd14_check","build/tests/gd14_multiplicity","build/tests/gd15_generate","build/tests/gd15_check","build/tests/gd15_helpers","build/tests/gd15_graph","build/tests/gd15_prefix","release","debug","build/tests/filc_policy","build/tests/gd13-stream/fil","build/tests/gd13_lir","build/tests/gd13_check","build/tests/gd13_trace","build/tests/gd12_service","build/tests/gd12_extract","build/tests/gd12_check","build/tests/gd12_io","build/tests/gd12_trace","build/tests/gd11_native","build/tests/gd11_trace","build/tests/gd11_cfg","build/tests/gd11_alloc","build/tests/gd11_drop","build/tests/gd11_check","build/tests/gd11_closure","build/tests/gd11.i","build/tests/gd10_services","build/tests/gd10_extract","build/tests/gd10_check","build/tests/gd10_case.fil","build/tests/gd10_loop.fil","build/tests/gd9_cost","build/tests/gd9_extract","build/tests/gd9_check","build/tests/gd9_runtime","build/tests/gd8_lir","build/tests/gd8_diff","build/tests/gd8_scale","build/tests/gd8_check","build/tests/gd8_heap","build/tests/gd8_runtime","build/tests/gd8_extract","build/tests/gd8_debug.i","build/tests/gd7_lir","build/tests/gd7_cuts","build/tests/gd7_check","build/tests/gd7_heap","build/tests/gd7_runtime","build/tests/gd7_extract","build/tests/gd7_debug.i","build/tests/gd6_snapshot","build/tests/gd6_check","build/tests/gd6_extract","build/tests/gd6_nonnull","build/tests/gd6_runtime","build/tests/gd5_debug.i","build/tests/gd5_extract","build/tests/gd5_check","build/tests/gd5_runtime","build/tests/gd4_width","build/tests/gd4_check","build/tests/gd4_extract","build/tests/gd4_flags","build/tests/gd4_state","build/tests/gd3_check","build/tests/gd3_extract","build/tests/gd3_state","build/tests/gd3_address","build/tests/gd3_decisions","build/tests/ctype_test","build/tests/filcc_workflows","build/tests/bench_sc_wav",nullptr});
+    Result r=run_command((const char *[]){"make","-Bn","build/tests/m0_common_test","build/tests/m1_5_target_layout_test","build/tests/pp_wf_test","build/tests/parse_wf_test","build/tests/thread_wf_test","build/tests/builtins_wf_test","build/tests/opt_wf_test","build/tests/intern_wf_test","build/tests/runtime_contract_test","build/tests/arena_exit_wf_test","build/tests/multi_tu_wf_test","build/tests/pkg_wf_test","build/tests/selfhost_wf_test","build/tests/static_init_wf_test","build/tests/verification_report","build/tests/gd19_generate","build/tests/gd19_check","build/tests/gd18_events","build/tests/gd18_generate","build/tests/gd18_check","build/tests/gd18_source","build/tests/gd17_rows","build/tests/gd17_generate","build/tests/gd17_check","build/tests/gd17_source","build/tests/gd16_events","build/tests/gd16_generate","build/tests/gd16_check","build/tests/gd16_source","build/tests/gd16_discharge","build/tests/gd14_events","build/tests/gd14_trace","build/tests/gd14_check","build/tests/gd14_multiplicity","build/tests/gd15_generate","build/tests/gd15_check","build/tests/gd15_helpers","build/tests/gd15_graph","build/tests/gd15_prefix","release","debug","build/tests/filc_policy","build/tests/gd13-stream/fil","build/tests/gd13_lir","build/tests/gd13_check","build/tests/gd13_trace","build/tests/gd12_service","build/tests/gd12_extract","build/tests/gd12_check","build/tests/gd12_io","build/tests/gd12_trace","build/tests/gd11_native","build/tests/gd11_trace","build/tests/gd11_cfg","build/tests/gd11_alloc","build/tests/gd11_drop","build/tests/gd11_check","build/tests/gd11_closure","build/tests/gd11.i","build/tests/gd10_services","build/tests/gd10_extract","build/tests/gd10_check","build/tests/gd10_case.fil","build/tests/gd10_loop.fil","build/tests/gd9_cost","build/tests/gd9_extract","build/tests/gd9_check","build/tests/gd9_runtime","build/tests/gd8_lir","build/tests/gd8_diff","build/tests/gd8_scale","build/tests/gd8_check","build/tests/gd8_heap","build/tests/gd8_runtime","build/tests/gd8_extract","build/tests/gd8_debug.i","build/tests/gd7_lir","build/tests/gd7_cuts","build/tests/gd7_check","build/tests/gd7_heap","build/tests/gd7_runtime","build/tests/gd7_extract","build/tests/gd7_debug.i","build/tests/gd6_snapshot","build/tests/gd6_check","build/tests/gd6_extract","build/tests/gd6_nonnull","build/tests/gd6_runtime","build/tests/gd5_debug.i","build/tests/gd5_extract","build/tests/gd5_check","build/tests/gd5_runtime","build/tests/gd4_width","build/tests/gd4_check","build/tests/gd4_extract","build/tests/gd4_flags","build/tests/gd4_state","build/tests/gd3_check","build/tests/gd3_extract","build/tests/gd3_state","build/tests/gd3_address","build/tests/gd3_decisions","build/tests/ctype_test","build/tests/ast_query_test","build/tests/filcc_workflows","build/tests/bench_sc_wav",nullptr});
     REQUIRE(!r.status);
     /* The Safe C23 modules, one row each. This list does not come from the Makefile's, which it checks. */
     static const struct{const char *dir,*name;}modules[]={
         {"pkg","semver"},{"backend","sha256"},{"pkg","toml"},{"pkg","index"},{"pkg","resolve"},
         {"common","target"},{"common","bitset"},{"front","lex"},{"front","pp_eval"},{"front","pp_expand"},
-        {"common","span"},{"common","diag"},{"front","pp"},{"front","parse"},{"sema","layout"},{"sema","ctype"}};
+        {"common","span"},{"common","diag"},{"front","pp"},{"front","parse"},{"sema","layout"},{"sema","ctype"},{"sema","ast_query"}};
     static constexpr unsigned UNITS=sizeof modules/sizeof *modules;
     static char emitted[UNITS][512];
     for(unsigned i=0;i<UNITS;i++){
@@ -54,13 +54,15 @@ int main(void){
         " -c -o build/obj-release/selfhost/bitset_sc.o build/obj-release/selfhost/bitset_sc.i",
         " -c -o build/obj-release/common/bitset_host.o build/obj-release/common/bitset_host.i",
         " -c -o build/obj-release/front/parse_host.o build/obj-release/front/parse_host.i",
-        " -c -o build/obj-release/sema/ctype_host.o build/obj-release/sema/ctype_host.i"};
+        " -c -o build/obj-release/sema/ctype_host.o build/obj-release/sema/ctype_host.i",
+        " -c -o build/obj-release/sema/ast_query_host.o build/obj-release/sema/ast_query_host.i"};
     static const char *const proved_obj[]={
         " -o build/obj-release/selfhost/bitset_sc.o ",
         " -o build/obj-release/common/bitset_host.o ",
         " -o build/obj-release/front/parse_host.o ",
-        " -o build/obj-release/sema/ctype_host.o "};
-    unsigned compiled[4]={},linked=0,span_debug=0,diag_debug=0,pp_debug=0,parse_debug=0,layout_debug=0,ctype_debug=0,layout_tests=0,ctype_tests=0,preprocessors=0,parsers=0;
+        " -o build/obj-release/sema/ctype_host.o ",
+        " -o build/obj-release/sema/ast_query_host.o "};
+    unsigned compiled[5]={},linked=0,span_debug=0,diag_debug=0,pp_debug=0,parse_debug=0,layout_debug=0,ctype_debug=0,ast_query_debug=0,layout_tests=0,ctype_tests=0,ast_query_tests=0,preprocessors=0,parsers=0;
     static const struct { const char *stem,*src; } storage[]={
         {"common/arena_host","src/common/arena_host.c"},
         {"common/intern_host","src/common/intern_host.c"},
@@ -106,7 +108,8 @@ int main(void){
                     strstr(p," build/obj-release/front/pp.o ")&&
                     strstr(p," build/obj-release/front/parse.o ")&&
                     strstr(p," build/obj-release/sema/layout.o ")&&
-                    strstr(p," build/obj-release/sema/ctype.o ")&&!strstr(p,"/selfhost/")&&!strstr(p,"_host.o "));
+                    strstr(p," build/obj-release/sema/ctype.o ")&&
+                    strstr(p," build/obj-release/sema/ast_query.o ")&&!strstr(p,"/selfhost/")&&!strstr(p,"_host.o "));
             stage0++;
         }else if(strstr(p,".new.$$ ")&&!strstr(p," emit-c ")){
             REQUIRE(!strstr(p,"/common/arena.o ")&&!strstr(p,"/common/intern.o ")&&
@@ -116,7 +119,8 @@ int main(void){
                     !strstr(p,"/front/pp.o ")&&!strstr(p,"/front/pp.c ")&&
                     !strstr(p,"/front/parse.o ")&&!strstr(p,"/front/parse.c ")&&
                     !strstr(p,"/sema/layout.o ")&&!strstr(p,"/sema/layout.c ")&&
-                    !strstr(p,"/sema/ctype.o ")&&!strstr(p,"/sema/ctype.c "));
+                    !strstr(p,"/sema/ctype.o ")&&!strstr(p,"/sema/ctype.c ")&&
+                    !strstr(p,"/sema/ast_query.o ")&&!strstr(p,"/sema/ast_query.c "));
         }
         if(production)links++;
         for(unsigned i=0;i<4;i++){
@@ -142,7 +146,7 @@ int main(void){
                 REQUIRE(found&&!strstr(found+1,path));
             }
         }
-        for(unsigned i=0;i<4;i++){
+        for(unsigned i=0;i<5;i++){
             const size_t all=strlen(p),tail=strlen(proved[i]);
             if(all>tail&&!strcmp(p+all-tail,proved[i]))compiled[i]++;
             else REQUIRE(!strstr(p,proved_obj[i]));
@@ -165,6 +169,8 @@ int main(void){
                     !strstr(p," build/obj-release/sema/layout.o "));
             REQUIRE(strstr(p," build/obj-release/selfhost/ctype_sc.o ")&&strstr(p," build/obj-release/sema/ctype_host.o ")&&
                     !strstr(p," build/obj-release/sema/ctype.o "));
+            REQUIRE(strstr(p," build/obj-release/selfhost/ast_query_sc.o ")&&strstr(p," build/obj-release/sema/ast_query_host.o ")&&
+                    !strstr(p," build/obj-release/sema/ast_query.o "));
             linked++;
         }
         if(debug_link){
@@ -186,6 +192,9 @@ int main(void){
             REQUIRE(strstr(p," build/obj-debug/selfhost/ctype_sc.o ")&&strstr(p," build/obj-debug/sema/ctype_host.o ")&&
                     !strstr(p," build/obj-debug/sema/ctype.o ")&&!strstr(p," build/obj-release/sema/ctype.o "));
             ctype_debug++;
+            REQUIRE(strstr(p," build/obj-debug/selfhost/ast_query_sc.o ")&&strstr(p," build/obj-debug/sema/ast_query_host.o ")&&
+                    !strstr(p," build/obj-debug/sema/ast_query.o ")&&!strstr(p," build/obj-release/sema/ast_query.o "));
+            ast_query_debug++;
         }
         /* Stage 0's layout engine is not linked into m1_5_target_layout_test either. */
         if(strstr(p," -o build/tests/m1_5_target_layout_test.new.$$ ")){
@@ -198,6 +207,12 @@ int main(void){
             REQUIRE(strstr(p," build/obj-release/selfhost/ctype_sc.o ")&&strstr(p," build/obj-release/sema/ctype_host.o ")&&
                     !strstr(p," build/obj-release/sema/ctype.o "));
             ctype_tests++;
+        }
+        /* Stage 0's ast_query engine is not linked into ast_query_test either. */
+        if(strstr(p," -o build/tests/ast_query_test.new.$$ ")){
+            REQUIRE(strstr(p," build/obj-release/selfhost/ast_query_sc.o ")&&strstr(p," build/obj-release/sema/ast_query_host.o ")&&
+                    !strstr(p," build/obj-release/sema/ast_query.o "));
+            ast_query_tests++;
         }
         /* Stage 0's preprocessor, #if evaluator and macro expander are in neither the compiler nor pp_wf_test. */
         if(strstr(p," -o build/safec23.new.$$ ")||strstr(p," -o build/tests/pp_wf_test.new.$$ ")){
@@ -243,7 +258,7 @@ int main(void){
     REQUIRE(split==1&&stage0==1&&links==6);
     for(unsigned i=0;i<4;i++)REQUIRE(prepared[i]==1&&objects[i]==1);
     for(unsigned i=0;i<UNITS;i++)REQUIRE(bootstraps[i]==1);
-    REQUIRE(compiled[0]==1&&compiled[1]==1&&compiled[2]==1&&compiled[3]==1&&linked==1&&span_debug==1&&diag_debug==1&&pp_debug==1&&parse_debug==1&&layout_debug==1&&ctype_debug==1&&layout_tests==1&&ctype_tests==1&&preprocessors==2&&parsers==2);
+    REQUIRE(compiled[0]==1&&compiled[1]==1&&compiled[2]==1&&compiled[3]==1&&compiled[4]==1&&linked==1&&span_debug==1&&diag_debug==1&&pp_debug==1&&parse_debug==1&&layout_debug==1&&ctype_debug==1&&ast_query_debug==1&&layout_tests==1&&ctype_tests==1&&ast_query_tests==1&&preprocessors==2&&parsers==2);
     Blob source=read_file("Makefile");
     REQUIRE(strstr(source.data,"override MAKEFLAGS += -rR")&&strstr(source.data,".SUFFIXES:"));
     for(char *p=strtok(source.data,"\n");p;p=strtok(nullptr,"\n")){
@@ -255,5 +270,5 @@ int main(void){
     }
     free(source.data);
     printf("PASS Fil-C policy: %u dry-run commands, %zu overrides and 2 implicit rules rejected\n",count,sizeof bad/sizeof *bad);
-    puts("PASS storage policy: 16 standalone, 1 split, 5 proof routes, Stage 0 twins and 6 production links");
+    puts("PASS storage policy: 17 standalone, 1 split, 6 proof routes, Stage 0 twins and 6 production links");
 }

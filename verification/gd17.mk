@@ -11,12 +11,12 @@ GD17_UNITS := $(addprefix $(OBJ_REL_DIR)/,common/intern_host.i front/parse_host.
 .PHONY: verify-gd17-certificates verify-row-validity verify-drop-transfer-refinement verify-gd17
 verify-gd17-certificates: $(TEST_DIR)/gd17_check $(TEST_DIR)/gd17.cert
 	./$^
-verify-row-validity: $(TEST_DIR)/check_validator_input $(GD17_ROWS) $(GD17_UNITS) $(OBJ_REL_DIR)/sema/ast_query.i
+verify-row-validity: $(TEST_DIR)/check_validator_input $(GD17_ROWS) $(GD17_UNITS) $(OBJ_REL_DIR)/sema/ast_query_host.i
 	./$< --ownership $(GD17_UNITS)
 	./$< --bitset $(BITSET_UNITS)
 	./$< --loan-state $(wordlist 1,4,$(GD17_ROWS))
 	./$< --borrow-transfer $(wordlist 1,5,$(GD17_ROWS))
-	./$< --storage $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/sema/ast_query.i
+	./$< --storage $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/sema/ast_query_host.i
 verify-drop-transfer-refinement: $(TEST_DIR)/gd17_source verify-row-validity verify-gd17-certificates verify-gd16-certificates verify-region-target-view verify-padding-discharge verify-loan-multiplicity-proof verify-gd15-certificates
 	sha256sum -c verification/gd17.sha256
 	./$< $(GD17_ROWS) $(TEST_DIR)/gd16.cert $(TEST_DIR)/gd17.cert >$(TEST_DIR)/gd17.tsv.new.$$$$ && mv -f $(TEST_DIR)/gd17.tsv.new.$$$$ $(TEST_DIR)/gd17.tsv
