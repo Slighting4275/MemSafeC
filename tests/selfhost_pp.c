@@ -58,17 +58,17 @@ typedef struct RunConfig {
     bool force_stack_floor;
 } RunConfig;
 
-static PpOutcome run_pp(PpRunFn fn, const RunConfig *cfg) {
-    PpOutcome o = {};
-    sc_arena_init(&o.arena, 16384);
-    sc_srcmgr_init(&o.srcmgr);
-    sc_intern_init(&o.intern, &o.arena, 128);
-    sc_tokvec_init(&o.tokens);
+static void run_pp(PpRunFn fn, const RunConfig *cfg, PpOutcome *o) {
+    *o = (PpOutcome){};
+    sc_arena_init(&o->arena, 16384);
+    sc_srcmgr_init(&o->srcmgr);
+    sc_intern_init(&o->intern, &o->arena, 128);
+    sc_tokvec_init(&o->tokens);
 
-    FILE *fp = open_memstream(&o.diag_bytes, &o.diag_len);
+    FILE *fp = open_memstream(&o->diag_bytes, &o->diag_len);
     REQUIRE(fp != nullptr);
     ScDiagEngine diag = {};
-    sc_diag_init(&diag, &o.srcmgr, fp);
+    sc_diag_init(&diag, &o->srcmgr, fp);
     if (cfg->recursion_limit != 0) diag.recursion_limit = cfg->recursion_limit;
     if (cfg->preset_exceeded) diag.recursion_limit_exceeded = true;
 #ifdef __linux__
@@ -76,16 +76,15 @@ static PpOutcome run_pp(PpRunFn fn, const RunConfig *cfg) {
 #endif
 
     ScFileId root = cfg->from_file
-                        ? sc_srcmgr_load_file(&o.srcmgr, cfg->path)
-                        : sc_srcmgr_add_buffer(&o.srcmgr, cfg->path, cfg->src, cfg->src_len);
+                        ? sc_srcmgr_load_file(&o->srcmgr, cfg->path)
+                        : sc_srcmgr_add_buffer(&o->srcmgr, cfg->path, cfg->src, cfg->src_len);
     REQUIRE(root != SC_FILE_NONE);
-    o.ok = fn(&o.arena, &o.srcmgr, &o.intern, &diag, root, cfg->opts, &o.tokens);
+    o->ok = fn(&o->arena, &o->srcmgr, &o->intern, &diag, root, cfg->opts, &o->tokens);
     REQUIRE(fclose(fp) == 0);
-    o.error_count = diag.error_count;
-    o.warning_count = diag.warning_count;
-    o.recursion_limit_exceeded = diag.recursion_limit_exceeded;
-    o.recursion_depth = diag.recursion_depth;
-    return o;
+    o->error_count = diag.error_count;
+    o->warning_count = diag.warning_count;
+    o->recursion_limit_exceeded = diag.recursion_limit_exceeded;
+    o->recursion_depth = diag.recursion_depth;
 }
 
 static bool same_token(const ScInterner *ia, const ScToken *a, const ScInterner *ib, const ScToken *b) {
@@ -126,8 +125,9 @@ static bool same_outcome(const PpOutcome *a, const PpOutcome *b) {
 
 static size_t check_one(PpRunFn a, PpRunFn b, const RunConfig *cfg, bool expect_ok,
                         const char *expect_diag, size_t *total) {
-    PpOutcome oa = run_pp(a, cfg);
-    PpOutcome ob = run_pp(b, cfg);
+    PpOutcome oa, ob;
+    run_pp(a, cfg, &oa);
+    run_pp(b, cfg, &ob);
     bool match = same_outcome(&oa, &ob);
     if (expect_ok && !oa.ok) match = false;
     if (!expect_ok && oa.ok) match = false;
