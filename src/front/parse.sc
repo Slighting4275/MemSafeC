@@ -1,5 +1,5 @@
 /*
- * Pure parser core (Stage 15b):
+ * Pure parser core (Stage 15c):
  *   - Stage 15a: token-stream cursor and sentinel validation, joined `]]`
  *     half-bracket span splitting, overflow-safe scratch growth planning,
  *     operator precedence and token classification tables, built-in type and
@@ -13,13 +13,17 @@
  *     Lifetimes / Messages, Types / Declarators, and Expressions / Initializers
  *     with single-pointer `struct ParseCtx *ctx` recursion frames and pure
  *     idempotent `PARSE_GROW` retries.
+ *   - Stage 15c: complete Safe C23 grammar over flat POD pools — Statements,
+ *     Blocks, Switches (`[[fallthrough]]`), Arenas/Defers, nested Local-Tag
+ *     scoping, Top-Level Declarations (`struct`/`union`/`enum`/`typedef`/
+ *     functions/globals/`static_assert`), and whole-TU entry
+ *     `parse_translation_unit` under a single pure `PARSE_GROW` contract.
  *
  * The bootstrap emits this unit with `emit-c --lib`; parse_host.c owns
- * ScParser state, token pre-classification, pool grow-and-retry adapters,
- * non-recursive O(1)-stack AST materialization, Statements/Blocks/Switches/
- * Local-Tag hoisting and Top-Level Declarations (Stage 15c), ScArena
- * allocation, ScInterner interning, ScDiagEngine reporting,
- * sc_check_source_tokens (verified by GD17 ownership proofs), and the C API
+ * token pre-classification, whole-TU pool grow-and-retry, non-recursive
+ * O(1)-stack AST materialization and local-tag hoisting, ScArena allocation,
+ * ScInterner interning, ScDiagEngine reporting, sc_check_source_tokens
+ * (verified by GD17 ownership proofs), white-box test hooks, and the C API
  * in parse.h.
  *
  * Stage 0 links parse.c instead, which build/safec23 does not link.
@@ -225,6 +229,38 @@ enum ParseExprKind : uint8_t {
     PARSE_EXPR_GENERIC = 22,
 };
 
+/* Exact ScStmtKind numeric values from front/ast.h. */
+enum ParseStmtKind : uint8_t {
+    PARSE_STMT_BLOCK = 0,
+    PARSE_STMT_VAR = 1,
+    PARSE_STMT_EXPR = 2,
+    PARSE_STMT_IF = 3,
+    PARSE_STMT_WHILE = 4,
+    PARSE_STMT_DO_WHILE = 5,
+    PARSE_STMT_FOR = 6,
+    PARSE_STMT_RETURN = 7,
+    PARSE_STMT_BREAK = 8,
+    PARSE_STMT_CONTINUE = 9,
+    PARSE_STMT_GOTO = 10,
+    PARSE_STMT_LABEL = 11,
+    PARSE_STMT_SWITCH = 12,
+    PARSE_STMT_DEFER = 13,
+    PARSE_STMT_ARENA = 14,
+    PARSE_STMT_ARENA_RESET = 15,
+    PARSE_STMT_ARENA_FREE = 16,
+    PARSE_STMT_STATIC_ASSERT = 17,
+};
+
+/* Exact ScDeclKind numeric values from front/ast.h. */
+enum ParseDeclKind : uint8_t {
+    PARSE_DECL_FUNC = 0,
+    PARSE_DECL_STRUCT = 1,
+    PARSE_DECL_ENUM = 2,
+    PARSE_DECL_TYPEDEF = 3,
+    PARSE_DECL_GLOBAL = 4,
+    PARSE_DECL_STATIC_ASSERT = 5,
+};
+
 enum ParseAttrArgs : uint8_t {
     PARSE_ATTR_ANYTHING = 0,
     PARSE_ATTR_MESSAGE = 1,
@@ -281,14 +317,23 @@ enum ParsePoolId : uint8_t {
     PARSE_POOL_NONE = 0,
     PARSE_POOL_TYPES = 1,
     PARSE_POOL_EXPRS = 2,
-    PARSE_POOL_TYPE_IDS = 3,
-    PARSE_POOL_EXPR_IDS = 4,
-    PARSE_POOL_PARAMS = 5,
-    PARSE_POOL_INIT_ITEMS = 6,
-    PARSE_POOL_GENERIC_ASSOCS = 7,
-    PARSE_POOL_LIFETIMES = 8,
-    PARSE_POOL_MSG_PARTS = 9,
-    PARSE_POOL_SCRATCH_IDS = 10,
+    PARSE_POOL_STMTS = 3,
+    PARSE_POOL_DECLS = 4,
+    PARSE_POOL_TYPE_IDS = 5,
+    PARSE_POOL_EXPR_IDS = 6,
+    PARSE_POOL_STMT_IDS = 7,
+    PARSE_POOL_DECL_IDS = 8,
+    PARSE_POOL_PARAMS = 9,
+    PARSE_POOL_INIT_ITEMS = 10,
+    PARSE_POOL_GENERIC_ASSOCS = 11,
+    PARSE_POOL_FIELDS = 12,
+    PARSE_POOL_ENUM_VARIANTS = 13,
+    PARSE_POOL_SWITCH_CASES = 14,
+    PARSE_POOL_LIFETIMES = 15,
+    PARSE_POOL_MSG_PARTS = 16,
+    PARSE_POOL_SCRATCH_IDS = 17,
+    PARSE_POOL_TYPEDEFS = 18,
+    PARSE_POOL_LOCAL_TAGS = 19,
 };
 
 enum ParseErrKind : uint8_t {
@@ -365,6 +410,70 @@ enum ParseErrKind : uint8_t {
     PARSE_ERR_ALIGNOF_REQUIRES_TYPE = 70,
     PARSE_ERR_CAST_RPAREN = 71,
     PARSE_ERR_TERNARY_COLON = 72,
+    PARSE_ERR_VAR_NAME = 73,
+    PARSE_ERR_VAR_SEMI = 74,
+    PARSE_ERR_LOCAL_TAG_CONFLICT = 75,
+    PARSE_ERR_SA_LPAREN = 76,
+    PARSE_ERR_SA_MSG_STRING = 77,
+    PARSE_ERR_SA_RPAREN = 78,
+    PARSE_ERR_SA_SEMI = 79,
+    PARSE_ERR_ARENA_NAME = 80,
+    PARSE_ERR_ARENA_OP_SEMI = 81,
+    PARSE_ERR_SWITCH_LPAREN = 82,
+    PARSE_ERR_SWITCH_RPAREN = 83,
+    PARSE_ERR_SWITCH_LBRACE = 84,
+    PARSE_ERR_CASE_COLON = 85,
+    PARSE_ERR_DEFAULT_COLON = 86,
+    PARSE_ERR_SWITCH_LABEL = 87,
+    PARSE_ERR_FALLTHROUGH_SEMI = 88,
+    PARSE_ERR_FALLTHROUGH_PLACE = 89,
+    PARSE_ERR_SWITCH_RBRACE = 90,
+    PARSE_ERR_IF_LPAREN = 91,
+    PARSE_ERR_IF_RPAREN = 92,
+    PARSE_ERR_DO_WHILE_KW = 93,
+    PARSE_ERR_WHILE_LPAREN = 94,
+    PARSE_ERR_DO_WHILE_RPAREN = 95,
+    PARSE_ERR_DO_WHILE_SEMI = 96,
+    PARSE_ERR_WHILE_RPAREN = 97,
+    PARSE_ERR_FOR_LPAREN = 98,
+    PARSE_ERR_FOR_INIT_SEMI = 99,
+    PARSE_ERR_FOR_COND_SEMI = 100,
+    PARSE_ERR_FOR_RPAREN = 101,
+    PARSE_ERR_RETURN_SEMI = 102,
+    PARSE_ERR_BREAK_SEMI = 103,
+    PARSE_ERR_CONTINUE_SEMI = 104,
+    PARSE_ERR_GOTO_LABEL = 105,
+    PARSE_ERR_GOTO_SEMI = 106,
+    PARSE_ERR_EXPR_SEMI = 107,
+    PARSE_ERR_RECORD_NAME = 108,
+    PARSE_ERR_RECORD_FWD_ATTRS = 109,
+    PARSE_ERR_RECORD_LBRACE = 110,
+    PARSE_ERR_UNION_VARIANT_SEMI = 111,
+    PARSE_ERR_UNION_RBRACE = 112,
+    PARSE_ERR_UNION_SEMI = 113,
+    PARSE_ERR_FIELD_NAME = 114,
+    PARSE_ERR_STRUCT_FIELD_SEMI = 115,
+    PARSE_ERR_STRUCT_SEMI = 116,
+    PARSE_ERR_ENUM_INT_LIT = 117,
+    PARSE_ERR_ENUM_RANGE = 118,
+    PARSE_ERR_ENUM_DIFF_RANGE = 119,
+    PARSE_ERR_ENUM_RPAREN = 120,
+    PARSE_ERR_ENUM_NAME = 121,
+    PARSE_ERR_ENUM_LBRACE = 122,
+    PARSE_ERR_ENUM_VARIANT_NAME = 123,
+    PARSE_ERR_ENUM_IMPLICIT_OVERFLOW = 124,
+    PARSE_ERR_ENUM_RBRACE = 125,
+    PARSE_ERR_ENUM_SEMI = 126,
+    PARSE_ERR_TYPEDEF_FIELD_SEMI = 127,
+    PARSE_ERR_TYPEDEF_NAME = 128,
+    PARSE_ERR_TYPEDEF_SEMI = 129,
+    PARSE_ERR_DECL_NAME = 130,
+    PARSE_ERR_FUNC_ATOMIC_TL = 131,
+    PARSE_ERR_FUNC_PARAMS_RPAREN = 132,
+    PARSE_ERR_FUNC_SIG_END = 133,
+    PARSE_ERR_FILC_EXTERN_STATIC = 134,
+    PARSE_ERR_GLOBAL_SEMI = 135,
+    PARSE_ERR_NO_PROGRESS = 136,
 };
 
 struct ParseRBracketSplit {
@@ -438,7 +547,8 @@ struct ParseTok {
 
 struct ParseLocalTag {
     uint32_t name;
-    uint32_t decl_name;
+    uint32_t prev_in_scope;
+    struct ParseSpan span;
     bool is_union;
 };
 
@@ -456,13 +566,15 @@ struct ParseTypeNode {
     bool flag0; /* is_struct_tag / typeof_unqual / bitint_unsigned */
     bool flag1; /* is_union_tag */
     bool flag2; /* is_enum_tag */
+    bool is_local_tag;
     struct ParseSpan span;
     uint32_t lifetime;
-    uint32_t sym;        /* named.name */
-    uint32_t inner;      /* ptr.inner / array.elem / slice.elem / typeof.type / func_ptr.ret */
-    uint32_t expr_id;    /* array.len_expr / typeof.expr */
+    uint32_t sym;          /* named.name */
+    uint32_t local_tag_id; /* index in local_tags when is_local_tag */
+    uint32_t inner;        /* ptr.inner / array.elem / slice.elem / typeof.type / func_ptr.ret */
+    uint32_t expr_id;      /* array.len_expr / typeof.expr */
     uint32_t bitint_bits;
-    uint32_t list_start; /* func_ptr params in type_ids (indices into params) */
+    uint32_t list_start;   /* func_ptr params in type_ids (indices into params) */
     uint32_t list_count;
 };
 
@@ -484,6 +596,45 @@ struct ParseExprNode {
     uint32_t list_count;
 };
 
+struct ParseStmtNode {
+    enum ParseStmtKind kind;
+    bool flag0; /* var.is_const */
+    bool flag1; /* var.is_static */
+    struct ParseSpan span;
+    uint32_t sym;        /* var.name / goto.label / label.label / arena.name / arena_op.name */
+    uint32_t type_id;    /* var.type */
+    uint32_t expr0;      /* var.init / expr.expr / if.cond / while.cond / for.cond / ret.expr / switch.cond / static_assert.cond */
+    uint32_t expr1;      /* for.step */
+    uint32_t stmt0;      /* if.then_br / while.body / for.init / label.stmt / defer.body / arena.body */
+    uint32_t stmt1;      /* if.else_br / for.body */
+    uint32_t list_start; /* block.stmts (stmt_ids) / switch.cases (stmt_ids->switch_cases) / static_assert.msg (msg_parts) */
+    uint32_t list_count;
+};
+
+struct ParseDeclNode {
+    enum ParseDeclKind kind;
+    bool flag0; /* func.is_extern / record.is_union / global.is_const */
+    bool flag1; /* func.is_filc_extern / record.is_forward / global.is_static */
+    bool flag2; /* func.is_static / record.is_cell / global.is_atomic */
+    bool flag3; /* func.is_variadic / record.is_packed / global.is_thread_local */
+    uint8_t requires_lock_count;
+    struct ParseSpan span;
+    uint32_t name;
+    size_t tok_start;
+    size_t tok_len;
+    uint32_t type_id;    /* func.ret_type / enum.underlying_type / typedef.type / global.type */
+    uint32_t expr_id;    /* global.init / static_assert.cond */
+    uint32_t stmt_id;    /* func.body */
+    uint32_t sym0;       /* record.tagged_by / global.guarded_by */
+    uint32_t sym1;       /* record.drop_fn */
+    uint32_t sym2;       /* record.drop_ptr_fn */
+    uint32_t list_start; /* func.params (type_ids->params) / record.fields (fields) / enum.variants (enum_variants) / static_assert.msg (msg_parts) */
+    uint32_t list_count;
+    uint32_t lt_start;   /* record.lifetime_params (lifetimes) */
+    uint32_t lt_count;
+    uint32_t requires_locks[8];
+};
+
 struct ParseParamNode {
     uint32_t name;
     uint32_t type_id;
@@ -502,6 +653,96 @@ struct ParseGenericAssocNode {
     struct ParseSpan span;
 };
 
+struct ParseFieldDecl {
+    uint32_t name;
+    uint32_t type_id;
+    struct ParseSpan span;
+    bool is_union_variant;
+    uint32_t when_variant;
+    uint32_t counted_by;
+    uint32_t sized_by;
+    uint32_t bit_width_expr; /* PARSE_NONE if none */
+};
+
+struct ParseEnumVariant {
+    uint32_t name;
+    int64_t value;
+    struct ParseSpan span;
+};
+
+struct ParseSwitchCase {
+    bool is_default;
+    bool fallthrough;
+    uint32_t label_expr; /* PARSE_NONE for default */
+    uint32_t stmt_start; /* in stmt_ids */
+    uint32_t stmt_count;
+    struct ParseSpan span;
+};
+
+struct ParsePools {
+    const struct ParseTok[_Slice] toks;
+    struct ParseTypeNode[_Slice] types;
+    struct ParseExprNode[_Slice] exprs;
+    struct ParseStmtNode[_Slice] stmts;
+    struct ParseDeclNode[_Slice] decls;
+    uint32_t[_Slice] type_ids;
+    uint32_t[_Slice] expr_ids;
+    uint32_t[_Slice] stmt_ids;
+    uint32_t[_Slice] decl_ids;
+    struct ParseParamNode[_Slice] params;
+    struct ParseInitItemNode[_Slice] init_items;
+    struct ParseGenericAssocNode[_Slice] generic_assocs;
+    struct ParseFieldDecl[_Slice] fields;
+    struct ParseEnumVariant[_Slice] enum_variants;
+    struct ParseSwitchCase[_Slice] switch_cases;
+    uint32_t[_Slice] lifetimes;
+    uint32_t[_Slice] msg_parts;
+    uint32_t[_Slice] scratch_ids;
+    uint32_t[_Slice] typedefs;
+    struct ParseLocalTag[_Slice] local_tags;
+};
+
+struct ParseInput {
+    size_t pos;
+    size_t half_closed;
+    uint32_t recursion_depth;
+    uint32_t recursion_limit;
+    bool preset_exceeded;
+};
+
+struct ParseResult {
+    enum ParseStatus status;
+    enum ParsePoolId grow_pool;
+    enum ParseErrKind err_kind;
+    size_t grow_need;
+    struct ParseSpan err_span;
+    size_t end_pos;
+    size_t end_half_closed;
+    uint32_t types_used;
+    uint32_t exprs_used;
+    uint32_t stmts_used;
+    uint32_t decls_used;
+    uint32_t type_ids_used;
+    uint32_t expr_ids_used;
+    uint32_t stmt_ids_used;
+    uint32_t decl_ids_used;
+    uint32_t params_used;
+    uint32_t init_items_used;
+    uint32_t generic_assocs_used;
+    uint32_t fields_used;
+    uint32_t enum_variants_used;
+    uint32_t switch_cases_used;
+    uint32_t lifetimes_used;
+    uint32_t msg_parts_used;
+    uint32_t typedefs_used;
+    uint32_t local_tags_used;
+    uint32_t final_depth;
+};
+
+/* Internal unexported attribute accumulator and parser context; never
+ * referenced by any exported signature so emit-c --lib omits them from
+ * parse_sc.h. Passed solely by mutable pointer through all recursive parser
+ * functions to keep Fil-C frames slim. */
 struct ParseAttrs {
     uint32_t drop_fn;
     uint32_t drop_ptr_fn;
@@ -521,76 +762,36 @@ struct ParseAttrs {
     struct ParseSpan filc_extern_span;
 };
 
-struct ParsePools {
-    const struct ParseTok[_Slice] toks;
-    const uint32_t[_Slice] typedefs;
-    const struct ParseLocalTag[_Slice] local_tags;
-    struct ParseTypeNode[_Slice] types;
-    struct ParseExprNode[_Slice] exprs;
-    uint32_t[_Slice] type_ids;
-    uint32_t[_Slice] expr_ids;
-    struct ParseParamNode[_Slice] params;
-    struct ParseInitItemNode[_Slice] init_items;
-    struct ParseGenericAssocNode[_Slice] generic_assocs;
-    uint32_t[_Slice] lifetimes;
-    uint32_t[_Slice] msg_parts;
-    uint32_t[_Slice] scratch_ids;
-};
-
-struct ParseInput {
-    size_t pos;
-    size_t half_closed;
-    uint32_t recursion_depth;
-    uint32_t recursion_limit;
-    bool preset_exceeded;
-    bool want_name;
-};
-
-struct ParseResult {
-    enum ParseStatus status;
-    enum ParsePoolId grow_pool;
-    enum ParseErrKind err_kind;
-    size_t grow_need;
-    struct ParseSpan err_span;
-    uint32_t root_id;
-    uint32_t decl_name;
-    size_t end_pos;
-    size_t end_half_closed;
-    uint32_t types_used;
-    uint32_t exprs_used;
-    uint32_t type_ids_used;
-    uint32_t expr_ids_used;
-    uint32_t params_used;
-    uint32_t init_items_used;
-    uint32_t generic_assocs_used;
-    uint32_t lifetimes_used;
-    uint32_t msg_parts_used;
-    uint32_t final_depth;
-};
-
-/* Internal unexported parser context; never referenced by any exported signature
- * so emit-c --lib omits it from parse_sc.h. Passed solely by mutable pointer
- * through all recursive parser functions to keep Fil-C frames slim. */
 struct ParseCtx {
     const struct ParseTok[_Slice] toks;
-    const uint32_t[_Slice] typedefs;
-    const struct ParseLocalTag[_Slice] local_tags;
     struct ParseTypeNode[_Slice] types;
     struct ParseExprNode[_Slice] exprs;
+    struct ParseStmtNode[_Slice] stmts;
+    struct ParseDeclNode[_Slice] decls;
     uint32_t[_Slice] type_ids;
     uint32_t[_Slice] expr_ids;
+    uint32_t[_Slice] stmt_ids;
+    uint32_t[_Slice] decl_ids;
     struct ParseParamNode[_Slice] params;
     struct ParseInitItemNode[_Slice] init_items;
     struct ParseGenericAssocNode[_Slice] generic_assocs;
+    struct ParseFieldDecl[_Slice] fields;
+    struct ParseEnumVariant[_Slice] enum_variants;
+    struct ParseSwitchCase[_Slice] switch_cases;
     uint32_t[_Slice] lifetimes;
     uint32_t[_Slice] msg_parts;
     uint32_t[_Slice] scratch_ids;
+    uint32_t[_Slice] typedefs;
+    struct ParseLocalTag[_Slice] local_tags;
 
     size_t pos;
     size_t half_closed;
     uint32_t recursion_depth;
     uint32_t recursion_limit;
     bool preset_exceeded;
+
+    uint32_t local_tag_scope_head;
+    uint32_t local_tag_block_head;
 
     enum ParseStatus status;
     enum ParsePoolId grow_pool;
@@ -600,14 +801,23 @@ struct ParseCtx {
 
     uint32_t types_used;
     uint32_t exprs_used;
+    uint32_t stmts_used;
+    uint32_t decls_used;
     uint32_t type_ids_used;
     uint32_t expr_ids_used;
+    uint32_t stmt_ids_used;
+    uint32_t decl_ids_used;
     uint32_t params_used;
     uint32_t init_items_used;
     uint32_t generic_assocs_used;
+    uint32_t fields_used;
+    uint32_t enum_variants_used;
+    uint32_t switch_cases_used;
     uint32_t lifetimes_used;
     uint32_t msg_parts_used;
     uint32_t scratch_used;
+    uint32_t typedefs_used;
+    uint32_t local_tags_used;
 };
 
 static bool parse_bytes_eq(const uint8_t[_Slice] a, const uint8_t[_Slice] b) {
@@ -1098,8 +1308,9 @@ struct ParseFormatResult parse_format_local_tag(uint32_t file_id, size_t count, 
 }
 
 /* ========================================================================= */
-/* Stage 15b: Checked Attributes/Lifetimes/Messages, Types/Declarators,      */
-/*            and Expressions/Initializers over flat index-addressed pools.  */
+/* Stage 15b/15c: Checked Attributes/Lifetimes/Messages, Types/Declarators,  */
+/*                Expressions/Initializers, Statements/Blocks/Switches,      */
+/*                Local Tags, Top-Level Decls, and Whole-TU Entry.           */
 /* ========================================================================= */
 
 /* Checked pool accessors (used by host/harness inspection and OOB trap probes). */
@@ -1111,28 +1322,57 @@ struct ParseExprNode parse_expr_node_at(const struct ParseExprNode[_Slice] exprs
     return exprs[(size_t)id];
 }
 
+struct ParseStmtNode parse_stmt_node_at(const struct ParseStmtNode[_Slice] stmts, uint32_t id) {
+    return stmts[(size_t)id];
+}
+
+struct ParseDeclNode parse_decl_node_at(const struct ParseDeclNode[_Slice] decls, uint32_t id) {
+    return decls[(size_t)id];
+}
+
+struct ParseFieldDecl parse_field_decl_at(const struct ParseFieldDecl[_Slice] fields, uint32_t id) {
+    return fields[(size_t)id];
+}
+
+struct ParseEnumVariant parse_enum_variant_at(const struct ParseEnumVariant[_Slice] variants, uint32_t id) {
+    return variants[(size_t)id];
+}
+
+struct ParseSwitchCase parse_switch_case_at(const struct ParseSwitchCase[_Slice] cases, uint32_t id) {
+    return cases[(size_t)id];
+}
+
 /* ---- Context initialization & result packing (non-recursive) ---- */
 
 static void ctx_init(struct ParseCtx *ctx, struct ParsePools *pools, struct ParseInput in) {
     *ctx = (struct ParseCtx){
         .toks = pools->toks,
-        .typedefs = pools->typedefs,
-        .local_tags = pools->local_tags,
         .types = pools->types,
         .exprs = pools->exprs,
+        .stmts = pools->stmts,
+        .decls = pools->decls,
         .type_ids = pools->type_ids,
         .expr_ids = pools->expr_ids,
+        .stmt_ids = pools->stmt_ids,
+        .decl_ids = pools->decl_ids,
         .params = pools->params,
         .init_items = pools->init_items,
         .generic_assocs = pools->generic_assocs,
+        .fields = pools->fields,
+        .enum_variants = pools->enum_variants,
+        .switch_cases = pools->switch_cases,
         .lifetimes = pools->lifetimes,
         .msg_parts = pools->msg_parts,
         .scratch_ids = pools->scratch_ids,
+        .typedefs = pools->typedefs,
+        .local_tags = pools->local_tags,
         .pos = in.pos,
         .half_closed = in.half_closed,
         .recursion_depth = in.recursion_depth,
         .recursion_limit = in.recursion_limit,
         .preset_exceeded = in.preset_exceeded,
+        .local_tag_scope_head = PARSE_NONE,
+        .local_tag_block_head = PARSE_NONE,
         .status = PARSE_OK,
         .grow_pool = PARSE_POOL_NONE,
         .err_kind = PARSE_ERR_NONE,
@@ -1140,26 +1380,33 @@ static void ctx_init(struct ParseCtx *ctx, struct ParsePools *pools, struct Pars
     };
 }
 
-static struct ParseResult ctx_finish(const struct ParseCtx *ctx, uint32_t root_id, uint32_t decl_name) {
+static struct ParseResult ctx_finish(const struct ParseCtx *ctx) {
     return (struct ParseResult){
         .status = ctx->status,
         .grow_pool = ctx->grow_pool,
         .err_kind = ctx->err_kind,
         .grow_need = ctx->grow_need,
         .err_span = ctx->err_span,
-        .root_id = root_id,
-        .decl_name = decl_name,
         .end_pos = ctx->pos,
         .end_half_closed = ctx->half_closed,
         .types_used = ctx->types_used,
         .exprs_used = ctx->exprs_used,
+        .stmts_used = ctx->stmts_used,
+        .decls_used = ctx->decls_used,
         .type_ids_used = ctx->type_ids_used,
         .expr_ids_used = ctx->expr_ids_used,
+        .stmt_ids_used = ctx->stmt_ids_used,
+        .decl_ids_used = ctx->decl_ids_used,
         .params_used = ctx->params_used,
         .init_items_used = ctx->init_items_used,
         .generic_assocs_used = ctx->generic_assocs_used,
+        .fields_used = ctx->fields_used,
+        .enum_variants_used = ctx->enum_variants_used,
+        .switch_cases_used = ctx->switch_cases_used,
         .lifetimes_used = ctx->lifetimes_used,
         .msg_parts_used = ctx->msg_parts_used,
+        .typedefs_used = ctx->typedefs_used,
+        .local_tags_used = ctx->local_tags_used,
         .final_depth = ctx->recursion_depth,
     };
 }
@@ -1293,6 +1540,7 @@ static bool ctx_alloc_type(struct ParseCtx *ctx, uint32_t *out_id) {
     uint32_t id = ctx->types_used;
     ++ctx->types_used;
     ctx->types[(size_t)id] = (struct ParseTypeNode){
+        .local_tag_id = PARSE_NONE,
         .inner = PARSE_NONE,
         .expr_id = PARSE_NONE,
     };
@@ -1312,6 +1560,40 @@ static bool ctx_alloc_expr(struct ParseCtx *ctx, uint32_t *out_id) {
         .rhs = PARSE_NONE,
         .extra = PARSE_NONE,
         .type_id = PARSE_NONE,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_alloc_stmt(struct ParseCtx *ctx, uint32_t *out_id) {
+    if (ctx->stmts_used == PARSE_NONE || (size_t)ctx->stmts_used >= ctx->stmts.len) {
+        ctx_need_grow(ctx, PARSE_POOL_STMTS, (size_t)ctx->stmts_used + 1U);
+        return false;
+    }
+    uint32_t id = ctx->stmts_used;
+    ++ctx->stmts_used;
+    ctx->stmts[(size_t)id] = (struct ParseStmtNode){
+        .type_id = PARSE_NONE,
+        .expr0 = PARSE_NONE,
+        .expr1 = PARSE_NONE,
+        .stmt0 = PARSE_NONE,
+        .stmt1 = PARSE_NONE,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_alloc_decl(struct ParseCtx *ctx, uint32_t *out_id) {
+    if (ctx->decls_used == PARSE_NONE || (size_t)ctx->decls_used >= ctx->decls.len) {
+        ctx_need_grow(ctx, PARSE_POOL_DECLS, (size_t)ctx->decls_used + 1U);
+        return false;
+    }
+    uint32_t id = ctx->decls_used;
+    ++ctx->decls_used;
+    ctx->decls[(size_t)id] = (struct ParseDeclNode){
+        .type_id = PARSE_NONE,
+        .expr_id = PARSE_NONE,
+        .stmt_id = PARSE_NONE,
     };
     *out_id = id;
     return true;
@@ -1373,6 +1655,39 @@ static bool ctx_commit_scratch_to_expr_ids(struct ParseCtx *ctx, uint32_t base,
     return true;
 }
 
+static bool ctx_commit_scratch_to_stmt_ids(struct ParseCtx *ctx, uint32_t base,
+                                           uint32_t *out_start, uint32_t *out_count) {
+    uint32_t count = ctx->scratch_used - base;
+    if (count == 0U) {
+        *out_start = ctx->stmt_ids_used;
+        *out_count = 0U;
+        return true;
+    }
+    size_t used = (size_t)ctx->stmt_ids_used;
+    size_t n = (size_t)count;
+    if (n > ctx->stmt_ids.len || used > ctx->stmt_ids.len - n) {
+        ctx_need_grow(ctx, PARSE_POOL_STMT_IDS, used + n);
+        return false;
+    }
+    for (uint32_t i = 0U; i < count; ++i) {
+        ctx->stmt_ids[used + (size_t)i] = ctx->scratch_ids[(size_t)(base + i)];
+    }
+    *out_start = ctx->stmt_ids_used;
+    *out_count = count;
+    ctx->stmt_ids_used += count;
+    return true;
+}
+
+static bool ctx_push_decl_id(struct ParseCtx *ctx, uint32_t id) {
+    if (ctx->decl_ids_used == PARSE_NONE || (size_t)ctx->decl_ids_used >= ctx->decl_ids.len) {
+        ctx_need_grow(ctx, PARSE_POOL_DECL_IDS, (size_t)ctx->decl_ids_used + 1U);
+        return false;
+    }
+    ctx->decl_ids[(size_t)ctx->decl_ids_used] = id;
+    ++ctx->decl_ids_used;
+    return true;
+}
+
 static bool ctx_push_param(struct ParseCtx *ctx, uint32_t name, uint32_t type_id,
                            struct ParseSpan span, uint32_t *out_id) {
     if (ctx->params_used == PARSE_NONE || (size_t)ctx->params_used >= ctx->params.len) {
@@ -1425,6 +1740,68 @@ static bool ctx_push_generic_assoc(struct ParseCtx *ctx, uint32_t type_id, uint3
     return true;
 }
 
+static bool ctx_push_field(struct ParseCtx *ctx, uint32_t name, uint32_t type_id,
+                           struct ParseSpan span, bool is_union_variant,
+                           uint32_t when_variant, uint32_t counted_by,
+                           uint32_t sized_by, uint32_t bit_width_expr) {
+    if (ctx->fields_used == PARSE_NONE || (size_t)ctx->fields_used >= ctx->fields.len) {
+        ctx_need_grow(ctx, PARSE_POOL_FIELDS, (size_t)ctx->fields_used + 1U);
+        return false;
+    }
+    uint32_t id = ctx->fields_used;
+    ++ctx->fields_used;
+    ctx->fields[(size_t)id] = (struct ParseFieldDecl){
+        .name = name,
+        .type_id = type_id,
+        .span = span,
+        .is_union_variant = is_union_variant,
+        .when_variant = when_variant,
+        .counted_by = counted_by,
+        .sized_by = sized_by,
+        .bit_width_expr = bit_width_expr,
+    };
+    return true;
+}
+
+static bool ctx_push_enum_variant(struct ParseCtx *ctx, uint32_t name, int64_t value,
+                                  struct ParseSpan span) {
+    if (ctx->enum_variants_used == PARSE_NONE ||
+        (size_t)ctx->enum_variants_used >= ctx->enum_variants.len) {
+        ctx_need_grow(ctx, PARSE_POOL_ENUM_VARIANTS, (size_t)ctx->enum_variants_used + 1U);
+        return false;
+    }
+    uint32_t id = ctx->enum_variants_used;
+    ++ctx->enum_variants_used;
+    ctx->enum_variants[(size_t)id] = (struct ParseEnumVariant){
+        .name = name,
+        .value = value,
+        .span = span,
+    };
+    return true;
+}
+
+static bool ctx_push_switch_case(struct ParseCtx *ctx, bool is_default, bool fallthrough,
+                                 uint32_t label_expr, uint32_t stmt_start, uint32_t stmt_count,
+                                 struct ParseSpan span, uint32_t *out_id) {
+    if (ctx->switch_cases_used == PARSE_NONE ||
+        (size_t)ctx->switch_cases_used >= ctx->switch_cases.len) {
+        ctx_need_grow(ctx, PARSE_POOL_SWITCH_CASES, (size_t)ctx->switch_cases_used + 1U);
+        return false;
+    }
+    uint32_t id = ctx->switch_cases_used;
+    ++ctx->switch_cases_used;
+    ctx->switch_cases[(size_t)id] = (struct ParseSwitchCase){
+        .is_default = is_default,
+        .fallthrough = fallthrough,
+        .label_expr = label_expr,
+        .stmt_start = stmt_start,
+        .stmt_count = stmt_count,
+        .span = span,
+    };
+    *out_id = id;
+    return true;
+}
+
 static bool ctx_push_lifetime(struct ParseCtx *ctx, uint32_t sym) {
     if (ctx->lifetimes_used == PARSE_NONE || (size_t)ctx->lifetimes_used >= ctx->lifetimes.len) {
         ctx_need_grow(ctx, PARSE_POOL_LIFETIMES, (size_t)ctx->lifetimes_used + 1U);
@@ -1442,6 +1819,50 @@ static bool ctx_push_msg_part(struct ParseCtx *ctx, uint32_t sym) {
     }
     ctx->msg_parts[(size_t)ctx->msg_parts_used] = sym;
     ++ctx->msg_parts_used;
+    return true;
+}
+
+static bool ctx_typedef_contains(const struct ParseCtx *ctx, uint32_t sym) {
+    for (uint32_t i = 0U; i < ctx->typedefs_used; ++i) {
+        if (ctx->typedefs[(size_t)i] == sym) return true;
+    }
+    return false;
+}
+
+static bool ctx_register_typedef(struct ParseCtx *ctx, uint32_t sym) {
+    if (ctx_typedef_contains(ctx, sym)) return true;
+    if (ctx->typedefs_used == PARSE_NONE || (size_t)ctx->typedefs_used >= ctx->typedefs.len) {
+        ctx_need_grow(ctx, PARSE_POOL_TYPEDEFS, (size_t)ctx->typedefs_used + 1U);
+        return false;
+    }
+    ctx->typedefs[(size_t)ctx->typedefs_used] = sym;
+    ++ctx->typedefs_used;
+    return true;
+}
+
+static uint32_t ctx_find_local_tag(const struct ParseCtx *ctx, uint32_t sym, uint32_t stop) {
+    uint32_t cur = ctx->local_tag_scope_head;
+    while (cur != stop && cur != PARSE_NONE) {
+        if (ctx->local_tags[(size_t)cur].name == sym) return cur;
+        cur = ctx->local_tags[(size_t)cur].prev_in_scope;
+    }
+    return PARSE_NONE;
+}
+
+static bool ctx_push_local_tag(struct ParseCtx *ctx, uint32_t sym, struct ParseSpan span, bool is_union) {
+    if (ctx->local_tags_used == PARSE_NONE || (size_t)ctx->local_tags_used >= ctx->local_tags.len) {
+        ctx_need_grow(ctx, PARSE_POOL_LOCAL_TAGS, (size_t)ctx->local_tags_used + 1U);
+        return false;
+    }
+    uint32_t id = ctx->local_tags_used;
+    ++ctx->local_tags_used;
+    ctx->local_tags[(size_t)id] = (struct ParseLocalTag){
+        .name = sym,
+        .prev_in_scope = ctx->local_tag_scope_head,
+        .span = span,
+        .is_union = is_union,
+    };
+    ctx->local_tag_scope_head = id;
     return true;
 }
 
@@ -1471,26 +1892,40 @@ bool parse_starts_type_at(const struct ParseTok[_Slice] toks, size_t pos,
 }
 
 static bool ctx_starts_type(const struct ParseCtx *ctx) {
-    return parse_starts_type_at(ctx->toks, ctx->pos, ctx->typedefs, ctx->typedefs.len);
+    if (ctx->toks.len == 0U) return false;
+    size_t idx = parse_peek_idx(ctx->toks.len, ctx->pos);
+    enum ParseTokKind k = ctx->toks[idx].kind;
+    if (parse_starts_type_tok(k)) return true;
+    if (k == PARSE_TOK_IDENT) {
+        if (ctx->toks[idx].is_builtin_type || ctx->toks[idx].is_builtin_typedef) return true;
+        return ctx_typedef_contains(ctx, ctx->toks[idx].sym);
+    }
+    return false;
 }
 
 /* ---- Domain 1: Messages, Attributes, Lifetimes ---- */
 
-static bool ctx_parse_message(struct ParseCtx *ctx, enum ParseErrKind err) {
+static bool ctx_parse_message(struct ParseCtx *ctx, enum ParseErrKind err,
+                              uint32_t *out_start, uint32_t *out_count) {
+    uint32_t start = ctx->msg_parts_used;
     do {
         if (ctx_starts_string(ctx)) (void)ctx_match(ctx, PARSE_TOK_IDENT);
         uint32_t part = ctx_peek_sym(ctx);
         if (!ctx_expect(ctx, PARSE_TOK_STR_LIT, err)) return false;
         if (!ctx_push_msg_part(ctx, part)) return false;
     } while (ctx_starts_string(ctx));
+    *out_start = start;
+    *out_count = ctx->msg_parts_used - start;
     return true;
 }
 
 struct ParseResult parse_message_parts(struct ParsePools *pools, struct ParseInput in) {
     struct ParseCtx ctx = {};
     ctx_init(&ctx, pools, in);
-    (void)ctx_parse_message(&ctx, PARSE_ERR_MSG_STRING);
-    return ctx_finish(&ctx, PARSE_NONE, 0U);
+    uint32_t mstart = 0U;
+    uint32_t mcount = 0U;
+    (void)ctx_parse_message(&ctx, PARSE_ERR_MSG_STRING, &mstart, &mcount);
+    return ctx_finish(&ctx);
 }
 
 static bool ctx_parse_attributes(struct ParseCtx *ctx, struct ParseAttrs *out, bool record_out) {
@@ -1613,7 +2048,9 @@ static bool ctx_parse_attributes(struct ParseCtx *ctx, struct ParseAttrs *out, b
                 if (arguments == PARSE_ATTR_MESSAGE) {
                     (void)ctx_advance_idx(ctx);
                     (void)ctx_advance_idx(ctx); /* ( */
-                    if (!ctx_parse_message(ctx, PARSE_ERR_ATTR_MSG_STRING)) return false;
+                    uint32_t mstart = 0U;
+                    uint32_t mcount = 0U;
+                    if (!ctx_parse_message(ctx, PARSE_ERR_ATTR_MSG_STRING, &mstart, &mcount)) return false;
                     if (!ctx_expect(ctx, PARSE_TOK_RPAREN, PARSE_ERR_ATTR_MSG_RPAREN)) return false;
                     continue;
                 }
@@ -1631,65 +2068,34 @@ static bool ctx_parse_attributes(struct ParseCtx *ctx, struct ParseAttrs *out, b
     return true;
 }
 
-struct ParseResult parse_attributes_into(struct ParsePools *pools, struct ParseInput in,
-                                         struct ParseAttrs *attrs, bool record_attrs) {
-    struct ParseCtx ctx = {};
-    ctx_init(&ctx, pools, in);
-    struct ParseAttrs acc = record_attrs ? *attrs : (struct ParseAttrs){};
-    if (ctx_parse_attributes(&ctx, &acc, record_attrs) && record_attrs) {
-        *attrs = acc;
-    }
-    return ctx_finish(&ctx, PARSE_NONE, 0U);
-}
-
-struct ParseResult parse_validate_attrs(const struct ParseAttrs *attrs, struct ParseSpan next_span,
-                                        bool allow_packed, bool allow_cell, bool allow_guarded_by,
-                                        bool allow_requires_lock, bool allow_filc_extern) {
-    struct ParseResult ok = { .status = PARSE_OK, .root_id = PARSE_NONE };
+static bool ctx_validate_attrs(struct ParseCtx *ctx, const struct ParseAttrs *attrs,
+                               struct ParseSpan next_span, bool allow_packed,
+                               bool allow_cell, bool allow_guarded_by,
+                               bool allow_requires_lock, bool allow_filc_extern) {
     if (!allow_packed && attrs->is_packed) {
-        return (struct ParseResult){
-            .status = PARSE_ERROR,
-            .err_kind = PARSE_ERR_ATTR_MISPLACED_PACKED,
-            .err_span = next_span,
-            .root_id = PARSE_NONE,
-        };
+        ctx_set_error(ctx, PARSE_ERR_ATTR_MISPLACED_PACKED, next_span);
+        return false;
     }
     enum ParseMisplacedAttr bad = parse_check_misplaced_attrs(
         attrs->is_cell, attrs->guarded_by != 0U, attrs->requires_lock_count, attrs->is_filc_extern,
         allow_cell, allow_guarded_by, allow_requires_lock, allow_filc_extern);
     switch (bad) {
         case PARSE_ATTR_OK:
-            return ok;
+            return true;
         case PARSE_ATTR_BAD_CELL:
-            return (struct ParseResult){
-                .status = PARSE_ERROR,
-                .err_kind = PARSE_ERR_ATTR_MISPLACED_CELL,
-                .err_span = attrs->cell_span,
-                .root_id = PARSE_NONE,
-            };
+            ctx_set_error(ctx, PARSE_ERR_ATTR_MISPLACED_CELL, attrs->cell_span);
+            return false;
         case PARSE_ATTR_BAD_GUARDED_BY:
-            return (struct ParseResult){
-                .status = PARSE_ERROR,
-                .err_kind = PARSE_ERR_ATTR_MISPLACED_GUARDED_BY,
-                .err_span = attrs->guarded_by_span,
-                .root_id = PARSE_NONE,
-            };
+            ctx_set_error(ctx, PARSE_ERR_ATTR_MISPLACED_GUARDED_BY, attrs->guarded_by_span);
+            return false;
         case PARSE_ATTR_BAD_REQUIRES_LOCK:
-            return (struct ParseResult){
-                .status = PARSE_ERROR,
-                .err_kind = PARSE_ERR_ATTR_MISPLACED_REQUIRES_LOCK,
-                .err_span = attrs->requires_lock_span,
-                .root_id = PARSE_NONE,
-            };
+            ctx_set_error(ctx, PARSE_ERR_ATTR_MISPLACED_REQUIRES_LOCK, attrs->requires_lock_span);
+            return false;
         case PARSE_ATTR_BAD_FILC_EXTERN:
-            return (struct ParseResult){
-                .status = PARSE_ERROR,
-                .err_kind = PARSE_ERR_ATTR_MISPLACED_FILC_EXTERN,
-                .err_span = attrs->filc_extern_span,
-                .root_id = PARSE_NONE,
-            };
+            ctx_set_error(ctx, PARSE_ERR_ATTR_MISPLACED_FILC_EXTERN, attrs->filc_extern_span);
+            return false;
     }
-    return ok;
+    return true;
 }
 
 static bool ctx_parse_lifetime_params(struct ParseCtx *ctx, bool record_lifetimes) {
@@ -1715,14 +2121,6 @@ static bool ctx_parse_lifetime_params(struct ParseCtx *ctx, bool record_lifetime
         if (!ctx_match(ctx, PARSE_TOK_COMMA)) break;
     }
     return ctx_expect(ctx, PARSE_TOK_GT, PARSE_ERR_LIFETIME_GT);
-}
-
-struct ParseResult parse_lifetime_params_into(struct ParsePools *pools, struct ParseInput in,
-                                              bool record_lifetimes) {
-    struct ParseCtx ctx = {};
-    ctx_init(&ctx, pools, in);
-    (void)ctx_parse_lifetime_params(&ctx, record_lifetimes);
-    return ctx_finish(&ctx, PARSE_NONE, 0U);
 }
 
 /* ---- Leaf pool & token helpers (non-recursive so slice temporaries NEVER inflate recursive -O0 frames) ---- */
@@ -1769,6 +2167,7 @@ static bool ctx_make_type_typeof(struct ParseCtx *ctx, struct ParseSpan sp, bool
         .is_volatile = is_volatile,
         .is_restrict = is_restrict,
         .flag0 = unqual,
+        .local_tag_id = PARSE_NONE,
         .inner = child_ty,
         .expr_id = child_expr,
     };
@@ -1789,6 +2188,7 @@ static bool ctx_make_type_func_ptr(struct ParseCtx *ctx, uint32_t ret_ty, struct
         .is_volatile = fp_volatile,
         .is_nullable = fp_nullable,
         .is_noescape = fp_noescape,
+        .local_tag_id = PARSE_NONE,
         .inner = ret_ty,
         .expr_id = PARSE_NONE,
         .list_start = list_start,
@@ -1811,6 +2211,7 @@ static bool ctx_make_type_trailing_slice(struct ParseCtx *ctx, uint32_t target_i
         .is_const = c,
         .is_volatile = v,
         .is_owned = is_owned,
+        .local_tag_id = PARSE_NONE,
         .inner = target_id,
         .expr_id = PARSE_NONE,
     };
@@ -1828,6 +2229,7 @@ static bool ctx_make_type_trailing_array(struct ParseCtx *ctx, uint32_t target_i
         .kind = PARSE_TY_ARRAY,
         .span = sp,
         .is_const = c,
+        .local_tag_id = PARSE_NONE,
         .inner = target_id,
         .expr_id = len_expr,
     };
@@ -1863,6 +2265,7 @@ static bool ctx_parse_prefix_slice_and_ptrs(struct ParseCtx *ctx, uint32_t *io_t
             .is_const = c,
             .is_volatile = v,
             .is_owned = owned,
+            .local_tag_id = PARSE_NONE,
             .inner = ty,
             .expr_id = PARSE_NONE,
         };
@@ -1906,6 +2309,7 @@ static bool ctx_parse_prefix_slice_and_ptrs(struct ParseCtx *ctx, uint32_t *io_t
             .is_noescape = noescape,
             .is_static_lt = static_lt,
             .lifetime = lt,
+            .local_tag_id = PARSE_NONE,
             .inner = ty,
             .expr_id = PARSE_NONE,
         };
@@ -2221,18 +2625,6 @@ static bool ctx_parse_type_with_declarator(struct ParseCtx *ctx, uint32_t *out_i
 
 /* ---- Domain 2: Types & Declarators ---- */
 
-static bool ctx_lookup_local_tag(const struct ParseCtx *ctx, uint32_t sym,
-                                 uint32_t *out_decl_name, bool *out_is_union) {
-    for (size_t i = 0U; i < ctx->local_tags.len; ++i) {
-        if (ctx->local_tags[i].name == sym) {
-            *out_decl_name = ctx->local_tags[i].decl_name;
-            *out_is_union = ctx->local_tags[i].is_union;
-            return true;
-        }
-    }
-    return false;
-}
-
 /* Non-recursive leaf for all non-typeof base types; returns 0=error, 1=done,
  * 2=saw typeof/typeof_unqual (with qualifiers and span populated for caller). */
 static uint8_t ctx_parse_base_type_leaf(struct ParseCtx *ctx, uint32_t *out_id,
@@ -2261,6 +2653,7 @@ static uint8_t ctx_parse_base_type_leaf(struct ParseCtx *ctx, uint32_t *out_id,
                 .is_volatile = is_volatile,
                 .is_restrict = is_restrict,
                 .is_constexpr = is_constexpr,
+                .local_tag_id = PARSE_NONE,
                 .inner = PARSE_NONE,
                 .expr_id = PARSE_NONE,
             };
@@ -2300,6 +2693,7 @@ static uint8_t ctx_parse_base_type_leaf(struct ParseCtx *ctx, uint32_t *out_id,
                 .is_restrict = is_restrict,
                 .bitint_bits = (uint32_t)width_val,
                 .flag0 = pflags.saw_unsigned,
+                .local_tag_id = PARSE_NONE,
                 .inner = PARSE_NONE,
                 .expr_id = PARSE_NONE,
             };
@@ -2360,20 +2754,22 @@ static uint8_t ctx_parse_base_type_leaf(struct ParseCtx *ctx, uint32_t *out_id,
             bool is_struct_tag = (tk == PARSE_TOK_KW_STRUCT);
             bool is_union_tag = (tk == PARSE_TOK_KW_UNION);
             bool is_enum_tag = (tk == PARSE_TOK_KW_ENUM);
-            uint32_t local_decl = 0U;
-            bool local_is_union = false;
-            if (ctx_lookup_local_tag(ctx, tag_sym, &local_decl, &local_is_union)) {
-                if (is_enum_tag || local_is_union != is_union_tag) {
+            bool is_local_tag = false;
+            uint32_t local_tag_id = ctx_find_local_tag(ctx, tag_sym, PARSE_NONE);
+            if (local_tag_id != PARSE_NONE) {
+                if (is_enum_tag || ctx->local_tags[(size_t)local_tag_id].is_union != is_union_tag) {
                     ctx_set_error(ctx, PARSE_ERR_TAG_KIND_CONFLICT, tag_span);
                     return 0U;
                 }
-                tag_sym = local_decl;
+                is_local_tag = true;
             }
             if (!ctx_alloc_type(ctx, &named)) return 0U;
             ctx->types[(size_t)named] = (struct ParseTypeNode){
                 .kind = PARSE_TY_NAMED,
                 .span = parse_span_merge(start, tag_span),
                 .sym = tag_sym,
+                .is_local_tag = is_local_tag,
+                .local_tag_id = local_tag_id,
                 .flag0 = is_struct_tag,
                 .flag1 = is_union_tag,
                 .flag2 = is_enum_tag,
@@ -2397,19 +2793,20 @@ static uint8_t ctx_parse_base_type_leaf(struct ParseCtx *ctx, uint32_t *out_id,
                     .kind = PARSE_TY_PRIM,
                     .span = parse_span_merge(start, t.span),
                     .prim = t.builtin_prim,
+                    .local_tag_id = PARSE_NONE,
                     .inner = PARSE_NONE,
                     .expr_id = PARSE_NONE,
                 };
                 break;
             }
-            if (t.is_builtin_typedef ||
-                parse_typedef_list_contains(ctx->typedefs, ctx->typedefs.len, t.sym)) {
+            if (t.is_builtin_typedef || ctx_typedef_contains(ctx, t.sym)) {
                 (void)ctx_advance_idx(ctx);
                 if (!ctx_alloc_type(ctx, &named)) return 0U;
                 ctx->types[(size_t)named] = (struct ParseTypeNode){
                     .kind = PARSE_TY_NAMED,
                     .span = parse_span_merge(start, t.span),
                     .sym = t.sym,
+                    .local_tag_id = PARSE_NONE,
                     .inner = PARSE_NONE,
                     .expr_id = PARSE_NONE,
                 };
@@ -2455,6 +2852,7 @@ static uint8_t ctx_parse_base_type_leaf(struct ParseCtx *ctx, uint32_t *out_id,
         .is_volatile = is_volatile,
         .is_restrict = is_restrict,
         .prim = resolved.prim,
+        .local_tag_id = PARSE_NONE,
         .inner = PARSE_NONE,
         .expr_id = PARSE_NONE,
     };
@@ -2607,23 +3005,6 @@ static bool ctx_parse_type_with_declarator(struct ParseCtx *ctx, uint32_t *out_i
     *out_id = ty;
     ctx_recursion_leave(ctx);
     return true;
-}
-
-struct ParseResult parse_base_type_into(struct ParsePools *pools, struct ParseInput in) {
-    struct ParseCtx ctx = {};
-    ctx_init(&ctx, pools, in);
-    uint32_t root = PARSE_NONE;
-    (void)ctx_parse_base_type(&ctx, &root);
-    return ctx_finish(&ctx, root, 0U);
-}
-
-struct ParseResult parse_type_with_declarator_into(struct ParsePools *pools, struct ParseInput in) {
-    struct ParseCtx ctx = {};
-    ctx_init(&ctx, pools, in);
-    uint32_t root = PARSE_NONE;
-    uint32_t decl_name = 0U;
-    (void)ctx_parse_type_with_declarator(&ctx, &root, &decl_name, in.want_name);
-    return ctx_finish(&ctx, root, decl_name);
 }
 
 /* ---- Domain 3: Expressions & Initializers (slim single-pointer recursive frames) ---- */
@@ -3050,10 +3431,1147 @@ static bool ctx_parse_assign(struct ParseCtx *ctx, uint32_t *out_id) {
     return true;
 }
 
-struct ParseResult parse_assign_into(struct ParsePools *pools, struct ParseInput in) {
+/* ========================================================================= */
+/* Domain 4: Statements, Blocks, Switches & Nested Local-Tag Scoping         */
+/* ========================================================================= */
+
+/* Non-recursive leaf helpers for statement construction and token inspection
+ * (keep ParseStmtNode, ParseAttrs, and ParseTok off recursive stack frames). */
+
+static struct ParseSpan ctx_stmt_span(const struct ParseCtx *ctx, uint32_t id) {
+    return ctx->stmts[(size_t)id].span;
+}
+
+static bool ctx_type_is_const(const struct ParseCtx *ctx, uint32_t ty_id) {
+    return ctx->types[(size_t)ty_id].is_const;
+}
+
+static bool ctx_is_local_record_fwd(const struct ParseCtx *ctx) {
+    return parse_is_local_record_fwd(ctx_peek_kind(ctx), ctx_peek_at_kind(ctx, 1U), ctx_peek_at_kind(ctx, 2U));
+}
+
+static bool ctx_is_fallthrough_attr(const struct ParseCtx *ctx) {
+    if (ctx_peek_kind(ctx) != PARSE_TOK_LBRACKET2) return false;
+    size_t i1 = parse_peek_at_idx(ctx->toks.len, ctx->pos, 1U);
+    return ctx->toks[i1].kind == PARSE_TOK_IDENT &&
+           ctx->toks[i1].special_ident == PARSE_IDENT_FALLTHROUGH &&
+           ctx_peek_at_kind(ctx, 2U) == PARSE_TOK_RBRACKET2;
+}
+
+static uint32_t ctx_tok_sym(const struct ParseCtx *ctx, size_t idx) {
+    if (ctx->toks.len == 0U) return 0U;
+    return ctx->toks[idx].sym;
+}
+
+static enum ParseSpecialIdent ctx_tok_special_ident(const struct ParseCtx *ctx, size_t idx) {
+    if (ctx->toks.len == 0U) return PARSE_IDENT_NONE;
+    return ctx->toks[idx].special_ident;
+}
+
+static bool ctx_parse_stmt_attrs(struct ParseCtx *ctx) {
+    if (ctx_peek_kind(ctx) != PARSE_TOK_LBRACKET2) return true;
+    struct ParseAttrs sattrs = {};
+    if (!ctx_parse_attributes(ctx, &sattrs, true)) return false;
+    return ctx_validate_attrs(ctx, &sattrs, ctx_peek_span(ctx), false, false, false, false, false);
+}
+
+static bool ctx_make_stmt_block(struct ParseCtx *ctx, uint32_t list_start, uint32_t list_count,
+                                struct ParseSpan a, struct ParseSpan b, uint32_t *out_id) {
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_stmt(ctx, &id)) return false;
+    ctx->stmts[(size_t)id] = (struct ParseStmtNode){
+        .kind = PARSE_STMT_BLOCK,
+        .span = parse_span_merge(a, b),
+        .type_id = PARSE_NONE,
+        .expr0 = PARSE_NONE,
+        .expr1 = PARSE_NONE,
+        .stmt0 = PARSE_NONE,
+        .stmt1 = PARSE_NONE,
+        .list_start = list_start,
+        .list_count = list_count,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_make_stmt_var(struct ParseCtx *ctx, uint32_t name, uint32_t ty, uint32_t init,
+                              bool is_static, struct ParseSpan a, struct ParseSpan b, uint32_t *out_id) {
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_stmt(ctx, &id)) return false;
+    bool is_const = ctx_type_is_const(ctx, ty);
+    ctx->stmts[(size_t)id] = (struct ParseStmtNode){
+        .kind = PARSE_STMT_VAR,
+        .flag0 = is_const,
+        .flag1 = is_static,
+        .span = parse_span_merge(a, b),
+        .sym = name,
+        .type_id = ty,
+        .expr0 = init,
+        .expr1 = PARSE_NONE,
+        .stmt0 = PARSE_NONE,
+        .stmt1 = PARSE_NONE,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_make_stmt_expr(struct ParseCtx *ctx, uint32_t expr, struct ParseSpan a,
+                               struct ParseSpan b, uint32_t *out_id) {
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_stmt(ctx, &id)) return false;
+    ctx->stmts[(size_t)id] = (struct ParseStmtNode){
+        .kind = PARSE_STMT_EXPR,
+        .span = parse_span_merge(a, b),
+        .type_id = PARSE_NONE,
+        .expr0 = expr,
+        .expr1 = PARSE_NONE,
+        .stmt0 = PARSE_NONE,
+        .stmt1 = PARSE_NONE,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_make_stmt_if(struct ParseCtx *ctx, uint32_t cond, uint32_t then_br, uint32_t else_br,
+                             struct ParseSpan start, uint32_t *out_id) {
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_stmt(ctx, &id)) return false;
+    struct ParseSpan end_sp = else_br != PARSE_NONE ? ctx_stmt_span(ctx, else_br) : ctx_stmt_span(ctx, then_br);
+    ctx->stmts[(size_t)id] = (struct ParseStmtNode){
+        .kind = PARSE_STMT_IF,
+        .span = parse_span_merge(start, end_sp),
+        .type_id = PARSE_NONE,
+        .expr0 = cond,
+        .expr1 = PARSE_NONE,
+        .stmt0 = then_br,
+        .stmt1 = else_br,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_make_stmt_loop(struct ParseCtx *ctx, enum ParseStmtKind kind, uint32_t cond, uint32_t body,
+                               struct ParseSpan start, struct ParseSpan end_sp, uint32_t *out_id) {
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_stmt(ctx, &id)) return false;
+    ctx->stmts[(size_t)id] = (struct ParseStmtNode){
+        .kind = kind,
+        .span = parse_span_merge(start, end_sp),
+        .type_id = PARSE_NONE,
+        .expr0 = cond,
+        .expr1 = PARSE_NONE,
+        .stmt0 = body,
+        .stmt1 = PARSE_NONE,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_make_stmt_for(struct ParseCtx *ctx, uint32_t init, uint32_t cond, uint32_t step,
+                              uint32_t body, struct ParseSpan start, uint32_t *out_id) {
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_stmt(ctx, &id)) return false;
+    struct ParseSpan end_sp = ctx_stmt_span(ctx, body);
+    ctx->stmts[(size_t)id] = (struct ParseStmtNode){
+        .kind = PARSE_STMT_FOR,
+        .span = parse_span_merge(start, end_sp),
+        .type_id = PARSE_NONE,
+        .expr0 = cond,
+        .expr1 = step,
+        .stmt0 = init,
+        .stmt1 = body,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_make_stmt_simple(struct ParseCtx *ctx, enum ParseStmtKind kind, uint32_t sym,
+                                 uint32_t expr0, uint32_t stmt0, struct ParseSpan a,
+                                 struct ParseSpan b, uint32_t *out_id) {
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_stmt(ctx, &id)) return false;
+    ctx->stmts[(size_t)id] = (struct ParseStmtNode){
+        .kind = kind,
+        .span = parse_span_merge(a, b),
+        .sym = sym,
+        .type_id = PARSE_NONE,
+        .expr0 = expr0,
+        .expr1 = PARSE_NONE,
+        .stmt0 = stmt0,
+        .stmt1 = PARSE_NONE,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_make_stmt_switch(struct ParseCtx *ctx, uint32_t cond, uint32_t list_start,
+                                 uint32_t list_count, struct ParseSpan a, struct ParseSpan b,
+                                 uint32_t *out_id) {
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_stmt(ctx, &id)) return false;
+    ctx->stmts[(size_t)id] = (struct ParseStmtNode){
+        .kind = PARSE_STMT_SWITCH,
+        .span = parse_span_merge(a, b),
+        .type_id = PARSE_NONE,
+        .expr0 = cond,
+        .expr1 = PARSE_NONE,
+        .stmt0 = PARSE_NONE,
+        .stmt1 = PARSE_NONE,
+        .list_start = list_start,
+        .list_count = list_count,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_make_stmt_static_assert(struct ParseCtx *ctx, uint32_t cond, uint32_t msg_start,
+                                        uint32_t msg_count, struct ParseSpan a, struct ParseSpan b,
+                                        uint32_t *out_id) {
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_stmt(ctx, &id)) return false;
+    ctx->stmts[(size_t)id] = (struct ParseStmtNode){
+        .kind = PARSE_STMT_STATIC_ASSERT,
+        .span = parse_span_merge(a, b),
+        .type_id = PARSE_NONE,
+        .expr0 = cond,
+        .expr1 = PARSE_NONE,
+        .stmt0 = PARSE_NONE,
+        .stmt1 = PARSE_NONE,
+        .list_start = msg_start,
+        .list_count = msg_count,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_parse_local_tag_fwd(struct ParseCtx *ctx, uint32_t *out_id) {
+    struct ParseSpan kind_span = ctx_peek_span(ctx);
+    bool is_union = (ctx_peek_kind(ctx) == PARSE_TOK_KW_UNION);
+    (void)ctx_advance_idx(ctx); /* struct/union */
+    struct ParseSpan name_span = ctx_peek_span(ctx);
+    uint32_t name_sym = ctx_advance_sym(ctx);
+    struct ParseSpan semi_span = ctx_peek_span(ctx);
+    (void)ctx_advance_idx(ctx); /* ; */
+
+    uint32_t prior = ctx_find_local_tag(ctx, name_sym, ctx->local_tag_block_head);
+    if (prior != PARSE_NONE && ctx->local_tags[(size_t)prior].is_union != is_union) {
+        ctx_set_error(ctx, PARSE_ERR_LOCAL_TAG_CONFLICT, name_span);
+        return false;
+    }
+    if (prior == PARSE_NONE) {
+        if (!ctx_push_local_tag(ctx, name_sym, name_span, is_union)) return false;
+    }
+    return ctx_make_stmt_block(ctx, 0U, 0U, kind_span, semi_span, out_id);
+}
+
+static bool ctx_parse_static_assert(struct ParseCtx *ctx, uint32_t *out_cond,
+                                    uint32_t *out_msg_start, uint32_t *out_msg_count,
+                                    struct ParseSpan *out_end) {
+    *out_msg_start = 0U;
+    *out_msg_count = 0U;
+    if (!ctx_expect(ctx, PARSE_TOK_LPAREN, PARSE_ERR_SA_LPAREN)) return false;
+    if (!ctx_parse_assign(ctx, out_cond)) return false;
+    if (ctx_match(ctx, PARSE_TOK_COMMA)) {
+        if (!ctx_parse_message(ctx, PARSE_ERR_SA_MSG_STRING, out_msg_start, out_msg_count)) return false;
+    }
+    if (!ctx_expect(ctx, PARSE_TOK_RPAREN, PARSE_ERR_SA_RPAREN)) return false;
+    *out_end = ctx_peek_span(ctx);
+    return ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_SA_SEMI);
+}
+
+static bool ctx_parse_var_decl(struct ParseCtx *ctx, bool require_semi, uint32_t *out_id) {
+    struct ParseSpan start = ctx_peek_span(ctx);
+    bool is_static = ctx_match(ctx, PARSE_TOK_KW_STATIC);
+    uint32_t ty = PARSE_NONE;
+    uint32_t name = 0U;
+    if (!ctx_parse_type_with_declarator(ctx, &ty, &name, true)) return false;
+    if (name == 0U) {
+        ctx_set_error(ctx, PARSE_ERR_VAR_NAME, ctx_peek_span(ctx));
+        return false;
+    }
+    uint32_t init = PARSE_NONE;
+    if (ctx_match(ctx, PARSE_TOK_EQ)) {
+        if (!ctx_parse_assign(ctx, &init)) return false;
+    }
+    struct ParseSpan end_span = ctx_peek_span(ctx);
+    if (require_semi && !ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_VAR_SEMI)) return false;
+    return ctx_make_stmt_var(ctx, name, ty, init, is_static, start, end_span, out_id);
+}
+
+static bool ctx_parse_stmt(struct ParseCtx *ctx, uint32_t *out_id);
+
+static bool ctx_parse_block(struct ParseCtx *ctx, uint32_t *out_id) {
+    struct ParseSpan lb_span = ctx_peek_span(ctx);
+    if (!ctx_expect(ctx, PARSE_TOK_LBRACE, PARSE_ERR_INIT_LBRACE)) return false;
+
+    uint32_t outer_block = ctx->local_tag_block_head;
+    ctx->local_tag_block_head = ctx->local_tag_scope_head;
+    uint32_t scratch_base = ctx->scratch_used;
+    bool ok = true;
+
+    while (ctx_peek_kind(ctx) != PARSE_TOK_RBRACE && ctx_peek_kind(ctx) != PARSE_TOK_EOF) {
+        size_t before = ctx->pos;
+        uint32_t st = PARSE_NONE;
+        bool item_ok = ctx_is_local_record_fwd(ctx)
+            ? ctx_parse_local_tag_fwd(ctx, &st)
+            : ctx_parse_stmt(ctx, &st);
+        if (!item_ok || ctx->pos <= before) {
+            if (item_ok && ctx->status == PARSE_OK) {
+                ctx_set_error(ctx, PARSE_ERR_NO_PROGRESS, ctx_peek_span(ctx));
+            }
+            ok = false;
+            break;
+        }
+        if (!ctx_push_scratch(ctx, st)) {
+            ok = false;
+            break;
+        }
+    }
+
+    struct ParseSpan rb_span = ctx_peek_span(ctx);
+    ctx->local_tag_scope_head = ctx->local_tag_block_head;
+    ctx->local_tag_block_head = outer_block;
+
+    if (ok) {
+        ok = ctx_expect(ctx, PARSE_TOK_RBRACE, PARSE_ERR_INIT_RBRACE);
+    }
+    uint32_t list_start = 0U;
+    uint32_t list_count = 0U;
+    if (ok) {
+        ok = ctx_commit_scratch_to_stmt_ids(ctx, scratch_base, &list_start, &list_count);
+    }
+    ctx->scratch_used = scratch_base;
+    if (!ok) return false;
+    return ctx_make_stmt_block(ctx, list_start, list_count, lb_span, rb_span, out_id);
+}
+
+static bool ctx_parse_switch(struct ParseCtx *ctx, struct ParseSpan start_span, uint32_t *out_id) {
+    if (!ctx_expect(ctx, PARSE_TOK_LPAREN, PARSE_ERR_SWITCH_LPAREN)) return false;
+    uint32_t cond = PARSE_NONE;
+    if (!ctx_parse_assign(ctx, &cond)) return false;
+    if (!ctx_expect(ctx, PARSE_TOK_RPAREN, PARSE_ERR_SWITCH_RPAREN)) return false;
+    if (!ctx_expect(ctx, PARSE_TOK_LBRACE, PARSE_ERR_SWITCH_LBRACE)) return false;
+
+    uint32_t outer_block = ctx->local_tag_block_head;
+    ctx->local_tag_block_head = ctx->local_tag_scope_head;
+    uint32_t cases_base = ctx->scratch_used;
+    bool ok = true;
+
+    while (ctx_peek_kind(ctx) != PARSE_TOK_RBRACE && ctx_peek_kind(ctx) != PARSE_TOK_EOF) {
+        struct ParseSpan cspan = ctx_peek_span(ctx);
+        bool is_default = false;
+        bool fallthrough = false;
+        uint32_t label = PARSE_NONE;
+
+        if (ctx_match(ctx, PARSE_TOK_KW_CASE)) {
+            if (!ctx_parse_assign(ctx, &label) ||
+                !ctx_expect(ctx, PARSE_TOK_COLON, PARSE_ERR_CASE_COLON)) {
+                ok = false;
+                break;
+            }
+        } else if (ctx_match(ctx, PARSE_TOK_KW_DEFAULT)) {
+            is_default = true;
+            if (!ctx_expect(ctx, PARSE_TOK_COLON, PARSE_ERR_DEFAULT_COLON)) {
+                ok = false;
+                break;
+            }
+        } else {
+            ctx_set_error(ctx, PARSE_ERR_SWITCH_LABEL, ctx_peek_span(ctx));
+            ok = false;
+            break;
+        }
+
+        uint32_t stmts_base = ctx->scratch_used;
+        while (ctx_peek_kind(ctx) != PARSE_TOK_KW_CASE &&
+               ctx_peek_kind(ctx) != PARSE_TOK_KW_DEFAULT &&
+               ctx_peek_kind(ctx) != PARSE_TOK_RBRACE &&
+               ctx_peek_kind(ctx) != PARSE_TOK_EOF) {
+            if (ctx_is_fallthrough_attr(ctx)) {
+                struct ParseSpan marker = ctx_peek_span(ctx);
+                (void)ctx_advance_idx(ctx); /* [[ */
+                (void)ctx_advance_idx(ctx); /* fallthrough */
+                (void)ctx_advance_idx(ctx); /* ]] */
+                if (!ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_FALLTHROUGH_SEMI)) {
+                    ok = false;
+                    break;
+                }
+                enum ParseTokKind next = ctx_peek_kind(ctx);
+                if (next != PARSE_TOK_KW_CASE && next != PARSE_TOK_KW_DEFAULT) {
+                    ctx_set_error(ctx, PARSE_ERR_FALLTHROUGH_PLACE, marker);
+                    ok = false;
+                    break;
+                }
+                fallthrough = true;
+                break;
+            }
+            size_t before = ctx->pos;
+            uint32_t st = PARSE_NONE;
+            bool item_ok = ctx_is_local_record_fwd(ctx)
+                ? ctx_parse_local_tag_fwd(ctx, &st)
+                : ctx_parse_stmt(ctx, &st);
+            if (!item_ok || ctx->pos <= before) {
+                if (item_ok && ctx->status == PARSE_OK) {
+                    ctx_set_error(ctx, PARSE_ERR_NO_PROGRESS, ctx_peek_span(ctx));
+                }
+                ok = false;
+                break;
+            }
+            if (!ctx_push_scratch(ctx, st)) {
+                ok = false;
+                break;
+            }
+        }
+
+        uint32_t stmt_start = 0U;
+        uint32_t stmt_count = 0U;
+        if (ok) {
+            ok = ctx_commit_scratch_to_stmt_ids(ctx, stmts_base, &stmt_start, &stmt_count);
+        }
+        ctx->scratch_used = stmts_base;
+        if (!ok) break;
+
+        uint32_t cid = PARSE_NONE;
+        if (!ctx_push_switch_case(ctx, is_default, fallthrough, label, stmt_start, stmt_count, cspan, &cid) ||
+            !ctx_push_scratch(ctx, cid)) {
+            ok = false;
+            break;
+        }
+    }
+
+    struct ParseSpan rb_span = ctx_peek_span(ctx);
+    ctx->local_tag_scope_head = ctx->local_tag_block_head;
+    ctx->local_tag_block_head = outer_block;
+
+    if (ok) {
+        ok = ctx_expect(ctx, PARSE_TOK_RBRACE, PARSE_ERR_SWITCH_RBRACE);
+    }
+    uint32_t case_start = 0U;
+    uint32_t case_count = 0U;
+    if (ok) {
+        ok = ctx_commit_scratch_to_stmt_ids(ctx, cases_base, &case_start, &case_count);
+    }
+    ctx->scratch_used = cases_base;
+    if (!ok) return false;
+    return ctx_make_stmt_switch(ctx, cond, case_start, case_count, start_span, rb_span, out_id);
+}
+
+static bool ctx_parse_stmt(struct ParseCtx *ctx, uint32_t *out_id) {
+    if (!ctx_recursion_enter(ctx, ctx_peek_span(ctx))) return false;
+
+    bool ok = false;
+    if (ctx_parse_stmt_attrs(ctx)) {
+        enum ParseTokKind tk = ctx_peek_kind(ctx);
+        struct ParseSpan start = ctx_peek_span(ctx);
+
+        if (tk == PARSE_TOK_LBRACE) {
+            ok = ctx_parse_block(ctx, out_id);
+        } else if (tk == PARSE_TOK_KW_STATIC_ASSERT) {
+            (void)ctx_advance_idx(ctx);
+            uint32_t cond = PARSE_NONE;
+            uint32_t mstart = 0U;
+            uint32_t mcount = 0U;
+            struct ParseSpan end_sp = {};
+            ok = ctx_parse_static_assert(ctx, &cond, &mstart, &mcount, &end_sp) &&
+                 ctx_make_stmt_static_assert(ctx, cond, mstart, mcount, start, end_sp, out_id);
+        } else if (tk == PARSE_TOK_KW_ARENA) {
+            (void)ctx_advance_idx(ctx);
+            if (ctx_peek_kind(ctx) != PARSE_TOK_IDENT) {
+                ctx_set_error(ctx, PARSE_ERR_ARENA_NAME, ctx_peek_span(ctx));
+            } else {
+                size_t ai = ctx_advance_idx(ctx);
+                uint32_t aname = ctx_tok_sym(ctx, ai);
+                enum ParseSpecialIdent aop = ctx_tok_special_ident(ctx, ai);
+                if (ctx_peek_kind(ctx) == PARSE_TOK_IDENT &&
+                    (aop == PARSE_IDENT_RESET || aop == PARSE_IDENT_FREE)) {
+                    uint32_t name = ctx_advance_sym(ctx);
+                    struct ParseSpan end_sp = ctx_peek_span(ctx);
+                    enum ParseStmtKind sk = aop == PARSE_IDENT_RESET ? PARSE_STMT_ARENA_RESET : PARSE_STMT_ARENA_FREE;
+                    ok = ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_ARENA_OP_SEMI) &&
+                         ctx_make_stmt_simple(ctx, sk, name, PARSE_NONE, PARSE_NONE, start, end_sp, out_id);
+                } else {
+                    uint32_t body = PARSE_NONE;
+                    ok = ctx_parse_block(ctx, &body) &&
+                         ctx_make_stmt_simple(ctx, PARSE_STMT_ARENA, aname, PARSE_NONE, body,
+                                              start, ctx_stmt_span(ctx, body), out_id);
+                }
+            }
+        } else if (tk == PARSE_TOK_KW_SWITCH) {
+            (void)ctx_advance_idx(ctx);
+            ok = ctx_parse_switch(ctx, start, out_id);
+        } else if (tk == PARSE_TOK_KW_IF) {
+            (void)ctx_advance_idx(ctx);
+            uint32_t cond = PARSE_NONE;
+            uint32_t then_br = PARSE_NONE;
+            uint32_t else_br = PARSE_NONE;
+            if (ctx_expect(ctx, PARSE_TOK_LPAREN, PARSE_ERR_IF_LPAREN) &&
+                ctx_parse_assign(ctx, &cond) &&
+                ctx_expect(ctx, PARSE_TOK_RPAREN, PARSE_ERR_IF_RPAREN) &&
+                ctx_parse_stmt(ctx, &then_br)) {
+                bool else_ok = true;
+                if (ctx_match(ctx, PARSE_TOK_KW_ELSE)) {
+                    else_ok = ctx_parse_stmt(ctx, &else_br);
+                }
+                ok = else_ok && ctx_make_stmt_if(ctx, cond, then_br, else_br, start, out_id);
+            }
+        } else if (tk == PARSE_TOK_KW_DO) {
+            (void)ctx_advance_idx(ctx);
+            uint32_t body = PARSE_NONE;
+            uint32_t cond = PARSE_NONE;
+            if (ctx_parse_stmt(ctx, &body) &&
+                ctx_expect(ctx, PARSE_TOK_KW_WHILE, PARSE_ERR_DO_WHILE_KW) &&
+                ctx_expect(ctx, PARSE_TOK_LPAREN, PARSE_ERR_WHILE_LPAREN) &&
+                ctx_parse_assign(ctx, &cond) &&
+                ctx_expect(ctx, PARSE_TOK_RPAREN, PARSE_ERR_DO_WHILE_RPAREN)) {
+                struct ParseSpan end_sp = ctx_peek_span(ctx);
+                ok = ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_DO_WHILE_SEMI) &&
+                     ctx_make_stmt_loop(ctx, PARSE_STMT_DO_WHILE, cond, body, start, end_sp, out_id);
+            }
+        } else if (tk == PARSE_TOK_KW_WHILE) {
+            (void)ctx_advance_idx(ctx);
+            uint32_t cond = PARSE_NONE;
+            uint32_t body = PARSE_NONE;
+            ok = ctx_expect(ctx, PARSE_TOK_LPAREN, PARSE_ERR_WHILE_LPAREN) &&
+                 ctx_parse_assign(ctx, &cond) &&
+                 ctx_expect(ctx, PARSE_TOK_RPAREN, PARSE_ERR_WHILE_RPAREN) &&
+                 ctx_parse_stmt(ctx, &body) &&
+                 ctx_make_stmt_loop(ctx, PARSE_STMT_WHILE, cond, body, start, ctx_stmt_span(ctx, body), out_id);
+        } else if (tk == PARSE_TOK_KW_FOR) {
+            (void)ctx_advance_idx(ctx);
+            uint32_t init = PARSE_NONE;
+            uint32_t cond = PARSE_NONE;
+            uint32_t step = PARSE_NONE;
+            uint32_t body = PARSE_NONE;
+            if (ctx_expect(ctx, PARSE_TOK_LPAREN, PARSE_ERR_FOR_LPAREN)) {
+                bool init_ok = true;
+                if (ctx_peek_kind(ctx) != PARSE_TOK_SEMI) {
+                    if (ctx_starts_type(ctx)) {
+                        init_ok = ctx_parse_var_decl(ctx, true, &init);
+                    } else {
+                        uint32_t ie = PARSE_NONE;
+                        init_ok = ctx_parse_assign(ctx, &ie) &&
+                                  ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_FOR_INIT_SEMI) &&
+                                  ctx_make_stmt_expr(ctx, ie, ctx_expr_span(ctx, ie), ctx_expr_span(ctx, ie), &init);
+                    }
+                } else {
+                    (void)ctx_advance_idx(ctx);
+                }
+                bool cond_ok = init_ok;
+                if (cond_ok && ctx_peek_kind(ctx) != PARSE_TOK_SEMI) {
+                    cond_ok = ctx_parse_assign(ctx, &cond);
+                }
+                bool step_ok = cond_ok && ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_FOR_COND_SEMI);
+                if (step_ok && ctx_peek_kind(ctx) != PARSE_TOK_RPAREN) {
+                    step_ok = ctx_parse_assign(ctx, &step);
+                }
+                ok = step_ok &&
+                     ctx_expect(ctx, PARSE_TOK_RPAREN, PARSE_ERR_FOR_RPAREN) &&
+                     ctx_parse_stmt(ctx, &body) &&
+                     ctx_make_stmt_for(ctx, init, cond, step, body, start, out_id);
+            }
+        } else if (tk == PARSE_TOK_KW_RETURN) {
+            (void)ctx_advance_idx(ctx);
+            uint32_t val = PARSE_NONE;
+            bool val_ok = true;
+            if (ctx_peek_kind(ctx) != PARSE_TOK_SEMI) {
+                val_ok = ctx_parse_assign(ctx, &val);
+            }
+            if (val_ok) {
+                struct ParseSpan semi_sp = ctx_peek_span(ctx);
+                ok = ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_RETURN_SEMI) &&
+                     ctx_make_stmt_simple(ctx, PARSE_STMT_RETURN, 0U, val, PARSE_NONE, start, semi_sp, out_id);
+            }
+        } else if (tk == PARSE_TOK_KW_BREAK) {
+            (void)ctx_advance_idx(ctx);
+            struct ParseSpan semi_sp = ctx_peek_span(ctx);
+            ok = ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_BREAK_SEMI) &&
+                 ctx_make_stmt_simple(ctx, PARSE_STMT_BREAK, 0U, PARSE_NONE, PARSE_NONE, start, semi_sp, out_id);
+        } else if (tk == PARSE_TOK_KW_CONTINUE) {
+            (void)ctx_advance_idx(ctx);
+            struct ParseSpan semi_sp = ctx_peek_span(ctx);
+            ok = ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_CONTINUE_SEMI) &&
+                 ctx_make_stmt_simple(ctx, PARSE_STMT_CONTINUE, 0U, PARSE_NONE, PARSE_NONE, start, semi_sp, out_id);
+        } else if (tk == PARSE_TOK_KW_GOTO) {
+            (void)ctx_advance_idx(ctx);
+            if (ctx_peek_kind(ctx) != PARSE_TOK_IDENT) {
+                ctx_set_error(ctx, PARSE_ERR_GOTO_LABEL, ctx_peek_span(ctx));
+            } else {
+                struct ParseSpan lbl_sp = ctx_peek_span(ctx);
+                uint32_t lbl = ctx_advance_sym(ctx);
+                ok = ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_GOTO_SEMI) &&
+                     ctx_make_stmt_simple(ctx, PARSE_STMT_GOTO, lbl, PARSE_NONE, PARSE_NONE, start, lbl_sp, out_id);
+            }
+        } else if (tk == PARSE_TOK_KW_DEFER) {
+            (void)ctx_advance_idx(ctx);
+            uint32_t body = PARSE_NONE;
+            ok = ctx_parse_stmt(ctx, &body) &&
+                 ctx_make_stmt_simple(ctx, PARSE_STMT_DEFER, 0U, PARSE_NONE, body,
+                                      start, ctx_stmt_span(ctx, body), out_id);
+        } else if (tk == PARSE_TOK_IDENT && ctx_peek_at_kind(ctx, 1U) == PARSE_TOK_COLON) {
+            uint32_t lbl = ctx_advance_sym(ctx);
+            (void)ctx_advance_idx(ctx); /* : */
+            uint32_t inner = PARSE_NONE;
+            ok = ctx_parse_stmt(ctx, &inner) &&
+                 ctx_make_stmt_simple(ctx, PARSE_STMT_LABEL, lbl, PARSE_NONE, inner,
+                                      start, ctx_stmt_span(ctx, inner), out_id);
+        } else if (tk == PARSE_TOK_KW_STATIC || ctx_starts_type(ctx)) {
+            ok = ctx_parse_var_decl(ctx, true, out_id);
+        } else {
+            uint32_t e = PARSE_NONE;
+            if (ctx_parse_assign(ctx, &e)) {
+                struct ParseSpan semi_sp = ctx_peek_span(ctx);
+                ok = ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_EXPR_SEMI) &&
+                     ctx_make_stmt_expr(ctx, e, ctx_expr_span(ctx, e), semi_sp, out_id);
+            }
+        }
+    }
+
+    ctx_recursion_leave(ctx);
+    return ok;
+}
+
+/* ========================================================================= */
+/* Domain 5: Top-Level Declarations & Whole-TU Checked Entry                 */
+/* ========================================================================= */
+
+static bool ctx_make_decl_record(struct ParseCtx *ctx, uint32_t name, struct ParseSpan a,
+                                 struct ParseSpan b, bool is_union, bool is_forward,
+                                 const struct ParseAttrs *attrs, uint32_t field_start,
+                                 uint32_t field_count, uint32_t lt_start, uint32_t lt_count,
+                                 uint32_t *out_id) {
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_decl(ctx, &id)) return false;
+    ctx->decls[(size_t)id] = (struct ParseDeclNode){
+        .kind = PARSE_DECL_STRUCT,
+        .flag0 = is_union,
+        .flag1 = is_forward,
+        .flag2 = is_forward ? false : attrs->is_cell,
+        .flag3 = is_forward ? false : attrs->is_packed,
+        .span = parse_span_merge(a, b),
+        .name = name,
+        .type_id = PARSE_NONE,
+        .expr_id = PARSE_NONE,
+        .stmt_id = PARSE_NONE,
+        .sym0 = is_forward ? 0U : attrs->tagged_by,
+        .sym1 = is_forward ? 0U : attrs->drop_fn,
+        .sym2 = is_forward ? 0U : attrs->drop_ptr_fn,
+        .list_start = field_start,
+        .list_count = field_count,
+        .lt_start = lt_start,
+        .lt_count = lt_count,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_parse_record_decl(struct ParseCtx *ctx, bool is_union, struct ParseSpan start,
+                                  const struct ParseAttrs *attrs, uint32_t *out_id) {
+    if (ctx_peek_kind(ctx) != PARSE_TOK_IDENT) {
+        ctx_set_error(ctx, PARSE_ERR_RECORD_NAME, ctx_peek_span(ctx));
+        return false;
+    }
+    uint32_t name = ctx_advance_sym(ctx);
+    uint32_t lt_start = ctx->lifetimes_used;
+    if (!ctx_parse_lifetime_params(ctx, true)) return false;
+    uint32_t lt_count = ctx->lifetimes_used - lt_start;
+
+    struct ParseSpan semi_span = ctx_peek_span(ctx);
+    if (ctx_match(ctx, PARSE_TOK_SEMI)) {
+        if (!ctx_validate_attrs(ctx, attrs, (struct ParseSpan){}, true, false, false, false, false)) {
+            return false;
+        }
+        if (!parse_record_fwd_attrs_ok(attrs->is_cell, attrs->is_packed, attrs->tagged_by != 0U,
+                                       attrs->drop_fn != 0U, attrs->drop_ptr_fn != 0U, (size_t)lt_count)) {
+            ctx_set_error(ctx, PARSE_ERR_RECORD_FWD_ATTRS, start);
+            return false;
+        }
+        return ctx_make_decl_record(ctx, name, start, semi_span, is_union, true, attrs, 0U, 0U, 0U, 0U, out_id);
+    }
+    if (!ctx_validate_attrs(ctx, attrs, (struct ParseSpan){}, true, true, false, false, false)) {
+        return false;
+    }
+    if (!ctx_expect(ctx, PARSE_TOK_LBRACE, PARSE_ERR_RECORD_LBRACE)) return false;
+
+    uint32_t field_start = ctx->fields_used;
+    while (ctx_peek_kind(ctx) != PARSE_TOK_RBRACE && ctx_peek_kind(ctx) != PARSE_TOK_EOF) {
+        struct ParseAttrs fattr = {};
+        if (!ctx_parse_attributes(ctx, &fattr, true)) return false;
+        if (!ctx_validate_attrs(ctx, &fattr, ctx_peek_span(ctx), false, false, false, false, false)) return false;
+
+        if (!is_union && ctx_peek_kind(ctx) == PARSE_TOK_KW_UNION &&
+            ctx_peek_at_kind(ctx, 1U) == PARSE_TOK_LBRACE) {
+            (void)ctx_advance_idx(ctx); /* union */
+            (void)ctx_advance_idx(ctx); /* { */
+            while (ctx_peek_kind(ctx) != PARSE_TOK_RBRACE && ctx_peek_kind(ctx) != PARSE_TOK_EOF) {
+                struct ParseAttrs vattr = {};
+                if (!ctx_parse_attributes(ctx, &vattr, true)) return false;
+                if (!ctx_validate_attrs(ctx, &vattr, (struct ParseSpan){}, true, false, false, false, false)) {
+                    return false;
+                }
+                struct ParseSpan vstart = ctx_peek_span(ctx);
+                uint32_t vty = PARSE_NONE;
+                uint32_t vname = 0U;
+                if (!ctx_parse_type_with_declarator(ctx, &vty, &vname, true)) return false;
+                struct ParseSpan vsemi = ctx_peek_span(ctx);
+                if (!ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_UNION_VARIANT_SEMI)) return false;
+                if (!ctx_push_field(ctx, vname, vty, parse_span_merge(vstart, vsemi),
+                                    true, vattr.when_variant, 0U, 0U, PARSE_NONE)) return false;
+            }
+            if (!ctx_expect(ctx, PARSE_TOK_RBRACE, PARSE_ERR_UNION_RBRACE)) return false;
+            if (!ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_UNION_SEMI)) return false;
+            continue;
+        }
+
+        struct ParseSpan fstart = ctx_peek_span(ctx);
+        uint32_t fty = PARSE_NONE;
+        uint32_t fname = 0U;
+        if (!ctx_parse_type_with_declarator(ctx, &fty, &fname, true)) return false;
+        uint32_t bw = PARSE_NONE;
+        if (!is_union && ctx_match(ctx, PARSE_TOK_COLON)) {
+            if (!ctx_parse_assign(ctx, &bw)) return false;
+        }
+        if (fname == 0U && bw == PARSE_NONE) {
+            ctx_set_error(ctx, PARSE_ERR_FIELD_NAME, ctx_peek_span(ctx));
+            return false;
+        }
+        struct ParseSpan fsemi = ctx_peek_span(ctx);
+        if (!ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_STRUCT_FIELD_SEMI)) return false;
+        if (!ctx_push_field(ctx, fname, fty, parse_span_merge(fstart, fsemi),
+                            false, 0U, fattr.counted_by, fattr.sized_by, bw)) return false;
+    }
+
+    struct ParseSpan rb_span = ctx_peek_span(ctx);
+    if (!ctx_expect(ctx, PARSE_TOK_RBRACE, PARSE_ERR_INIT_RBRACE)) return false;
+    if (!ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_STRUCT_SEMI)) return false;
+    uint32_t field_count = ctx->fields_used - field_start;
+    return ctx_make_decl_record(ctx, name, start, rb_span, is_union, false, attrs,
+                                field_start, field_count, lt_start, lt_count, out_id);
+}
+
+static bool ctx_parse_enum_literal(struct ParseCtx *ctx, size_t *out_tok_idx, int64_t *out_val) {
+    bool neg = ctx_match(ctx, PARSE_TOK_MINUS);
+    if (ctx_peek_kind(ctx) != PARSE_TOK_INT_LIT) {
+        ctx_set_error(ctx, PARSE_ERR_ENUM_INT_LIT, ctx_peek_span(ctx));
+        return false;
+    }
+    size_t li = ctx_advance_idx(ctx);
+    struct ParseEnumVal r = parse_enum_literal_val(ctx->toks[li].int_val, neg);
+    if (!r.ok) {
+        ctx_set_error(ctx, PARSE_ERR_ENUM_RANGE, ctx->toks[li].span);
+        return false;
+    }
+    *out_tok_idx = li;
+    *out_val = r.value;
+    return true;
+}
+
+static bool ctx_parse_enum_value(struct ParseCtx *ctx, int64_t *out_val) {
+    bool parens = ctx_match(ctx, PARSE_TOK_LPAREN);
+    size_t li = 0U;
+    if (!ctx_parse_enum_literal(ctx, &li, out_val)) return false;
+    if (!parens) return true;
+    if (ctx_match(ctx, PARSE_TOK_MINUS)) {
+        size_t si = 0U;
+        int64_t amount = 0;
+        if (!ctx_parse_enum_literal(ctx, &si, &amount)) return false;
+        struct ParseEnumVal diff = parse_enum_diff_val(
+            *out_val, ctx->toks[li].int_val, ctx->toks[li].int_long_count, ctx->toks[li].int_is_unsigned,
+            amount, ctx->toks[si].int_val, ctx->toks[si].int_long_count, ctx->toks[si].int_is_unsigned);
+        if (!diff.ok) {
+            ctx_set_error(ctx, PARSE_ERR_ENUM_DIFF_RANGE, ctx->toks[li].span);
+            return false;
+        }
+        *out_val = diff.value;
+    }
+    return ctx_expect(ctx, PARSE_TOK_RPAREN, PARSE_ERR_ENUM_RPAREN);
+}
+
+static bool ctx_parse_enum_decl(struct ParseCtx *ctx, struct ParseSpan start, uint32_t *out_id) {
+    if (ctx_peek_kind(ctx) != PARSE_TOK_IDENT) {
+        ctx_set_error(ctx, PARSE_ERR_ENUM_NAME, ctx_peek_span(ctx));
+        return false;
+    }
+    uint32_t name = ctx_advance_sym(ctx);
+    uint32_t underlying = PARSE_NONE;
+    if (ctx_match(ctx, PARSE_TOK_COLON)) {
+        if (!ctx_parse_base_type(ctx, &underlying)) return false;
+    }
+    if (!ctx_expect(ctx, PARSE_TOK_LBRACE, PARSE_ERR_ENUM_LBRACE)) return false;
+
+    uint32_t var_start = ctx->enum_variants_used;
+    int64_t next_val = 0;
+    bool next_val_overflow = false;
+    while (ctx_peek_kind(ctx) != PARSE_TOK_RBRACE && ctx_peek_kind(ctx) != PARSE_TOK_EOF) {
+        if (ctx_peek_kind(ctx) != PARSE_TOK_IDENT) {
+            ctx_set_error(ctx, PARSE_ERR_ENUM_VARIANT_NAME, ctx_peek_span(ctx));
+            return false;
+        }
+        struct ParseSpan vspan = ctx_peek_span(ctx);
+        uint32_t vsym = ctx_advance_sym(ctx);
+        int64_t val = next_val;
+        if (ctx_match(ctx, PARSE_TOK_EQ)) {
+            if (!ctx_parse_enum_value(ctx, &val)) return false;
+        } else if (next_val_overflow) {
+            ctx_set_error(ctx, PARSE_ERR_ENUM_IMPLICIT_OVERFLOW, vspan);
+            return false;
+        }
+        struct ParseEnumVal step = parse_enum_next_val(val);
+        next_val = step.value;
+        next_val_overflow = !step.ok;
+        if (!ctx_push_enum_variant(ctx, vsym, val, vspan)) return false;
+        if (!ctx_match(ctx, PARSE_TOK_COMMA)) break;
+    }
+
+    struct ParseSpan rb_span = ctx_peek_span(ctx);
+    if (!ctx_expect(ctx, PARSE_TOK_RBRACE, PARSE_ERR_ENUM_RBRACE)) return false;
+    if (!ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_ENUM_SEMI)) return false;
+
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_decl(ctx, &id)) return false;
+    ctx->decls[(size_t)id] = (struct ParseDeclNode){
+        .kind = PARSE_DECL_ENUM,
+        .span = parse_span_merge(start, rb_span),
+        .name = name,
+        .type_id = underlying,
+        .expr_id = PARSE_NONE,
+        .stmt_id = PARSE_NONE,
+        .list_start = var_start,
+        .list_count = ctx->enum_variants_used - var_start,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_parse_typedef_decl(struct ParseCtx *ctx, struct ParseSpan start,
+                                   const struct ParseAttrs *attrs, uint32_t *out_id) {
+    enum ParseTokKind t0 = ctx_peek_kind(ctx);
+    enum ParseTokKind t1 = ctx_peek_at_kind(ctx, 1U);
+    enum ParseTokKind t2 = ctx_peek_at_kind(ctx, 2U);
+    if ((t0 == PARSE_TOK_KW_STRUCT || t0 == PARSE_TOK_KW_UNION) &&
+        (t1 == PARSE_TOK_LBRACE || (t1 == PARSE_TOK_IDENT && t2 == PARSE_TOK_LBRACE))) {
+        if (!ctx_validate_attrs(ctx, attrs, (struct ParseSpan){}, true, true, false, false, false)) {
+            return false;
+        }
+        bool is_union = (ctx_peek_kind(ctx) == PARSE_TOK_KW_UNION);
+        (void)ctx_advance_idx(ctx);
+        uint32_t tag = 0U;
+        if (ctx_peek_kind(ctx) == PARSE_TOK_IDENT) tag = ctx_advance_sym(ctx);
+        if (ctx_match(ctx, PARSE_TOK_LBRACE)) {
+            uint32_t field_start = ctx->fields_used;
+            while (ctx_peek_kind(ctx) != PARSE_TOK_RBRACE && ctx_peek_kind(ctx) != PARSE_TOK_EOF) {
+                struct ParseAttrs fattr = {};
+                if (!ctx_parse_attributes(ctx, &fattr, true)) return false;
+                if (!ctx_validate_attrs(ctx, &fattr, ctx_peek_span(ctx), false, false, false, false, false)) {
+                    return false;
+                }
+                struct ParseSpan fstart = ctx_peek_span(ctx);
+                uint32_t fty = PARSE_NONE;
+                uint32_t fname = 0U;
+                if (!ctx_parse_type_with_declarator(ctx, &fty, &fname, true)) return false;
+                uint32_t bw = PARSE_NONE;
+                if (!is_union && ctx_match(ctx, PARSE_TOK_COLON)) {
+                    if (!ctx_parse_assign(ctx, &bw)) return false;
+                }
+                if (!ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_TYPEDEF_FIELD_SEMI)) return false;
+                if (!ctx_push_field(ctx, fname, fty, fstart, false, 0U, 0U, 0U, bw)) return false;
+            }
+            if (!ctx_expect(ctx, PARSE_TOK_RBRACE, PARSE_ERR_INIT_RBRACE)) return false;
+            if (ctx_peek_kind(ctx) != PARSE_TOK_IDENT) {
+                ctx_set_error(ctx, PARSE_ERR_TYPEDEF_NAME, ctx_peek_span(ctx));
+                return false;
+            }
+            struct ParseSpan alias_span = ctx_peek_span(ctx);
+            uint32_t alias = ctx_advance_sym(ctx);
+            if (!ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_TYPEDEF_SEMI)) return false;
+            if (!ctx_register_typedef(ctx, alias)) return false;
+            uint32_t field_count = ctx->fields_used - field_start;
+            return ctx_make_decl_record(ctx, tag != 0U ? tag : alias, start, alias_span,
+                                        is_union, false, attrs, field_start, field_count, 0U, 0U, out_id);
+        }
+    }
+
+    if (!ctx_validate_attrs(ctx, attrs, start, false, false, false, false, false)) return false;
+    uint32_t ty = PARSE_NONE;
+    uint32_t alias = 0U;
+    if (!ctx_parse_type_with_declarator(ctx, &ty, &alias, true)) return false;
+    if (alias == 0U) {
+        ctx_set_error(ctx, PARSE_ERR_TYPEDEF_NAME, ctx_peek_span(ctx));
+        return false;
+    }
+    struct ParseSpan semi_span = ctx_peek_span(ctx);
+    if (!ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_TYPEDEF_SEMI)) return false;
+    if (!ctx_register_typedef(ctx, alias)) return false;
+
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_decl(ctx, &id)) return false;
+    ctx->decls[(size_t)id] = (struct ParseDeclNode){
+        .kind = PARSE_DECL_TYPEDEF,
+        .span = parse_span_merge(start, semi_span),
+        .name = alias,
+        .type_id = ty,
+        .expr_id = PARSE_NONE,
+        .stmt_id = PARSE_NONE,
+    };
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_make_decl_func(struct ParseCtx *ctx, uint32_t name, uint32_t ret_ty, uint32_t body,
+                               uint32_t list_start, uint32_t list_count,
+                               bool is_extern, bool is_static, bool is_variadic,
+                               const struct ParseAttrs *attrs, struct ParseSpan a, struct ParseSpan b,
+                               uint32_t *out_id) {
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_decl(ctx, &id)) return false;
+    struct ParseDeclNode d = {
+        .kind = PARSE_DECL_FUNC,
+        .flag0 = is_extern,
+        .flag1 = attrs->is_filc_extern,
+        .flag2 = is_static,
+        .flag3 = is_variadic,
+        .requires_lock_count = attrs->requires_lock_count,
+        .span = parse_span_merge(a, b),
+        .name = name,
+        .type_id = ret_ty,
+        .expr_id = PARSE_NONE,
+        .stmt_id = body,
+        .list_start = list_start,
+        .list_count = list_count,
+    };
+    for (uint8_t li = 0U; li < attrs->requires_lock_count; ++li) {
+        d.requires_locks[(size_t)li] = attrs->requires_locks[(size_t)li];
+    }
+    ctx->decls[(size_t)id] = d;
+    *out_id = id;
+    return true;
+}
+
+static bool ctx_parse_func_decl(struct ParseCtx *ctx, struct ParseSpan start,
+                                const struct ParseAttrs *attrs, bool is_extern, bool is_static,
+                                bool is_atomic, bool is_thread_local, uint32_t ret_ty, uint32_t name,
+                                uint32_t *out_id) {
+    if (!ctx_validate_attrs(ctx, attrs, (struct ParseSpan){}, true, false, false, true, true)) {
+        return false;
+    }
+    if (is_atomic || is_thread_local) {
+        ctx_set_error(ctx, PARSE_ERR_FUNC_ATOMIC_TL, start);
+        return false;
+    }
+
+    uint32_t scratch_base = ctx->scratch_used;
+    bool is_variadic = false;
+    bool ok = true;
+
+    if (ctx_peek_kind(ctx) == PARSE_TOK_KW_VOID && ctx_peek_at_kind(ctx, 1U) == PARSE_TOK_RPAREN) {
+        (void)ctx_advance_idx(ctx);
+    } else {
+        while (ctx_peek_kind(ctx) != PARSE_TOK_RPAREN && ctx_peek_kind(ctx) != PARSE_TOK_EOF) {
+            if (ctx_match(ctx, PARSE_TOK_ELLIPSIS)) {
+                is_variadic = true;
+                break;
+            }
+            struct ParseSpan pstart = ctx_peek_span(ctx);
+            uint32_t pty = PARSE_NONE;
+            uint32_t pname = 0U;
+            uint32_t pid = PARSE_NONE;
+            if (!ctx_parse_type_with_declarator(ctx, &pty, &pname, true) ||
+                !ctx_push_param(ctx, pname, pty, pstart, &pid) ||
+                !ctx_push_scratch(ctx, pid)) {
+                ok = false;
+                break;
+            }
+            if (!ctx_match(ctx, PARSE_TOK_COMMA)) break;
+            if (!ctx_refuse_trailing_comma(ctx, false)) {
+                ok = false;
+                break;
+            }
+        }
+    }
+
+    struct ParseSpan rp_span = ctx_peek_span(ctx);
+    if (ok) {
+        ok = ctx_expect(ctx, PARSE_TOK_RPAREN, PARSE_ERR_FUNC_PARAMS_RPAREN);
+    }
+    uint32_t list_start = 0U;
+    uint32_t list_count = 0U;
+    if (ok) {
+        ok = ctx_commit_scratch_to_type_ids(ctx, scratch_base, &list_start, &list_count);
+    }
+    ctx->scratch_used = scratch_base;
+    if (!ok) return false;
+
+    uint32_t body = PARSE_NONE;
+    struct ParseSpan end_span = rp_span;
+    if (ctx_peek_kind(ctx) == PARSE_TOK_LBRACE) {
+        if (!ctx_parse_block(ctx, &body)) return false;
+        end_span = ctx_stmt_span(ctx, body);
+    } else {
+        end_span = ctx_peek_span(ctx);
+        if (!ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_FUNC_SIG_END)) return false;
+    }
+
+    if (attrs->is_filc_extern) {
+        if (body != PARSE_NONE) {
+            ctx_set_error(ctx, PARSE_ERR_ATTR_MISPLACED_FILC_EXTERN, attrs->filc_extern_span);
+            return false;
+        }
+        if (is_static) {
+            ctx_set_error(ctx, PARSE_ERR_FILC_EXTERN_STATIC, attrs->filc_extern_span);
+            return false;
+        }
+    }
+
+    return ctx_make_decl_func(ctx, name, ret_ty, body, list_start, list_count,
+                              is_extern, is_static, is_variadic, attrs, start, end_span, out_id);
+}
+
+static bool ctx_parse_top_decl(struct ParseCtx *ctx, uint32_t *out_id) {
+    struct ParseAttrs attrs = {};
+    if (!ctx_parse_attributes(ctx, &attrs, true)) return false;
+
+    struct ParseSpan start = ctx_peek_span(ctx);
+    enum ParseTokKind t0 = ctx_peek_kind(ctx);
+    if (attrs.is_packed && t0 != PARSE_TOK_KW_STRUCT &&
+        t0 != PARSE_TOK_KW_UNION && t0 != PARSE_TOK_KW_TYPEDEF) {
+        if (!ctx_validate_attrs(ctx, &attrs, start, false, true, true, true, true)) return false;
+    }
+
+    if (t0 == PARSE_TOK_KW_STATIC_ASSERT) {
+        if (!ctx_validate_attrs(ctx, &attrs, (struct ParseSpan){}, true, false, false, false, false)) {
+            return false;
+        }
+        (void)ctx_advance_idx(ctx);
+        uint32_t cond = PARSE_NONE;
+        uint32_t mstart = 0U;
+        uint32_t mcount = 0U;
+        struct ParseSpan end_sp = {};
+        if (!ctx_parse_static_assert(ctx, &cond, &mstart, &mcount, &end_sp)) return false;
+        uint32_t id = PARSE_NONE;
+        if (!ctx_alloc_decl(ctx, &id)) return false;
+        ctx->decls[(size_t)id] = (struct ParseDeclNode){
+            .kind = PARSE_DECL_STATIC_ASSERT,
+            .span = parse_span_merge(start, end_sp),
+            .type_id = PARSE_NONE,
+            .expr_id = cond,
+            .stmt_id = PARSE_NONE,
+            .list_start = mstart,
+            .list_count = mcount,
+        };
+        *out_id = id;
+        return true;
+    }
+
+    if (parse_is_standalone_enum_start(t0, ctx_peek_at_kind(ctx, 1U), ctx_peek_at_kind(ctx, 2U))) {
+        if (!ctx_validate_attrs(ctx, &attrs, (struct ParseSpan){}, true, false, false, false, false)) {
+            return false;
+        }
+        (void)ctx_advance_idx(ctx);
+        return ctx_parse_enum_decl(ctx, start, out_id);
+    }
+
+    if (ctx_match(ctx, PARSE_TOK_KW_TYPEDEF)) {
+        return ctx_parse_typedef_decl(ctx, start, &attrs, out_id);
+    }
+
+    if (parse_is_top_record_start(t0, ctx_peek_at_kind(ctx, 1U),
+                                  ctx_peek_at_kind(ctx, 2U), ctx_peek_at_kind(ctx, 3U))) {
+        bool is_union = (t0 == PARSE_TOK_KW_UNION);
+        (void)ctx_advance_idx(ctx);
+        return ctx_parse_record_decl(ctx, is_union, start, &attrs, out_id);
+    }
+
+    if (attrs.is_packed) {
+        if (!ctx_validate_attrs(ctx, &attrs, start, false, true, true, true, true)) return false;
+    }
+
+    bool is_extern = false;
+    bool is_static = false;
+    bool is_atomic = false;
+    bool is_thread_local = false;
+    while (true) {
+        if (ctx_match(ctx, PARSE_TOK_KW_EXTERN))            is_extern = true;
+        else if (ctx_match(ctx, PARSE_TOK_KW_STATIC))       is_static = true;
+        else if (ctx_match(ctx, PARSE_TOK_KW_INLINE))       { /* accepted */ }
+        else if (ctx_match(ctx, PARSE_TOK_KW_ATOMIC))       is_atomic = true;
+        else if (ctx_match(ctx, PARSE_TOK_KW_THREAD_LOCAL)) is_thread_local = true;
+        else if (ctx_peek_kind(ctx) == PARSE_TOK_LBRACKET2) {
+            if (!ctx_parse_attributes(ctx, &attrs, true)) return false;
+        } else {
+            break;
+        }
+    }
+
+    uint32_t ret_or_var_ty = PARSE_NONE;
+    uint32_t name = 0U;
+    if (!ctx_parse_type_with_declarator(ctx, &ret_or_var_ty, &name, true)) return false;
+    if (name == 0U) {
+        ctx_set_error(ctx, PARSE_ERR_DECL_NAME, ctx_peek_span(ctx));
+        return false;
+    }
+
+    if (ctx_match(ctx, PARSE_TOK_LPAREN)) {
+        return ctx_parse_func_decl(ctx, start, &attrs, is_extern, is_static,
+                                   is_atomic, is_thread_local, ret_or_var_ty, name, out_id);
+    }
+
+    if (!ctx_validate_attrs(ctx, &attrs, (struct ParseSpan){}, true, false, true, false, false)) {
+        return false;
+    }
+    uint32_t init = PARSE_NONE;
+    if (ctx_match(ctx, PARSE_TOK_EQ)) {
+        if (!ctx_parse_assign(ctx, &init)) return false;
+    }
+    struct ParseSpan semi_span = ctx_peek_span(ctx);
+    if (!ctx_expect(ctx, PARSE_TOK_SEMI, PARSE_ERR_GLOBAL_SEMI)) return false;
+
+    uint32_t id = PARSE_NONE;
+    if (!ctx_alloc_decl(ctx, &id)) return false;
+    bool is_const = ctx_type_is_const(ctx, ret_or_var_ty);
+    ctx->decls[(size_t)id] = (struct ParseDeclNode){
+        .kind = PARSE_DECL_GLOBAL,
+        .flag0 = is_const,
+        .flag1 = is_static,
+        .flag2 = is_atomic,
+        .flag3 = is_thread_local,
+        .span = parse_span_merge(start, semi_span),
+        .name = name,
+        .type_id = ret_or_var_ty,
+        .expr_id = init,
+        .stmt_id = PARSE_NONE,
+        .sym0 = attrs.guarded_by,
+    };
+    *out_id = id;
+    return true;
+}
+
+static void ctx_set_decl_tokens(struct ParseCtx *ctx, uint32_t decl_id,
+                                size_t tok_start, size_t tok_len) {
+    enum ParseDeclKind k = ctx->decls[(size_t)decl_id].kind;
+    if (k == PARSE_DECL_STRUCT || k == PARSE_DECL_ENUM) {
+        ctx->decls[(size_t)decl_id].tok_start = tok_start;
+        ctx->decls[(size_t)decl_id].tok_len = tok_len;
+    }
+}
+
+struct ParseResult parse_translation_unit(struct ParsePools *pools, struct ParseInput in) {
     struct ParseCtx ctx = {};
     ctx_init(&ctx, pools, in);
-    uint32_t root = PARSE_NONE;
-    (void)ctx_parse_assign(&ctx, &root);
-    return ctx_finish(&ctx, root, 0U);
+
+    while (ctx_peek_kind(&ctx) != PARSE_TOK_EOF) {
+        size_t start = ctx.pos;
+        uint32_t decl_id = PARSE_NONE;
+        if (!ctx_parse_top_decl(&ctx, &decl_id) || ctx.preset_exceeded || ctx.pos <= start) {
+            if (ctx.status == PARSE_OK) {
+                if (ctx.preset_exceeded) {
+                    ctx.status = PARSE_RECURSION_SUPPRESSED;
+                } else if (ctx.pos <= start) {
+                    ctx_set_error(&ctx, PARSE_ERR_NO_PROGRESS, ctx_peek_span(&ctx));
+                }
+            }
+            break;
+        }
+        ctx_set_decl_tokens(&ctx, decl_id, start, ctx.pos - start);
+        if (!ctx_push_decl_id(&ctx, decl_id)) break;
+    }
+
+    return ctx_finish(&ctx);
 }

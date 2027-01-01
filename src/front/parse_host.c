@@ -1,10 +1,10 @@
 /*
- * The C API of parse.h over the Safe C23 parser core in parse.sc (Stage 15b).
- * This host owns ScParser state, token pre-classification, flat pool grow-and-
- * retry adapters, non-recursive O(1)-stack AST materialization, Statements /
- * Blocks / Switches / Local-Tag hoisting and Top-Level Declarations (Stage 15c),
- * ScArena allocation, ScInterner interning, ScDiagEngine reporting, and the
- * GD17-proved sc_check_source_tokens namespace/keyword guard.
+ * The C API of parse.h over the Safe C23 parser core in parse.sc (Stage 15c).
+ * This host owns token pre-classification, whole-TU flat pool grow-and-retry
+ * over `parse_translation_unit`, non-recursive O(1)-stack AST materialization
+ * and local-tag hoisting, ScArena allocation, ScInterner interning,
+ * ScDiagEngine reporting, the GD17-proved `sc_check_source_tokens` guard, and
+ * white-box hooks for tests/parse_wf_test.c.
  *
  * build/safec23 links this file with selfhost/parse_sc.o. Stage 0 links parse.c.
  */
@@ -200,21 +200,59 @@ SAME_EXPR(DROP_FREE);
 SAME_EXPR(GENERIC);
 #undef SAME_EXPR
 
+#define SAME_STMT(name) static_assert((int)PARSE_STMT_##name == (int)SC_STMT_##name)
+SAME_STMT(BLOCK);
+SAME_STMT(VAR);
+SAME_STMT(EXPR);
+SAME_STMT(IF);
+SAME_STMT(WHILE);
+SAME_STMT(DO_WHILE);
+SAME_STMT(FOR);
+SAME_STMT(RETURN);
+SAME_STMT(BREAK);
+SAME_STMT(CONTINUE);
+SAME_STMT(GOTO);
+SAME_STMT(LABEL);
+SAME_STMT(SWITCH);
+SAME_STMT(DEFER);
+SAME_STMT(ARENA);
+SAME_STMT(ARENA_RESET);
+SAME_STMT(ARENA_FREE);
+SAME_STMT(STATIC_ASSERT);
+#undef SAME_STMT
+
+#define SAME_DECL(name) static_assert((int)PARSE_DECL_##name == (int)SC_DECL_##name)
+SAME_DECL(FUNC);
+SAME_DECL(STRUCT);
+SAME_DECL(ENUM);
+SAME_DECL(TYPEDEF);
+SAME_DECL(GLOBAL);
+SAME_DECL(STATIC_ASSERT);
+#undef SAME_DECL
+
 static_assert(sizeof(enum ParseTokKind) == sizeof(ScTokKind));
 static_assert(sizeof(enum ParsePrimKind) == sizeof(ScPrimKind));
 static_assert(sizeof(enum ParseAstTypeKind) == sizeof(ScAstTypeKind));
 static_assert(sizeof(enum ParseExprKind) == sizeof(ScExprKind));
+static_assert(sizeof(enum ParseStmtKind) == sizeof(ScStmtKind));
+static_assert(sizeof(enum ParseDeclKind) == sizeof(ScDeclKind));
 static_assert(sizeof(struct ParseSpan) == sizeof(ScSpan));
 static_assert(offsetof(struct ParseSpan, file_id) == offsetof(ScSpan, file_id));
 static_assert(offsetof(struct ParseSpan, offset) == offsetof(ScSpan, offset));
 static_assert(offsetof(struct ParseSpan, len) == offsetof(ScSpan, len));
 static_assert(offsetof(struct ParseSpan, macro_origin) == offsetof(ScSpan, macro_origin));
+static_assert(sizeof(struct ParseStmtNode) > 0 && alignof(struct ParseStmtNode) >= alignof(uint32_t));
+static_assert(sizeof(struct ParseDeclNode) > 0 && alignof(struct ParseDeclNode) >= alignof(size_t));
+static_assert(sizeof(struct ParseFieldDecl) > 0 && alignof(struct ParseFieldDecl) >= alignof(uint32_t));
+static_assert(sizeof(struct ParseEnumVariant) > 0 && alignof(struct ParseEnumVariant) >= alignof(int64_t));
+static_assert(sizeof(struct ParseSwitchCase) > 0 && alignof(struct ParseSwitchCase) >= alignof(uint32_t));
 static_assert(sizeof(ScSymId) == sizeof(uint32_t));
 static_assert(sizeof(ScFileId) == sizeof(uint32_t));
 static_assert(SC_MAX_FUNC_LOCKS == 8);
+static_assert(sizeof(((struct ParseDeclNode *)nullptr)->requires_locks) == sizeof(uint32_t) * SC_MAX_FUNC_LOCKS);
 
 /* Test-only hooks for forced tiny initial pool capacity stress testing
- * (mode 0 = default, mode 1 = initial cap 0, mode 2 = initial cap 1). */
+ * (mode 0 = proportional default, mode 1 = initial cap 0, mode 2 = initial cap 1). */
 static size_t g_parse_pool_cap_mode = 0;
 static uint32_t g_parse_pool_grow_mask = 0;
 
@@ -231,42 +269,55 @@ uint32_t sc_parse_take_test_grow_mask(void) {
     return mask;
 }
 
-typedef struct ScLocalTag {
-    ScSymId name;
-    ScDecl *decl;
-    const struct ScLocalTag *in_scope;
-    const struct ScLocalTag *all;
-} ScLocalTag;
-
 typedef struct ScParsePoolState {
     struct ParseTypeNode *types;
     size_t types_cap;
     struct ParseExprNode *exprs;
     size_t exprs_cap;
+    struct ParseStmtNode *stmts;
+    size_t stmts_cap;
+    struct ParseDeclNode *decls;
+    size_t decls_cap;
     uint32_t *type_ids;
     size_t type_ids_cap;
     uint32_t *expr_ids;
     size_t expr_ids_cap;
+    uint32_t *stmt_ids;
+    size_t stmt_ids_cap;
+    uint32_t *decl_ids;
+    size_t decl_ids_cap;
     struct ParseParamNode *params;
     size_t params_cap;
     struct ParseInitItemNode *init_items;
     size_t init_items_cap;
     struct ParseGenericAssocNode *generic_assocs;
     size_t generic_assocs_cap;
+    struct ParseFieldDecl *fields;
+    size_t fields_cap;
+    struct ParseEnumVariant *enum_variants;
+    size_t enum_variants_cap;
+    struct ParseSwitchCase *switch_cases;
+    size_t switch_cases_cap;
     uint32_t *lifetimes;
     size_t lifetimes_cap;
     uint32_t *msg_parts;
     size_t msg_parts_cap;
     uint32_t *scratch_ids;
     size_t scratch_ids_cap;
+    uint32_t *typedefs;
+    size_t typedefs_cap;
     struct ParseLocalTag *local_tags;
     size_t local_tags_cap;
+
+    /* Flat O(1)-stack materialization lookup tables. */
     ScAstType **m_types;
-    size_t m_types_cap;
     ScExpr **m_exprs;
-    size_t m_exprs_cap;
+    ScStmt **m_stmts;
+    ScDecl **m_decls;
+    ScDecl **m_local_tags;
 } ScParsePoolState;
 
+/* White-box cursor struct kept compatible with tests/parse_wf_test.c. */
 typedef struct ScParser {
     ScArena *arena;
     ScInterner *intern;
@@ -274,20 +325,7 @@ typedef struct ScParser {
     const ScToken *toks;
     size_t len;
     size_t pos;
-
-    /* Simple typedef name registry so parser can distinguish Type *x from a * b */
-    ScSymId *typedefs;
-    size_t typedef_count;
-    size_t typedef_cap;
-    const ScLocalTag *local_tags;
-    const ScLocalTag *block_tags;
-    const ScLocalTag *all_local_tags;
-    size_t local_tag_count;
     size_t half_closed; /* 1 + the position of a `]]` whose first `]` is already used, or 0. */
-
-    /* Stage 15b pre-classified token table and reusable flat pool buffers. */
-    struct ParseTok *ptoks;
-    ScParsePoolState pools;
 } ScParser;
 
 static struct ParseSpan sc_span_to_parse(ScSpan s) {
@@ -315,13 +353,6 @@ static sc_slice_c_uint8_t sc_parse_sym_slice(const ScInterner *intern, ScSymId s
     };
 }
 
-static const ScLocalTag *sc_find_local_tag(const ScParser *p, ScSymId name, const ScLocalTag *stop) {
-    for (const ScLocalTag *tag = p->local_tags; tag != stop; tag = tag->in_scope) {
-        if (tag->name == name) return tag;
-    }
-    return nullptr;
-}
-
 /* Overflow-checked dynamic array growth for parser-local scratch buffers. */
 static void sc_parser_grow(void **buf, size_t *cap, size_t elem_size, size_t init_cap) {
     struct ParseGrowPlan plan = parse_plan_grow(*cap, elem_size, init_cap);
@@ -336,35 +367,28 @@ static void sc_parser_grow(void **buf, size_t *cap, size_t elem_size, size_t ini
     *cap = plan.new_cap;
 }
 
-static ScToken sc_peek(const ScParser *p) {
+/* White-box cursor hooks used directly by tests/parse_wf_test.c. */
+[[maybe_unused]] static ScToken sc_peek(const ScParser *p) {
     if (p->len == 0 || p->toks == nullptr) {
         return (ScToken){ .kind = SC_TOK_EOF };
     }
     return p->toks[parse_peek_idx(p->len, p->pos)];
 }
 
-static ScToken sc_peek_at(const ScParser *p, size_t offset) {
+[[maybe_unused]] static ScToken sc_peek_at(const ScParser *p, size_t offset) {
     if (p->len == 0 || p->toks == nullptr) {
         return (ScToken){ .kind = SC_TOK_EOF };
     }
     return p->toks[parse_peek_at_idx(p->len, p->pos, offset)];
 }
 
-static ScToken sc_advance(ScParser *p) {
+[[maybe_unused]] static ScToken sc_advance(ScParser *p) {
     ScToken t = sc_peek(p);
     p->pos = parse_advance_idx(p->len, p->pos);
     return t;
 }
 
-static bool sc_match(ScParser *p, ScTokKind kind) {
-    if (sc_peek(p).kind == kind) {
-        sc_advance(p);
-        return true;
-    }
-    return false;
-}
-
-static bool sc_expect(ScParser *p, ScTokKind kind, const char *msg) {
+[[maybe_unused]] static bool sc_expect(ScParser *p, ScTokKind kind, const char *msg) {
     if (p->diag->recursion_limit_exceeded) return false;
     if (sc_peek(p).kind == kind) {
         sc_advance(p);
@@ -393,19 +417,6 @@ static bool sc_expect(ScParser *p, ScTokKind kind, const char *msg) {
         sc_advance(p);
     }
     return true;
-}
-
-/* After a comma in a list that cannot end in one. Returns false after an error. */
-static bool sc_refuse_trailing_comma(ScParser *p, bool is_call_args) {
-    enum ParseTrailingCommaKind kind = parse_check_trailing_comma(
-        (enum ParseTokKind)sc_peek(p).kind, is_call_args);
-    if (kind == PARSE_COMMA_OK) return true;
-    if (kind == PARSE_COMMA_CALL_ARG) {
-        sc_diag_error(p->diag, "SC0114", sc_peek(p).span, "expected an argument after ','");
-    } else {
-        sc_diag_error(p->diag, "SC0112", sc_peek(p).span, "expected a parameter after ','");
-    }
-    return false;
 }
 
 /* ---- Token pre-classification pass (runs once per sc_parse invocation) ---- */
@@ -452,6 +463,11 @@ static struct ParseTok *sc_build_parse_toks(const ScInterner *intern, const ScTo
 
 /* ---- Flat pool lifecycle & PARSE_GROW handling ---- */
 
+static size_t sc_pool_prop(size_t tok_len, size_t div, size_t floor_cap) {
+    size_t est = tok_len / div;
+    return est > floor_cap ? est : floor_cap;
+}
+
 static void sc_pool_ensure_cap(void **buf, size_t *cap, size_t elem_size, size_t need, size_t default_init) {
     size_t init = g_parse_pool_cap_mode != 0 ? 1 : default_init;
     while (*cap < need) {
@@ -459,7 +475,7 @@ static void sc_pool_ensure_cap(void **buf, size_t *cap, size_t elem_size, size_t
     }
 }
 
-static void sc_pools_init(ScParsePoolState *ps) {
+static void sc_pools_init(ScParsePoolState *ps, size_t tok_len) {
     *ps = (ScParsePoolState){};
     if (g_parse_pool_cap_mode == 1) {
         /* Forced initial capacity 0: every pool starts empty and grows on demand. */
@@ -469,42 +485,92 @@ static void sc_pools_init(ScParsePoolState *ps) {
         /* Forced initial capacity 1: every pool starts at 1 element. */
         sc_pool_ensure_cap((void **)&ps->types, &ps->types_cap, sizeof(*ps->types), 1, 1);
         sc_pool_ensure_cap((void **)&ps->exprs, &ps->exprs_cap, sizeof(*ps->exprs), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->stmts, &ps->stmts_cap, sizeof(*ps->stmts), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->decls, &ps->decls_cap, sizeof(*ps->decls), 1, 1);
         sc_pool_ensure_cap((void **)&ps->type_ids, &ps->type_ids_cap, sizeof(*ps->type_ids), 1, 1);
         sc_pool_ensure_cap((void **)&ps->expr_ids, &ps->expr_ids_cap, sizeof(*ps->expr_ids), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->stmt_ids, &ps->stmt_ids_cap, sizeof(*ps->stmt_ids), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->decl_ids, &ps->decl_ids_cap, sizeof(*ps->decl_ids), 1, 1);
         sc_pool_ensure_cap((void **)&ps->params, &ps->params_cap, sizeof(*ps->params), 1, 1);
         sc_pool_ensure_cap((void **)&ps->init_items, &ps->init_items_cap, sizeof(*ps->init_items), 1, 1);
         sc_pool_ensure_cap((void **)&ps->generic_assocs, &ps->generic_assocs_cap, sizeof(*ps->generic_assocs), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->fields, &ps->fields_cap, sizeof(*ps->fields), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->enum_variants, &ps->enum_variants_cap, sizeof(*ps->enum_variants), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->switch_cases, &ps->switch_cases_cap, sizeof(*ps->switch_cases), 1, 1);
         sc_pool_ensure_cap((void **)&ps->lifetimes, &ps->lifetimes_cap, sizeof(*ps->lifetimes), 1, 1);
         sc_pool_ensure_cap((void **)&ps->msg_parts, &ps->msg_parts_cap, sizeof(*ps->msg_parts), 1, 1);
         sc_pool_ensure_cap((void **)&ps->scratch_ids, &ps->scratch_ids_cap, sizeof(*ps->scratch_ids), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->typedefs, &ps->typedefs_cap, sizeof(*ps->typedefs), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->local_tags, &ps->local_tags_cap, sizeof(*ps->local_tags), 1, 1);
         return;
     }
-    sc_pool_ensure_cap((void **)&ps->types, &ps->types_cap, sizeof(*ps->types), 32, 32);
-    sc_pool_ensure_cap((void **)&ps->exprs, &ps->exprs_cap, sizeof(*ps->exprs), 64, 64);
-    sc_pool_ensure_cap((void **)&ps->type_ids, &ps->type_ids_cap, sizeof(*ps->type_ids), 16, 16);
-    sc_pool_ensure_cap((void **)&ps->expr_ids, &ps->expr_ids_cap, sizeof(*ps->expr_ids), 32, 32);
-    sc_pool_ensure_cap((void **)&ps->params, &ps->params_cap, sizeof(*ps->params), 16, 16);
-    sc_pool_ensure_cap((void **)&ps->init_items, &ps->init_items_cap, sizeof(*ps->init_items), 16, 16);
-    sc_pool_ensure_cap((void **)&ps->generic_assocs, &ps->generic_assocs_cap, sizeof(*ps->generic_assocs), 8, 8);
-    sc_pool_ensure_cap((void **)&ps->lifetimes, &ps->lifetimes_cap, sizeof(*ps->lifetimes), 16, 16);
-    sc_pool_ensure_cap((void **)&ps->msg_parts, &ps->msg_parts_cap, sizeof(*ps->msg_parts), 8, 8);
-    sc_pool_ensure_cap((void **)&ps->scratch_ids, &ps->scratch_ids_cap, sizeof(*ps->scratch_ids), 32, 32);
+
+    size_t c_ty = sc_pool_prop(tok_len, 4, 32);
+    size_t c_ex = sc_pool_prop(tok_len, 2, 64);
+    size_t c_st = sc_pool_prop(tok_len, 4, 32);
+    size_t c_dc = sc_pool_prop(tok_len, 16, 16);
+    size_t c_ti = sc_pool_prop(tok_len, 16, 16);
+    size_t c_ei = sc_pool_prop(tok_len, 8, 32);
+    size_t c_si = sc_pool_prop(tok_len, 4, 32);
+    size_t c_di = sc_pool_prop(tok_len, 16, 16);
+    size_t c_pa = sc_pool_prop(tok_len, 16, 16);
+    size_t c_in = sc_pool_prop(tok_len, 16, 16);
+    size_t c_ge = sc_pool_prop(tok_len, 64, 8);
+    size_t c_fi = sc_pool_prop(tok_len, 16, 16);
+    size_t c_ev = sc_pool_prop(tok_len, 16, 16);
+    size_t c_sw = sc_pool_prop(tok_len, 32, 8);
+    size_t c_lt = sc_pool_prop(tok_len, 64, 16);
+    size_t c_mp = sc_pool_prop(tok_len, 64, 8);
+    size_t c_sc = sc_pool_prop(tok_len, 8, 32);
+    size_t c_td = sc_pool_prop(tok_len, 32, 16);
+    size_t c_tg = sc_pool_prop(tok_len, 64, 8);
+
+    sc_pool_ensure_cap((void **)&ps->types, &ps->types_cap, sizeof(*ps->types), c_ty, c_ty);
+    sc_pool_ensure_cap((void **)&ps->exprs, &ps->exprs_cap, sizeof(*ps->exprs), c_ex, c_ex);
+    sc_pool_ensure_cap((void **)&ps->stmts, &ps->stmts_cap, sizeof(*ps->stmts), c_st, c_st);
+    sc_pool_ensure_cap((void **)&ps->decls, &ps->decls_cap, sizeof(*ps->decls), c_dc, c_dc);
+    sc_pool_ensure_cap((void **)&ps->type_ids, &ps->type_ids_cap, sizeof(*ps->type_ids), c_ti, c_ti);
+    sc_pool_ensure_cap((void **)&ps->expr_ids, &ps->expr_ids_cap, sizeof(*ps->expr_ids), c_ei, c_ei);
+    sc_pool_ensure_cap((void **)&ps->stmt_ids, &ps->stmt_ids_cap, sizeof(*ps->stmt_ids), c_si, c_si);
+    sc_pool_ensure_cap((void **)&ps->decl_ids, &ps->decl_ids_cap, sizeof(*ps->decl_ids), c_di, c_di);
+    sc_pool_ensure_cap((void **)&ps->params, &ps->params_cap, sizeof(*ps->params), c_pa, c_pa);
+    sc_pool_ensure_cap((void **)&ps->init_items, &ps->init_items_cap, sizeof(*ps->init_items), c_in, c_in);
+    sc_pool_ensure_cap((void **)&ps->generic_assocs, &ps->generic_assocs_cap, sizeof(*ps->generic_assocs), c_ge, c_ge);
+    sc_pool_ensure_cap((void **)&ps->fields, &ps->fields_cap, sizeof(*ps->fields), c_fi, c_fi);
+    sc_pool_ensure_cap((void **)&ps->enum_variants, &ps->enum_variants_cap, sizeof(*ps->enum_variants), c_ev, c_ev);
+    sc_pool_ensure_cap((void **)&ps->switch_cases, &ps->switch_cases_cap, sizeof(*ps->switch_cases), c_sw, c_sw);
+    sc_pool_ensure_cap((void **)&ps->lifetimes, &ps->lifetimes_cap, sizeof(*ps->lifetimes), c_lt, c_lt);
+    sc_pool_ensure_cap((void **)&ps->msg_parts, &ps->msg_parts_cap, sizeof(*ps->msg_parts), c_mp, c_mp);
+    sc_pool_ensure_cap((void **)&ps->scratch_ids, &ps->scratch_ids_cap, sizeof(*ps->scratch_ids), c_sc, c_sc);
+    sc_pool_ensure_cap((void **)&ps->typedefs, &ps->typedefs_cap, sizeof(*ps->typedefs), c_td, c_td);
+    sc_pool_ensure_cap((void **)&ps->local_tags, &ps->local_tags_cap, sizeof(*ps->local_tags), c_tg, c_tg);
 }
 
 static void sc_pools_destroy(ScParsePoolState *ps) {
     free(ps->types);
     free(ps->exprs);
+    free(ps->stmts);
+    free(ps->decls);
     free(ps->type_ids);
     free(ps->expr_ids);
+    free(ps->stmt_ids);
+    free(ps->decl_ids);
     free(ps->params);
     free(ps->init_items);
     free(ps->generic_assocs);
+    free(ps->fields);
+    free(ps->enum_variants);
+    free(ps->switch_cases);
     free(ps->lifetimes);
     free(ps->msg_parts);
     free(ps->scratch_ids);
+    free(ps->typedefs);
     free(ps->local_tags);
     free(ps->m_types);
     free(ps->m_exprs);
+    free(ps->m_stmts);
+    free(ps->m_decls);
+    free(ps->m_local_tags);
     *ps = (ScParsePoolState){};
 }
 
@@ -519,11 +585,23 @@ static void sc_pools_grow(ScParsePoolState *ps, enum ParsePoolId pool, size_t ne
         case PARSE_POOL_EXPRS:
             sc_pool_ensure_cap((void **)&ps->exprs, &ps->exprs_cap, sizeof(*ps->exprs), need, 64);
             return;
+        case PARSE_POOL_STMTS:
+            sc_pool_ensure_cap((void **)&ps->stmts, &ps->stmts_cap, sizeof(*ps->stmts), need, 32);
+            return;
+        case PARSE_POOL_DECLS:
+            sc_pool_ensure_cap((void **)&ps->decls, &ps->decls_cap, sizeof(*ps->decls), need, 16);
+            return;
         case PARSE_POOL_TYPE_IDS:
             sc_pool_ensure_cap((void **)&ps->type_ids, &ps->type_ids_cap, sizeof(*ps->type_ids), need, 16);
             return;
         case PARSE_POOL_EXPR_IDS:
             sc_pool_ensure_cap((void **)&ps->expr_ids, &ps->expr_ids_cap, sizeof(*ps->expr_ids), need, 32);
+            return;
+        case PARSE_POOL_STMT_IDS:
+            sc_pool_ensure_cap((void **)&ps->stmt_ids, &ps->stmt_ids_cap, sizeof(*ps->stmt_ids), need, 32);
+            return;
+        case PARSE_POOL_DECL_IDS:
+            sc_pool_ensure_cap((void **)&ps->decl_ids, &ps->decl_ids_cap, sizeof(*ps->decl_ids), need, 16);
             return;
         case PARSE_POOL_PARAMS:
             sc_pool_ensure_cap((void **)&ps->params, &ps->params_cap, sizeof(*ps->params), need, 16);
@@ -534,6 +612,15 @@ static void sc_pools_grow(ScParsePoolState *ps, enum ParsePoolId pool, size_t ne
         case PARSE_POOL_GENERIC_ASSOCS:
             sc_pool_ensure_cap((void **)&ps->generic_assocs, &ps->generic_assocs_cap, sizeof(*ps->generic_assocs), need, 8);
             return;
+        case PARSE_POOL_FIELDS:
+            sc_pool_ensure_cap((void **)&ps->fields, &ps->fields_cap, sizeof(*ps->fields), need, 16);
+            return;
+        case PARSE_POOL_ENUM_VARIANTS:
+            sc_pool_ensure_cap((void **)&ps->enum_variants, &ps->enum_variants_cap, sizeof(*ps->enum_variants), need, 16);
+            return;
+        case PARSE_POOL_SWITCH_CASES:
+            sc_pool_ensure_cap((void **)&ps->switch_cases, &ps->switch_cases_cap, sizeof(*ps->switch_cases), need, 8);
+            return;
         case PARSE_POOL_LIFETIMES:
             sc_pool_ensure_cap((void **)&ps->lifetimes, &ps->lifetimes_cap, sizeof(*ps->lifetimes), need, 16);
             return;
@@ -543,49 +630,41 @@ static void sc_pools_grow(ScParsePoolState *ps, enum ParsePoolId pool, size_t ne
         case PARSE_POOL_SCRATCH_IDS:
             sc_pool_ensure_cap((void **)&ps->scratch_ids, &ps->scratch_ids_cap, sizeof(*ps->scratch_ids), need, 32);
             return;
+        case PARSE_POOL_TYPEDEFS:
+            sc_pool_ensure_cap((void **)&ps->typedefs, &ps->typedefs_cap, sizeof(*ps->typedefs), need, 16);
+            return;
+        case PARSE_POOL_LOCAL_TAGS:
+            sc_pool_ensure_cap((void **)&ps->local_tags, &ps->local_tags_cap, sizeof(*ps->local_tags), need, 8);
+            return;
         case PARSE_POOL_NONE:
             abort();
     }
     abort();
 }
 
-static size_t sc_snapshot_local_tags(ScParser *p) {
-    size_t count = 0;
-    for (const ScLocalTag *tag = p->local_tags; tag != nullptr; tag = tag->in_scope) {
-        ++count;
-    }
-    if (count == 0) return 0;
-    while (p->pools.local_tags_cap < count) {
-        sc_parser_grow((void **)&p->pools.local_tags, &p->pools.local_tags_cap,
-                       sizeof(*p->pools.local_tags), 8);
-    }
-    size_t i = 0;
-    for (const ScLocalTag *tag = p->local_tags; tag != nullptr; tag = tag->in_scope) {
-        p->pools.local_tags[i++] = (struct ParseLocalTag){
-            .name = tag->name,
-            .decl_name = tag->decl->name,
-            .is_union = tag->decl->record.is_union,
-        };
-    }
-    return count;
-}
-
-static struct ParsePools sc_make_pools_view(const ScParser *p, const struct ParseTok *ptoks,
-                                            size_t local_tag_count) {
+static struct ParsePools sc_make_pools_view(const ScParsePoolState *ps,
+                                            const struct ParseTok *ptoks, size_t tok_len) {
     return (struct ParsePools){
-        .toks = { .ptr = ptoks, .len = p->len },
-        .typedefs = { .ptr = p->typedefs, .len = p->typedef_count },
-        .local_tags = { .ptr = p->pools.local_tags, .len = local_tag_count },
-        .types = { .ptr = p->pools.types, .len = p->pools.types_cap },
-        .exprs = { .ptr = p->pools.exprs, .len = p->pools.exprs_cap },
-        .type_ids = { .ptr = p->pools.type_ids, .len = p->pools.type_ids_cap },
-        .expr_ids = { .ptr = p->pools.expr_ids, .len = p->pools.expr_ids_cap },
-        .params = { .ptr = p->pools.params, .len = p->pools.params_cap },
-        .init_items = { .ptr = p->pools.init_items, .len = p->pools.init_items_cap },
-        .generic_assocs = { .ptr = p->pools.generic_assocs, .len = p->pools.generic_assocs_cap },
-        .lifetimes = { .ptr = p->pools.lifetimes, .len = p->pools.lifetimes_cap },
-        .msg_parts = { .ptr = p->pools.msg_parts, .len = p->pools.msg_parts_cap },
-        .scratch_ids = { .ptr = p->pools.scratch_ids, .len = p->pools.scratch_ids_cap },
+        .toks = { .ptr = ptoks, .len = tok_len },
+        .types = { .ptr = ps->types, .len = ps->types_cap },
+        .exprs = { .ptr = ps->exprs, .len = ps->exprs_cap },
+        .stmts = { .ptr = ps->stmts, .len = ps->stmts_cap },
+        .decls = { .ptr = ps->decls, .len = ps->decls_cap },
+        .type_ids = { .ptr = ps->type_ids, .len = ps->type_ids_cap },
+        .expr_ids = { .ptr = ps->expr_ids, .len = ps->expr_ids_cap },
+        .stmt_ids = { .ptr = ps->stmt_ids, .len = ps->stmt_ids_cap },
+        .decl_ids = { .ptr = ps->decl_ids, .len = ps->decl_ids_cap },
+        .params = { .ptr = ps->params, .len = ps->params_cap },
+        .init_items = { .ptr = ps->init_items, .len = ps->init_items_cap },
+        .generic_assocs = { .ptr = ps->generic_assocs, .len = ps->generic_assocs_cap },
+        .fields = { .ptr = ps->fields, .len = ps->fields_cap },
+        .enum_variants = { .ptr = ps->enum_variants, .len = ps->enum_variants_cap },
+        .switch_cases = { .ptr = ps->switch_cases, .len = ps->switch_cases_cap },
+        .lifetimes = { .ptr = ps->lifetimes, .len = ps->lifetimes_cap },
+        .msg_parts = { .ptr = ps->msg_parts, .len = ps->msg_parts_cap },
+        .scratch_ids = { .ptr = ps->scratch_ids, .len = ps->scratch_ids_cap },
+        .typedefs = { .ptr = ps->typedefs, .len = ps->typedefs_cap },
+        .local_tags = { .ptr = ps->local_tags, .len = ps->local_tags_cap },
     };
 }
 
@@ -829,45 +908,234 @@ static void sc_report_parse_err(ScDiagEngine *diag, enum ParseErrKind kind,
         case PARSE_ERR_TERNARY_COLON:
             msg = "expected ':' in ternary expression";
             break;
+        case PARSE_ERR_VAR_NAME:
+            code = "SC0116";
+            msg = "expected variable name";
+            break;
+        case PARSE_ERR_VAR_SEMI:
+            msg = "expected ';' after variable declaration";
+            break;
+        case PARSE_ERR_LOCAL_TAG_CONFLICT:
+            code = "SC0227";
+            msg = "forward declaration conflicts with the kind of this tag";
+            break;
+        case PARSE_ERR_SA_LPAREN:
+            msg = "expected '(' after static_assert";
+            break;
+        case PARSE_ERR_SA_MSG_STRING:
+            msg = "expected a string after ',' in static_assert";
+            break;
+        case PARSE_ERR_SA_RPAREN:
+            msg = "expected ')' after static_assert";
+            break;
+        case PARSE_ERR_SA_SEMI:
+            msg = "expected ';' after static_assert";
+            break;
+        case PARSE_ERR_ARENA_NAME:
+            code = "SC0123";
+            msg = "expected arena region name after 'arena'";
+            break;
+        case PARSE_ERR_ARENA_OP_SEMI:
+            msg = "expected ';' after arena operation";
+            break;
+        case PARSE_ERR_SWITCH_LPAREN:
+            msg = "expected '(' after 'switch'";
+            break;
+        case PARSE_ERR_SWITCH_RPAREN:
+            msg = "expected ')' after switch condition";
+            break;
+        case PARSE_ERR_SWITCH_LBRACE:
+            msg = "expected '{' in switch";
+            break;
+        case PARSE_ERR_CASE_COLON:
+            msg = "expected ':' after case label";
+            break;
+        case PARSE_ERR_DEFAULT_COLON:
+            msg = "expected ':' after default";
+            break;
+        case PARSE_ERR_SWITCH_LABEL:
+            code = "SC0125";
+            msg = "expected 'case' or 'default' in structured switch";
+            break;
+        case PARSE_ERR_FALLTHROUGH_SEMI:
+            msg = "expected ';' after [[fallthrough]]";
+            break;
+        case PARSE_ERR_FALLTHROUGH_PLACE:
+            code = "SC0124";
+            msg = "[[fallthrough]] must precede the next switch label";
+            break;
+        case PARSE_ERR_SWITCH_RBRACE:
+            msg = "expected '}' after switch";
+            break;
+        case PARSE_ERR_IF_LPAREN:
+            msg = "expected '(' after 'if'";
+            break;
+        case PARSE_ERR_IF_RPAREN:
+            msg = "expected ')' after if condition";
+            break;
+        case PARSE_ERR_DO_WHILE_KW:
+            msg = "expected 'while' after 'do' body";
+            break;
+        case PARSE_ERR_WHILE_LPAREN:
+            msg = "expected '(' after 'while'";
+            break;
+        case PARSE_ERR_DO_WHILE_RPAREN:
+            msg = "expected ')' after do-while condition";
+            break;
+        case PARSE_ERR_DO_WHILE_SEMI:
+            msg = "expected ';' after do-while statement";
+            break;
+        case PARSE_ERR_WHILE_RPAREN:
+            msg = "expected ')' after while condition";
+            break;
+        case PARSE_ERR_FOR_LPAREN:
+            msg = "expected '(' after 'for'";
+            break;
+        case PARSE_ERR_FOR_INIT_SEMI:
+            msg = "expected ';' after for init";
+            break;
+        case PARSE_ERR_FOR_COND_SEMI:
+            msg = "expected ';' after for condition";
+            break;
+        case PARSE_ERR_FOR_RPAREN:
+            msg = "expected ')' after for header";
+            break;
+        case PARSE_ERR_RETURN_SEMI:
+            msg = "expected ';' after return";
+            break;
+        case PARSE_ERR_BREAK_SEMI:
+            msg = "expected ';' after break";
+            break;
+        case PARSE_ERR_CONTINUE_SEMI:
+            msg = "expected ';' after continue";
+            break;
+        case PARSE_ERR_GOTO_LABEL:
+            code = "SC0117";
+            msg = "expected label name after goto";
+            break;
+        case PARSE_ERR_GOTO_SEMI:
+            msg = "expected ';' after goto";
+            break;
+        case PARSE_ERR_EXPR_SEMI:
+            msg = "expected ';' after expression";
+            break;
+        case PARSE_ERR_RECORD_NAME:
+            code = "SC0118";
+            msg = "expected struct/union name";
+            break;
+        case PARSE_ERR_RECORD_FWD_ATTRS:
+            code = "SC0118";
+            msg = "record layout, ownership and lifetimes belong on the definition";
+            break;
+        case PARSE_ERR_RECORD_LBRACE:
+            msg = "expected '{' in struct/union definition";
+            break;
+        case PARSE_ERR_UNION_VARIANT_SEMI:
+            msg = "expected ';' after union variant";
+            break;
+        case PARSE_ERR_UNION_RBRACE:
+            msg = "expected '}' after union";
+            break;
+        case PARSE_ERR_UNION_SEMI:
+            msg = "expected ';' after union";
+            break;
+        case PARSE_ERR_FIELD_NAME:
+            code = "SC0119";
+            msg = "expected field name";
+            break;
+        case PARSE_ERR_STRUCT_FIELD_SEMI:
+            msg = "expected ';' after struct field";
+            break;
+        case PARSE_ERR_STRUCT_SEMI:
+            msg = "expected ';' after struct definition";
+            break;
+        case PARSE_ERR_ENUM_INT_LIT:
+            code = "SC0128";
+            msg = "expected integer literal for enum value";
+            break;
+        case PARSE_ERR_ENUM_RANGE:
+            code = "SC0128";
+            msg = "enum value out of signed 64-bit range";
+            break;
+        case PARSE_ERR_ENUM_DIFF_RANGE:
+            code = "SC0128";
+            msg = "enum value needs a signed difference in the range of its type";
+            break;
+        case PARSE_ERR_ENUM_RPAREN:
+            msg = "expected ')' after enum value";
+            break;
+        case PARSE_ERR_ENUM_NAME:
+            code = "SC0126";
+            msg = "expected enum name";
+            break;
+        case PARSE_ERR_ENUM_LBRACE:
+            msg = "expected '{' in enum definition";
+            break;
+        case PARSE_ERR_ENUM_VARIANT_NAME:
+            code = "SC0127";
+            msg = "expected enum enumerator name";
+            break;
+        case PARSE_ERR_ENUM_IMPLICIT_OVERFLOW:
+            code = "SC0128";
+            msg = "implicit enum value overflows signed 64-bit range";
+            break;
+        case PARSE_ERR_ENUM_RBRACE:
+            msg = "expected '}' after enum";
+            break;
+        case PARSE_ERR_ENUM_SEMI:
+            msg = "expected ';' after enum";
+            break;
+        case PARSE_ERR_TYPEDEF_FIELD_SEMI:
+            msg = "expected ';' after field";
+            break;
+        case PARSE_ERR_TYPEDEF_NAME:
+            code = "SC0120";
+            msg = "expected typedef name";
+            break;
+        case PARSE_ERR_TYPEDEF_SEMI:
+            msg = "expected ';' after typedef";
+            break;
+        case PARSE_ERR_DECL_NAME:
+            code = "SC0121";
+            msg = "expected declaration name";
+            break;
+        case PARSE_ERR_FUNC_ATOMIC_TL:
+            msg = "_Atomic and thread_local are not valid on function declarations";
+            break;
+        case PARSE_ERR_FUNC_PARAMS_RPAREN:
+            msg = "expected ')' after parameter list";
+            break;
+        case PARSE_ERR_FUNC_SIG_END:
+            msg = "expected ';' or '{' after function signature";
+            break;
+        case PARSE_ERR_FILC_EXTERN_STATIC:
+            msg = "[[sc::filc_extern]] function declaration cannot be static";
+            break;
+        case PARSE_ERR_GLOBAL_SEMI:
+            msg = "expected ';' after global declaration";
+            break;
+        case PARSE_ERR_NO_PROGRESS:
+            msg = "parser failed to advance token cursor";
+            break;
     }
     if (msg != nullptr) {
         sc_diag_error(diag, code, span, msg);
     }
 }
 
-/* ---- Linux stack-floor & recursion preflight ---- */
-
-static bool sc_preflight_recursion(ScParser *p) {
-    if (p->diag->recursion_limit_exceeded) return false;
-    if (p->diag->recursion_depth >= p->diag->recursion_limit) {
-        sc_diag_recursion_limit(p->diag, sc_peek(p).span);
-        return false;
-    }
-#ifdef __linux__
-    if ((uintptr_t)__builtin_frame_address(0) < p->diag->recursion_stack_floor) {
-        sc_diag_error(p->diag, "SC0011", sc_peek(p).span,
-                      "compiler recursion exhausted the available stack space");
-        p->diag->recursion_limit_exceeded = true;
-        return false;
-    }
-#endif
-    return true;
-}
-
-static bool sc_handle_parse_status(ScParser *p, const struct ParseResult *res, const char *msg_override) {
-    if (res->final_depth != p->diag->recursion_depth) abort();
-    p->pos = res->end_pos;
-    p->half_closed = res->end_half_closed;
+static bool sc_handle_parse_status(ScDiagEngine *diag, const struct ParseResult *res,
+                                   const char *msg_override) {
+    if (res->final_depth != diag->recursion_depth) abort();
     switch (res->status) {
         case PARSE_OK:
             return true;
         case PARSE_RECURSION_LIMIT:
-            sc_diag_recursion_limit(p->diag, sc_span_from_parse(res->err_span));
+            sc_diag_recursion_limit(diag, sc_span_from_parse(res->err_span));
             return false;
         case PARSE_RECURSION_SUPPRESSED:
             return false;
         case PARSE_ERROR:
-            sc_report_parse_err(p->diag, res->err_kind, sc_span_from_parse(res->err_span), msg_override);
+            sc_report_parse_err(diag, res->err_kind, sc_span_from_parse(res->err_span), msg_override);
             return false;
         case PARSE_GROW:
             abort();
@@ -875,30 +1143,87 @@ static bool sc_handle_parse_status(ScParser *p, const struct ParseResult *res, c
     abort();
 }
 
+static ScSymId sc_parse_intern_msg_parts(ScInterner *intern, const uint32_t *parts,
+                                   uint32_t parts_used, uint32_t start, uint32_t count) {
+    if (count == 0) return SC_SYM_NONE;
+    if (start > parts_used || count > parts_used - start) abort();
+    if (count == 1) return parts[start];
+
+    size_t total_len = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        size_t part_len = sc_intern_len(intern, parts[start + i]);
+        if (part_len > SIZE_MAX - total_len) abort();
+        total_len += part_len;
+    }
+    char *text = malloc(total_len + 1);
+    if (text == nullptr) abort();
+    size_t off = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        size_t part_len = sc_intern_len(intern, parts[start + i]);
+        memcpy(text + off, sc_intern_str(intern, parts[start + i]), part_len);
+        off += part_len;
+    }
+    text[total_len] = '\0';
+    ScSymId out = sc_intern_n(intern, text, total_len);
+    free(text);
+    return out;
+}
+
+/* White-box hook kept for tests/parse_wf_test.c (constructs ScParser directly). */
+[[maybe_unused]] static bool sc_parse_message(ScParser *p, ScSymId *out, const char *expected) {
+    struct ParseTok *temp_ptoks = nullptr;
+    if (p->len > 0 && p->toks != nullptr) {
+        temp_ptoks = sc_build_parse_toks(p->intern, p->toks, p->len);
+    }
+
+    uint32_t *temp_parts = nullptr;
+    size_t temp_parts_cap = 0;
+    struct ParseResult res = {};
+    while (true) {
+        struct ParsePools pools = {
+            .toks = { .ptr = temp_ptoks, .len = p->len },
+            .msg_parts = { .ptr = temp_parts, .len = temp_parts_cap },
+        };
+        struct ParseInput in = {
+            .pos = p->pos,
+            .half_closed = p->half_closed,
+            .recursion_depth = p->diag->recursion_depth,
+            .recursion_limit = p->diag->recursion_limit,
+            .preset_exceeded = p->diag->recursion_limit_exceeded,
+        };
+        res = parse_message_parts(&pools, in);
+        if (res.status == PARSE_GROW) {
+            sc_pool_ensure_cap((void **)&temp_parts, &temp_parts_cap, sizeof(*temp_parts), res.grow_need, 8);
+            continue;
+        }
+        break;
+    }
+
+    p->pos = res.end_pos;
+    p->half_closed = res.end_half_closed;
+    if (!sc_handle_parse_status(p->diag, &res, expected)) {
+        free(temp_parts);
+        free(temp_ptoks);
+        return false;
+    }
+
+    *out = sc_parse_intern_msg_parts(p->intern, temp_parts, res.msg_parts_used, 0, res.msg_parts_used);
+    free(temp_parts);
+    free(temp_ptoks);
+    return true;
+}
+
 /* ---- Non-recursive, O(1)-stack flat pool materialization ---- */
 
-static void sc_materialize_pools(ScParser *p, const struct ParseResult *res) {
-    ScParsePoolState *ps = &p->pools;
-    if (res->types_used > 0) {
-        while (ps->m_types_cap < (size_t)res->types_used) {
-            sc_parser_grow((void **)&ps->m_types, &ps->m_types_cap, sizeof(*ps->m_types), 32);
-        }
-    }
-    if (res->exprs_used > 0) {
-        while (ps->m_exprs_cap < (size_t)res->exprs_used) {
-            sc_parser_grow((void **)&ps->m_exprs, &ps->m_exprs_cap, sizeof(*ps->m_exprs), 64);
-        }
-    }
+static void *sc_alloc_lookup(size_t count, size_t elem_size) {
+    if (count == 0) return nullptr;
+    if (count > SIZE_MAX / elem_size) abort();
+    void *ptr = malloc(count * elem_size);
+    if (ptr == nullptr) abort();
+    return ptr;
+}
 
-    /* Pass 1: allocate all arena nodes up front (handles arbitrary child order). */
-    for (uint32_t i = 0; i < res->types_used; ++i) {
-        ps->m_types[i] = sc_arena_alloc(p->arena, ScAstType);
-    }
-    for (uint32_t i = 0; i < res->exprs_used; ++i) {
-        ps->m_exprs[i] = sc_arena_alloc(p->arena, ScExpr);
-    }
-
-    /* Pass 2a: wire every ScAstType node in O(1) stack. */
+static void materialize_types(ScArena *arena, const ScParsePoolState *ps, const struct ParseResult *res) {
     for (uint32_t i = 0; i < res->types_used; ++i) {
         const struct ParseTypeNode *n = &ps->types[i];
         ScAstType *at = ps->m_types[i];
@@ -919,7 +1244,12 @@ static void sc_materialize_pools(ScParser *p, const struct ParseResult *res) {
                 at->prim = (ScPrimKind)n->prim;
                 break;
             case PARSE_TY_NAMED:
-                at->named.name = n->sym;
+                if (n->is_local_tag) {
+                    if (n->local_tag_id >= res->local_tags_used) abort();
+                    at->named.name = ps->m_local_tags[n->local_tag_id]->name;
+                } else {
+                    at->named.name = n->sym;
+                }
                 at->named.is_struct_tag = n->flag0;
                 at->named.is_union_tag = n->flag1;
                 at->named.is_enum_tag = n->flag2;
@@ -964,7 +1294,7 @@ static void sc_materialize_pools(ScParser *p, const struct ParseResult *res) {
                 if (n->list_count > 0) {
                     if (n->list_start > res->type_ids_used ||
                         n->list_count > res->type_ids_used - n->list_start) abort();
-                    at->func_ptr.params = sc_arena_alloc_array(p->arena, ScAstType *, n->list_count);
+                    at->func_ptr.params = sc_arena_alloc_array(arena, ScAstType *, n->list_count);
                     for (uint32_t k = 0; k < n->list_count; ++k) {
                         uint32_t pid = ps->type_ids[n->list_start + k];
                         if (pid >= res->params_used) abort();
@@ -976,8 +1306,9 @@ static void sc_materialize_pools(ScParser *p, const struct ParseResult *res) {
                 break;
         }
     }
+}
 
-    /* Pass 2b: wire every ScExpr node in O(1) stack. */
+static void materialize_exprs(ScArena *arena, const ScParsePoolState *ps, const struct ParseResult *res) {
     for (uint32_t i = 0; i < res->exprs_used; ++i) {
         const struct ParseExprNode *n = &ps->exprs[i];
         ScExpr *e = ps->m_exprs[i];
@@ -1036,7 +1367,7 @@ static void sc_materialize_pools(ScParser *p, const struct ParseResult *res) {
                 if (n->list_count > 0) {
                     if (n->list_start > res->expr_ids_used ||
                         n->list_count > res->expr_ids_used - n->list_start) abort();
-                    e->call.args = sc_arena_alloc_array(p->arena, ScExpr *, n->list_count);
+                    e->call.args = sc_arena_alloc_array(arena, ScExpr *, n->list_count);
                     for (uint32_t k = 0; k < n->list_count; ++k) {
                         uint32_t aid = ps->expr_ids[n->list_start + k];
                         if (aid >= res->exprs_used) abort();
@@ -1092,7 +1423,7 @@ static void sc_materialize_pools(ScParser *p, const struct ParseResult *res) {
                 if (n->list_count > 0) {
                     if (n->list_start > res->expr_ids_used ||
                         n->list_count > res->expr_ids_used - n->list_start) abort();
-                    e->init_list.items = sc_arena_alloc_array(p->arena, ScInitItem, n->list_count);
+                    e->init_list.items = sc_arena_alloc_array(arena, ScInitItem, n->list_count);
                     for (uint32_t k = 0; k < n->list_count; ++k) {
                         uint32_t iid = ps->expr_ids[n->list_start + k];
                         if (iid >= res->init_items_used) abort();
@@ -1122,7 +1453,7 @@ static void sc_materialize_pools(ScParser *p, const struct ParseResult *res) {
                 if (n->list_count > 0) {
                     if (n->list_start > res->expr_ids_used ||
                         n->list_count > res->expr_ids_used - n->list_start) abort();
-                    e->generic.associations = sc_arena_alloc_array(p->arena, ScGenericAssociation, n->list_count);
+                    e->generic.associations = sc_arena_alloc_array(arena, ScGenericAssociation, n->list_count);
                     for (uint32_t k = 0; k < n->list_count; ++k) {
                         uint32_t aid = ps->expr_ids[n->list_start + k];
                         if (aid >= res->generic_assocs_used) abort();
@@ -1145,1248 +1476,354 @@ static void sc_materialize_pools(ScParser *p, const struct ParseResult *res) {
     }
 }
 
-static ScAstType *materialize_type(ScParser *p, const struct ParseResult *res) {
-    if (res->root_id >= res->types_used) abort();
-    sc_materialize_pools(p, res);
-    return p->pools.m_types[res->root_id];
-}
+static void materialize_stmt(ScArena *arena, ScInterner *intern,
+                             const ScParsePoolState *ps, const struct ParseResult *res) {
+    for (uint32_t i = 0; i < res->stmts_used; ++i) {
+        const struct ParseStmtNode *n = &ps->stmts[i];
+        ScStmt *s = ps->m_stmts[i];
+        s->kind = (ScStmtKind)n->kind;
+        s->span = sc_span_from_parse(n->span);
 
-static ScExpr *materialize_expr(ScParser *p, const struct ParseResult *res) {
-    if (res->root_id >= res->exprs_used) abort();
-    sc_materialize_pools(p, res);
-    return p->pools.m_exprs[res->root_id];
-}
-
-/* ---- Stage 15b host adapters (delegating to parse.sc) ---- */
-
-/* The message of a static_assert or an attribute: strings, which C joins. An
- * encoding prefix changes nothing, because no program can read the message.
- * Kept as a white-box hook for tests/parse_wf_test.c (which may construct
- * ScParser directly without calling sc_parse). */
-static bool sc_parse_message(ScParser *p, ScSymId *out, const char *expected) {
-    struct ParseTok *temp_ptoks = nullptr;
-    const struct ParseTok *ptoks = p->ptoks;
-    if (ptoks == nullptr && p->len > 0 && p->toks != nullptr) {
-        temp_ptoks = sc_build_parse_toks(p->intern, p->toks, p->len);
-        ptoks = temp_ptoks;
-    }
-
-    uint32_t *temp_parts = nullptr;
-    size_t temp_parts_cap = 0;
-    const bool use_temp_parts = (temp_ptoks != nullptr);
-
-    struct ParseResult res = {};
-    while (true) {
-        struct ParsePools pools = sc_make_pools_view(p, ptoks, 0);
-        if (use_temp_parts) {
-            pools.msg_parts = (sc_slice_uint32_t){ .ptr = temp_parts, .len = temp_parts_cap };
+        switch (n->kind) {
+            case PARSE_STMT_BLOCK:
+                s->block.count = n->list_count;
+                if (n->list_count > 0) {
+                    if (n->list_start > res->stmt_ids_used ||
+                        n->list_count > res->stmt_ids_used - n->list_start) abort();
+                    s->block.stmts = sc_arena_alloc_array(arena, ScStmt *, n->list_count);
+                    for (uint32_t k = 0; k < n->list_count; ++k) {
+                        uint32_t sid = ps->stmt_ids[n->list_start + k];
+                        if (sid >= res->stmts_used) abort();
+                        s->block.stmts[k] = ps->m_stmts[sid];
+                    }
+                }
+                break;
+            case PARSE_STMT_VAR:
+                if (n->type_id >= res->types_used) abort();
+                s->var.name = n->sym;
+                s->var.type = ps->m_types[n->type_id];
+                if (n->expr0 != SC_PARSE_NONE) {
+                    if (n->expr0 >= res->exprs_used) abort();
+                    s->var.init = ps->m_exprs[n->expr0];
+                }
+                s->var.is_const = n->flag0;
+                s->var.is_static = n->flag1;
+                break;
+            case PARSE_STMT_EXPR:
+                if (n->expr0 >= res->exprs_used) abort();
+                s->expr.expr = ps->m_exprs[n->expr0];
+                break;
+            case PARSE_STMT_IF:
+                if (n->expr0 >= res->exprs_used || n->stmt0 >= res->stmts_used) abort();
+                s->if_s.cond = ps->m_exprs[n->expr0];
+                s->if_s.then_br = ps->m_stmts[n->stmt0];
+                if (n->stmt1 != SC_PARSE_NONE) {
+                    if (n->stmt1 >= res->stmts_used) abort();
+                    s->if_s.else_br = ps->m_stmts[n->stmt1];
+                }
+                break;
+            case PARSE_STMT_WHILE:
+            case PARSE_STMT_DO_WHILE:
+                if (n->expr0 >= res->exprs_used || n->stmt0 >= res->stmts_used) abort();
+                s->while_s.cond = ps->m_exprs[n->expr0];
+                s->while_s.body = ps->m_stmts[n->stmt0];
+                break;
+            case PARSE_STMT_FOR:
+                if (n->stmt1 >= res->stmts_used) abort();
+                if (n->stmt0 != SC_PARSE_NONE) {
+                    if (n->stmt0 >= res->stmts_used) abort();
+                    s->for_s.init = ps->m_stmts[n->stmt0];
+                }
+                if (n->expr0 != SC_PARSE_NONE) {
+                    if (n->expr0 >= res->exprs_used) abort();
+                    s->for_s.cond = ps->m_exprs[n->expr0];
+                }
+                if (n->expr1 != SC_PARSE_NONE) {
+                    if (n->expr1 >= res->exprs_used) abort();
+                    s->for_s.step = ps->m_exprs[n->expr1];
+                }
+                s->for_s.body = ps->m_stmts[n->stmt1];
+                break;
+            case PARSE_STMT_RETURN:
+                if (n->expr0 != SC_PARSE_NONE) {
+                    if (n->expr0 >= res->exprs_used) abort();
+                    s->ret.expr = ps->m_exprs[n->expr0];
+                }
+                break;
+            case PARSE_STMT_BREAK:
+            case PARSE_STMT_CONTINUE:
+                break;
+            case PARSE_STMT_GOTO:
+                s->goto_s.label = n->sym;
+                break;
+            case PARSE_STMT_LABEL:
+                if (n->stmt0 >= res->stmts_used) abort();
+                s->label_s.label = n->sym;
+                s->label_s.stmt = ps->m_stmts[n->stmt0];
+                break;
+            case PARSE_STMT_SWITCH:
+                if (n->expr0 >= res->exprs_used) abort();
+                s->switch_s.cond = ps->m_exprs[n->expr0];
+                s->switch_s.case_count = n->list_count;
+                if (n->list_count > 0) {
+                    if (n->list_start > res->stmt_ids_used ||
+                        n->list_count > res->stmt_ids_used - n->list_start) abort();
+                    s->switch_s.cases = sc_arena_alloc_array(arena, ScSwitchCase, n->list_count);
+                    for (uint32_t k = 0; k < n->list_count; ++k) {
+                        uint32_t cid = ps->stmt_ids[n->list_start + k];
+                        if (cid >= res->switch_cases_used) abort();
+                        const struct ParseSwitchCase *pc = &ps->switch_cases[cid];
+                        ScSwitchCase *sc = &s->switch_s.cases[k];
+                        sc->is_default = pc->is_default;
+                        sc->fallthrough = pc->fallthrough;
+                        sc->span = sc_span_from_parse(pc->span);
+                        if (pc->label_expr != SC_PARSE_NONE) {
+                            if (pc->label_expr >= res->exprs_used) abort();
+                            sc->label = ps->m_exprs[pc->label_expr];
+                        }
+                        sc->stmt_count = pc->stmt_count;
+                        if (pc->stmt_count > 0) {
+                            if (pc->stmt_start > res->stmt_ids_used ||
+                                pc->stmt_count > res->stmt_ids_used - pc->stmt_start) abort();
+                            sc->stmts = sc_arena_alloc_array(arena, ScStmt *, pc->stmt_count);
+                            for (uint32_t j = 0; j < pc->stmt_count; ++j) {
+                                uint32_t sid = ps->stmt_ids[pc->stmt_start + j];
+                                if (sid >= res->stmts_used) abort();
+                                sc->stmts[j] = ps->m_stmts[sid];
+                            }
+                        }
+                    }
+                }
+                break;
+            case PARSE_STMT_DEFER:
+                if (n->stmt0 >= res->stmts_used) abort();
+                s->defer_s.body = ps->m_stmts[n->stmt0];
+                break;
+            case PARSE_STMT_ARENA:
+                if (n->stmt0 >= res->stmts_used) abort();
+                s->arena_s.name = n->sym;
+                s->arena_s.body = ps->m_stmts[n->stmt0];
+                break;
+            case PARSE_STMT_ARENA_RESET:
+            case PARSE_STMT_ARENA_FREE:
+                s->arena_op.name = n->sym;
+                break;
+            case PARSE_STMT_STATIC_ASSERT:
+                if (n->expr0 >= res->exprs_used) abort();
+                s->static_assert_s.cond = ps->m_exprs[n->expr0];
+                s->static_assert_s.msg = sc_parse_intern_msg_parts(
+                    intern, ps->msg_parts, res->msg_parts_used, n->list_start, n->list_count);
+                break;
         }
-        struct ParseInput in = {
-            .pos = p->pos,
-            .half_closed = p->half_closed,
-            .recursion_depth = p->diag->recursion_depth,
-            .recursion_limit = p->diag->recursion_limit,
-            .preset_exceeded = p->diag->recursion_limit_exceeded,
-        };
-        res = parse_message_parts(&pools, in);
-        if (res.status == PARSE_GROW) {
-            if (use_temp_parts) {
-                sc_pool_ensure_cap((void **)&temp_parts, &temp_parts_cap, sizeof(*temp_parts), res.grow_need, 8);
-            } else {
-                sc_pools_grow(&p->pools, res.grow_pool, res.grow_need);
+    }
+}
+
+static void materialize_decl(ScArena *arena, ScInterner *intern, const ScTokenVec *tokens,
+                             ScFileId root_file, const ScParsePoolState *ps, const struct ParseResult *res) {
+    for (uint32_t i = 0; i < res->decls_used; ++i) {
+        const struct ParseDeclNode *n = &ps->decls[i];
+        ScDecl *d = ps->m_decls[i];
+        d->kind = (ScDeclKind)n->kind;
+        d->name = n->name;
+        d->span = sc_span_from_parse(n->span);
+
+        if (n->kind == PARSE_DECL_STRUCT || n->kind == PARSE_DECL_ENUM) {
+            if (n->tok_start > tokens->len || n->tok_len > tokens->len - n->tok_start) abort();
+            ScToken *definition = sc_arena_alloc_array(arena, ScToken, n->tok_len);
+            if (n->tok_len > 0) {
+                memcpy(definition, tokens->data + n->tok_start, n->tok_len * sizeof(*definition));
             }
-            continue;
+            d->tag_tokens = definition;
+            d->tag_token_count = n->tok_len;
+            d->tag_input = root_file;
         }
-        break;
-    }
 
-    if (!sc_handle_parse_status(p, &res, expected)) {
-        free(temp_parts);
-        free(temp_ptoks);
-        return false;
-    }
-
-    const uint32_t *parts = use_temp_parts ? temp_parts : p->pools.msg_parts;
-    size_t total_len = 0;
-    for (uint32_t i = 0; i < res.msg_parts_used; ++i) {
-        size_t part_len = sc_intern_len(p->intern, parts[i]);
-        if (part_len > SIZE_MAX - total_len) abort();
-        total_len += part_len;
-    }
-
-    if (res.msg_parts_used == 1) {
-        *out = parts[0];
-    } else {
-        char *text = malloc(total_len + 1);
-        if (text == nullptr) abort();
-        size_t off = 0;
-        for (uint32_t i = 0; i < res.msg_parts_used; ++i) {
-            size_t part_len = sc_intern_len(p->intern, parts[i]);
-            memcpy(text + off, sc_intern_str(p->intern, parts[i]), part_len);
-            off += part_len;
+        switch (n->kind) {
+            case PARSE_DECL_FUNC:
+                if (n->type_id >= res->types_used) abort();
+                d->func.ret_type = ps->m_types[n->type_id];
+                d->func.param_count = n->list_count;
+                if (n->stmt_id != SC_PARSE_NONE) {
+                    if (n->stmt_id >= res->stmts_used) abort();
+                    d->func.body = ps->m_stmts[n->stmt_id];
+                }
+                d->func.is_extern = n->flag0;
+                d->func.is_filc_extern = n->flag1;
+                d->func.is_static = n->flag2;
+                d->func.is_variadic = n->flag3;
+                if (n->requires_lock_count > SC_MAX_FUNC_LOCKS) abort();
+                d->func.requires_lock_count = n->requires_lock_count;
+                for (uint8_t li = 0; li < n->requires_lock_count; ++li) {
+                    d->func.requires_locks[li] = n->requires_locks[li];
+                }
+                if (n->list_count > 0) {
+                    if (n->list_start > res->type_ids_used ||
+                        n->list_count > res->type_ids_used - n->list_start) abort();
+                    d->func.params = sc_arena_alloc_array(arena, ScParam, n->list_count);
+                    for (uint32_t k = 0; k < n->list_count; ++k) {
+                        uint32_t pid = ps->type_ids[n->list_start + k];
+                        if (pid >= res->params_used) abort();
+                        const struct ParseParamNode *pn = &ps->params[pid];
+                        if (pn->type_id >= res->types_used) abort();
+                        d->func.params[k] = (ScParam){
+                            .name = pn->name,
+                            .type = ps->m_types[pn->type_id],
+                            .span = sc_span_from_parse(pn->span),
+                        };
+                    }
+                }
+                break;
+            case PARSE_DECL_STRUCT:
+                d->record.is_union = n->flag0;
+                d->record.is_forward = n->flag1;
+                d->record.is_cell = n->flag2;
+                d->record.is_packed = n->flag3;
+                d->record.tagged_by = n->sym0;
+                d->record.drop_fn = n->sym1;
+                d->record.drop_ptr_fn = n->sym2;
+                d->record.lifetime_param_count = n->lt_count;
+                if (n->lt_count > 0) {
+                    if (n->lt_start > res->lifetimes_used ||
+                        n->lt_count > res->lifetimes_used - n->lt_start) abort();
+                    d->record.lifetime_params = sc_arena_alloc_array(arena, ScSymId, n->lt_count);
+                    memcpy(d->record.lifetime_params, ps->lifetimes + n->lt_start,
+                           n->lt_count * sizeof(ScSymId));
+                }
+                d->record.field_count = n->list_count;
+                if (n->list_count > 0) {
+                    if (n->list_start > res->fields_used ||
+                        n->list_count > res->fields_used - n->list_start) abort();
+                    d->record.fields = sc_arena_alloc_array(arena, ScFieldDecl, n->list_count);
+                    for (uint32_t k = 0; k < n->list_count; ++k) {
+                        const struct ParseFieldDecl *pf = &ps->fields[n->list_start + k];
+                        if (pf->type_id >= res->types_used) abort();
+                        ScExpr *bw = nullptr;
+                        if (pf->bit_width_expr != SC_PARSE_NONE) {
+                            if (pf->bit_width_expr >= res->exprs_used) abort();
+                            bw = ps->m_exprs[pf->bit_width_expr];
+                        }
+                        d->record.fields[k] = (ScFieldDecl){
+                            .name = pf->name,
+                            .type = ps->m_types[pf->type_id],
+                            .span = sc_span_from_parse(pf->span),
+                            .is_union_variant = pf->is_union_variant,
+                            .when_variant = pf->when_variant,
+                            .counted_by = pf->counted_by,
+                            .sized_by = pf->sized_by,
+                            .bit_width = bw,
+                        };
+                    }
+                }
+                break;
+            case PARSE_DECL_ENUM:
+                if (n->type_id != SC_PARSE_NONE) {
+                    if (n->type_id >= res->types_used) abort();
+                    d->enum_d.underlying_type = ps->m_types[n->type_id];
+                }
+                d->enum_d.variant_count = n->list_count;
+                if (n->list_count > 0) {
+                    if (n->list_start > res->enum_variants_used ||
+                        n->list_count > res->enum_variants_used - n->list_start) abort();
+                    d->enum_d.variants = sc_arena_alloc_array(arena, ScEnumVariant, n->list_count);
+                    for (uint32_t k = 0; k < n->list_count; ++k) {
+                        const struct ParseEnumVariant *pv = &ps->enum_variants[n->list_start + k];
+                        d->enum_d.variants[k] = (ScEnumVariant){
+                            .name = pv->name,
+                            .value = pv->value,
+                            .span = sc_span_from_parse(pv->span),
+                        };
+                    }
+                }
+                break;
+            case PARSE_DECL_TYPEDEF:
+                if (n->type_id >= res->types_used) abort();
+                d->typedef_d.type = ps->m_types[n->type_id];
+                break;
+            case PARSE_DECL_GLOBAL:
+                if (n->type_id >= res->types_used) abort();
+                d->global.type = ps->m_types[n->type_id];
+                if (n->expr_id != SC_PARSE_NONE) {
+                    if (n->expr_id >= res->exprs_used) abort();
+                    d->global.init = ps->m_exprs[n->expr_id];
+                }
+                d->global.is_const = n->flag0;
+                d->global.is_static = n->flag1;
+                d->global.is_atomic = n->flag2;
+                d->global.is_thread_local = n->flag3;
+                d->global.guarded_by = n->sym0;
+                break;
+            case PARSE_DECL_STATIC_ASSERT:
+                if (n->expr_id >= res->exprs_used) abort();
+                d->static_assert_d.cond = ps->m_exprs[n->expr_id];
+                d->static_assert_d.msg = sc_parse_intern_msg_parts(
+                    intern, ps->msg_parts, res->msg_parts_used, n->list_start, n->list_count);
+                break;
         }
-        text[total_len] = '\0';
-        *out = sc_intern_n(p->intern, text, total_len);
-        free(text);
     }
-
-    free(temp_parts);
-    free(temp_ptoks);
-    return true;
 }
 
-static void sc_register_typedef(ScParser *p, ScSymId name) {
-    if (p->typedef_count > 0 &&
-        parse_typedef_list_contains((sc_slice_c_uint32_t){ .ptr = p->typedefs, .len = p->typedef_count },
-                                    p->typedef_count, name)) {
-        return;
-    }
-    if (p->typedef_count >= p->typedef_cap) {
-        void *buf = p->typedefs;
-        sc_parser_grow(&buf, &p->typedef_cap, sizeof(ScSymId), 32);
-        p->typedefs = buf;
-    }
-    p->typedefs[p->typedef_count++] = name;
-}
+static void sc_materialize_tu(ScArena *arena, ScInterner *intern, const ScTokenVec *tokens,
+                              ScParsePoolState *ps, const struct ParseResult *res,
+                              ScTranslationUnit *out_tu) {
+    const ScFileId root_file = tokens->data[tokens->len - 1].span.file_id;
 
-static bool sc_starts_type(const ScParser *p) {
-    if (p->ptoks == nullptr || p->len == 0) return false;
-    return parse_starts_type_at(
-        (sc_slice_c_struct_ParseTok){ .ptr = p->ptoks, .len = p->len },
-        p->pos,
-        (sc_slice_c_uint32_t){ .ptr = p->typedefs, .len = p->typedef_count },
-        p->typedef_count);
-}
+    ps->m_local_tags = sc_alloc_lookup(res->local_tags_used, sizeof(*ps->m_local_tags));
+    ps->m_types = sc_alloc_lookup(res->types_used, sizeof(*ps->m_types));
+    ps->m_exprs = sc_alloc_lookup(res->exprs_used, sizeof(*ps->m_exprs));
+    ps->m_stmts = sc_alloc_lookup(res->stmts_used, sizeof(*ps->m_stmts));
+    ps->m_decls = sc_alloc_lookup(res->decls_used, sizeof(*ps->m_decls));
 
-/* Forward declarations */
-static ScExpr *sc_parse_expr(ScParser *p);
-static ScExpr *sc_parse_assign(ScParser *p);
-static ScStmt *sc_parse_stmt(ScParser *p);
-static ScStmt *sc_parse_block(ScParser *p);
-static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name);
-
-typedef struct ParseAttrs ScAttrInfo;
-
-[[nodiscard]] static bool sc_validate_attrs(ScParser *p, const ScAttrInfo *attrs, ScSpan next_span,
-                                            bool allow_packed, bool allow_cell, bool allow_guarded_by,
-                                            bool allow_requires_lock, bool allow_filc_extern) {
-    struct ParseResult res = parse_validate_attrs(
-        attrs, sc_span_to_parse(next_span),
-        allow_packed, allow_cell, allow_guarded_by, allow_requires_lock, allow_filc_extern);
-    if (res.status == PARSE_OK) return true;
-    sc_report_parse_err(p->diag, res.err_kind, sc_span_from_parse(res.err_span), nullptr);
-    return false;
-}
-
-[[nodiscard]] static bool sc_reject_misplaced_attrs(ScParser *p, const ScAttrInfo *attrs,
-                                                    bool allow_cell, bool allow_guarded_by,
-                                                    bool allow_requires_lock, bool allow_filc_extern) {
-    return sc_validate_attrs(p, attrs, (ScSpan){}, true,
-                             allow_cell, allow_guarded_by, allow_requires_lock, allow_filc_extern);
-}
-
-[[nodiscard]] static bool sc_parse_attributes(ScParser *p, ScAttrInfo *out) {
-    struct ParseResult res = {};
-    while (true) {
-        struct ParsePools pools = sc_make_pools_view(p, p->ptoks, 0);
-        struct ParseInput in = {
-            .pos = p->pos,
-            .half_closed = p->half_closed,
-            .recursion_depth = p->diag->recursion_depth,
-            .recursion_limit = p->diag->recursion_limit,
-            .preset_exceeded = p->diag->recursion_limit_exceeded,
-        };
-        struct ParseAttrs dummy = {};
-        res = parse_attributes_into(&pools, in, out != nullptr ? out : &dummy, out != nullptr);
-        if (res.status == PARSE_GROW) {
-            sc_pools_grow(&p->pools, res.grow_pool, res.grow_need);
-            continue;
-        }
-        break;
-    }
-    return sc_handle_parse_status(p, &res, nullptr);
-}
-
-[[nodiscard]] static bool sc_parse_lifetime_params(ScParser *p, ScSymId **out_list, size_t *out_count) {
-    const bool record = (out_list != nullptr && out_count != nullptr);
-    struct ParseResult res = {};
-    while (true) {
-        struct ParsePools pools = sc_make_pools_view(p, p->ptoks, 0);
-        struct ParseInput in = {
-            .pos = p->pos,
-            .half_closed = p->half_closed,
-            .recursion_depth = p->diag->recursion_depth,
-            .recursion_limit = p->diag->recursion_limit,
-            .preset_exceeded = p->diag->recursion_limit_exceeded,
-        };
-        res = parse_lifetime_params_into(&pools, in, record);
-        if (res.status == PARSE_GROW) {
-            sc_pools_grow(&p->pools, res.grow_pool, res.grow_need);
-            continue;
-        }
-        break;
-    }
-    if (!sc_handle_parse_status(p, &res, nullptr)) return false;
-    if (record && res.lifetimes_used > 0) {
-        *out_list = sc_arena_alloc_array(p->arena, ScSymId, res.lifetimes_used);
-        memcpy(*out_list, p->pools.lifetimes, res.lifetimes_used * sizeof(ScSymId));
-        *out_count = res.lifetimes_used;
-    }
-    return true;
-}
-
-static ScAstType *sc_parse_base_type(ScParser *p) {
-    size_t lt_count = sc_snapshot_local_tags(p);
-    struct ParseResult res = {};
-    while (true) {
-        struct ParsePools pools = sc_make_pools_view(p, p->ptoks, lt_count);
-        struct ParseInput in = {
-            .pos = p->pos,
-            .half_closed = p->half_closed,
-            .recursion_depth = p->diag->recursion_depth,
-            .recursion_limit = p->diag->recursion_limit,
-            .preset_exceeded = p->diag->recursion_limit_exceeded,
-        };
-        res = parse_base_type_into(&pools, in);
-        if (res.status == PARSE_GROW) {
-            sc_pools_grow(&p->pools, res.grow_pool, res.grow_need);
-            continue;
-        }
-        break;
-    }
-    if (!sc_handle_parse_status(p, &res, nullptr)) return nullptr;
-    return materialize_type(p, &res);
-}
-
-static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name) {
-    if (!sc_preflight_recursion(p)) return nullptr;
-    size_t lt_count = sc_snapshot_local_tags(p);
-    struct ParseResult res = {};
-    while (true) {
-        struct ParsePools pools = sc_make_pools_view(p, p->ptoks, lt_count);
-        struct ParseInput in = {
-            .pos = p->pos,
-            .half_closed = p->half_closed,
-            .recursion_depth = p->diag->recursion_depth,
-            .recursion_limit = p->diag->recursion_limit,
-            .preset_exceeded = p->diag->recursion_limit_exceeded,
-            .want_name = (out_name != nullptr),
-        };
-        res = parse_type_with_declarator_into(&pools, in);
-        if (res.status == PARSE_GROW) {
-            sc_pools_grow(&p->pools, res.grow_pool, res.grow_need);
-            continue;
-        }
-        break;
-    }
-    if (!sc_handle_parse_status(p, &res, nullptr)) return nullptr;
-    if (out_name != nullptr) *out_name = res.decl_name;
-    return materialize_type(p, &res);
-}
-
-static ScExpr *sc_parse_assign(ScParser *p) {
-    if (!sc_preflight_recursion(p)) return nullptr;
-    size_t lt_count = sc_snapshot_local_tags(p);
-    struct ParseResult res = {};
-    while (true) {
-        struct ParsePools pools = sc_make_pools_view(p, p->ptoks, lt_count);
-        struct ParseInput in = {
-            .pos = p->pos,
-            .half_closed = p->half_closed,
-            .recursion_depth = p->diag->recursion_depth,
-            .recursion_limit = p->diag->recursion_limit,
-            .preset_exceeded = p->diag->recursion_limit_exceeded,
-        };
-        res = parse_assign_into(&pools, in);
-        if (res.status == PARSE_GROW) {
-            sc_pools_grow(&p->pools, res.grow_pool, res.grow_need);
-            continue;
-        }
-        break;
-    }
-    if (!sc_handle_parse_status(p, &res, nullptr)) return nullptr;
-    return materialize_expr(p, &res);
-}
-
-static ScExpr *sc_parse_expr(ScParser *p) {
-    return sc_parse_assign(p);
-}
-
-/* ---- Statements, Blocks, Switches, Local-Tag hoisting & Top-Level Decls (Stage 15c) ---- */
-
-static ScStmt *sc_parse_var_decl(ScParser *p, bool require_semi) {
-    ScSpan start = sc_peek(p).span;
-    bool is_static = sc_match(p, SC_TOK_KW_STATIC);
-    ScSymId name = SC_SYM_NONE;
-    ScAstType *ty = sc_parse_type_with_declarator(p, &name);
-    if (ty == nullptr) return nullptr;
-    if (name == SC_SYM_NONE) {
-        sc_diag_error(p->diag, "SC0116", sc_peek(p).span, "expected variable name");
-        return nullptr;
-    }
-    ScExpr *init = nullptr;
-    if (sc_match(p, SC_TOK_EQ)) {
-        init = sc_parse_assign(p);
-        if (init == nullptr) return nullptr;
-    }
-    ScToken end = sc_peek(p);
-    if (require_semi && !sc_expect(p, SC_TOK_SEMI, "expected ';' after variable declaration")) {
-        return nullptr;
-    }
-    ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-    s->kind = SC_STMT_VAR;
-    s->span = sc_span_merge(start, end.span);
-    s->var.name = name;
-    s->var.type = ty;
-    s->var.init = init;
-    s->var.is_const = ty->is_const;
-    s->var.is_static = is_static;
-    return s;
-}
-
-static ScStmt *sc_parse_block_item(ScParser *p) {
-    ScToken kind = sc_peek(p);
-    if (!parse_is_local_record_fwd((enum ParseTokKind)kind.kind,
-                                   (enum ParseTokKind)sc_peek_at(p, 1).kind,
-                                   (enum ParseTokKind)sc_peek_at(p, 2).kind)) {
-        return sc_parse_stmt(p);
-    }
-    sc_advance(p);
-    ScToken name = sc_advance(p);
-    ScToken semi = sc_advance(p);
-    bool is_union = kind.kind == SC_TOK_KW_UNION;
-    const ScLocalTag *prior = sc_find_local_tag(p, name.sym, p->block_tags);
-    if (prior != nullptr && prior->decl->record.is_union != is_union) {
-        sc_diag_error(p->diag, "SC0227", name.span, "forward declaration conflicts with the kind of this tag");
-        return nullptr;
-    }
-    if (prior == nullptr) {
-        /* Backend A emits these opaque types as declarations with unique
-         * names. References have already been bound in their block scope. */
+    /* Pass 1: allocate hoisted local forward tags in exact creation order and
+     * all arena AST nodes up front so Pass 2 wires arbitrarily ordered indices. */
+    for (uint32_t i = 0; i < res->local_tags_used; ++i) {
         uint8_t unique[80];
-        ScFileId root = p->toks[p->len - 1].span.file_id;
-        if (p->local_tag_count == SIZE_MAX) abort();
         struct ParseFormatResult fmt = parse_format_local_tag(
-            root, p->local_tag_count++, (sc_slice_uint8_t){ .ptr = unique, .len = sizeof(unique) });
+            root_file, (size_t)i, (sc_slice_uint8_t){ .ptr = unique, .len = sizeof(unique) });
         if (!fmt.ok) abort();
-        ScDecl *decl = sc_arena_alloc(p->arena, ScDecl);
-        *decl = (ScDecl){ .kind = SC_DECL_STRUCT, .name = sc_intern_n(p->intern, (const char *)unique, fmt.len),
-                         .span = name.span, .tag_input = root,
-                         .record = { .is_forward = true, .is_union = is_union } };
-        ScLocalTag *tag = sc_arena_alloc(p->arena, ScLocalTag);
-        *tag = (ScLocalTag){ .name = name.sym, .decl = decl, .in_scope = p->local_tags, .all = p->all_local_tags };
-        p->local_tags = p->all_local_tags = tag;
-    }
-    ScStmt *empty = sc_arena_alloc(p->arena, ScStmt);
-    empty->kind = SC_STMT_BLOCK;
-    empty->span = sc_span_merge(kind.span, semi.span);
-    return empty;
-}
-
-static ScStmt *sc_parse_block(ScParser *p) {
-    ScToken lb = sc_peek(p);
-    if (!sc_expect(p, SC_TOK_LBRACE, "expected '{'")) return nullptr;
-
-    ScStmt **stmts = nullptr;
-    size_t count = 0;
-    size_t cap = 0;
-    const ScLocalTag *outer = p->block_tags;
-    p->block_tags = p->local_tags;
-
-    while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
-        size_t before = p->pos;
-        ScStmt *st = sc_parse_block_item(p);
-        if (st == nullptr || p->pos <= before) {
-            p->local_tags = p->block_tags;
-            p->block_tags = outer;
-            free(stmts);
-            return nullptr;
-        }
-        if (count >= cap) {
-            void *buf = stmts;
-            sc_parser_grow(&buf, &cap, sizeof(ScStmt *), 8);
-            stmts = buf;
-        }
-        stmts[count++] = st;
-    }
-    ScToken rb = sc_peek(p);
-    p->local_tags = p->block_tags;
-    p->block_tags = outer;
-    if (!sc_expect(p, SC_TOK_RBRACE, "expected '}'")) { free(stmts); return nullptr; }
-
-    ScStmt *blk = sc_arena_alloc(p->arena, ScStmt);
-    blk->kind = SC_STMT_BLOCK;
-    blk->span = sc_span_merge(lb.span, rb.span);
-    blk->block.count = count;
-    if (count > 0) {
-        blk->block.stmts = sc_arena_alloc_array(p->arena, ScStmt *, count);
-        memcpy(blk->block.stmts, stmts, count * sizeof(ScStmt *));
-    }
-    free(stmts);
-    return blk;
-}
-
-/* static_assert(condition, message); after its keyword. */
-static bool sc_parse_static_assert(ScParser *p, ScExpr **condition, ScSymId *message, ScSpan *end) {
-    *message = SC_SYM_NONE;
-    if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after static_assert")) return false;
-    *condition = sc_parse_assign(p);
-    if (*condition == nullptr) return false;
-    if (sc_match(p, SC_TOK_COMMA) && !sc_parse_message(p, message, "expected a string after ',' in static_assert")) return false;
-    if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after static_assert")) return false;
-    *end = sc_peek(p).span;
-    return sc_expect(p, SC_TOK_SEMI, "expected ';' after static_assert");
-}
-
-static ScStmt *sc_parse_stmt_impl(ScParser *p);
-
-static ScStmt *sc_parse_stmt(ScParser *p) {
-    if (!sc_recursion_enter(p->diag, sc_peek(p).span)) return nullptr;
-    ScStmt *result = sc_parse_stmt_impl(p);
-    sc_recursion_leave(p->diag);
-    return result;
-}
-
-static ScStmt *sc_parse_stmt_impl(ScParser *p) {
-    ScAttrInfo sattrs = {};
-    if (!sc_parse_attributes(p, &sattrs)) return nullptr;
-    if (!sc_validate_attrs(p, &sattrs, sc_peek(p).span, false, false, false, false, false)) return nullptr;
-    ScToken t = sc_peek(p);
-
-    if (t.kind == SC_TOK_LBRACE) {
-        return sc_parse_block(p);
-    }
-    if (t.kind == SC_TOK_KW_STATIC_ASSERT) {
-        sc_advance(p);
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_STATIC_ASSERT;
-        ScSpan end;
-        if (!sc_parse_static_assert(p, &s->static_assert_s.cond, &s->static_assert_s.msg, &end)) return nullptr;
-        s->span = sc_span_merge(t.span, end);
-        return s;
-    }
-    if (t.kind == SC_TOK_KW_ARENA) {
-        sc_advance(p);
-        if (sc_peek(p).kind != SC_TOK_IDENT) {
-            sc_diag_error(p->diag, "SC0123", sc_peek(p).span, "expected arena region name after 'arena'");
-            return nullptr;
-        }
-        ScToken aname = sc_advance(p);
-        if (sc_peek(p).kind == SC_TOK_IDENT) {
-            const char *op = sc_intern_str(p->intern, aname.sym);
-            bool reset = strcmp(op, "reset") == 0;
-            if (reset || strcmp(op, "free") == 0) {
-                ScToken name = sc_advance(p);
-                ScToken end = sc_peek(p);
-                if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after arena operation")) return nullptr;
-                ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-                s->kind = reset ? SC_STMT_ARENA_RESET : SC_STMT_ARENA_FREE;
-                s->span = sc_span_merge(t.span, end.span);
-                s->arena_op.name = name.sym;
-                return s;
-            }
-        }
-        ScStmt *body = sc_parse_block(p);
-        if (body == nullptr) return nullptr;
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_ARENA;
-        s->span = sc_span_merge(t.span, body->span);
-        s->arena_s.name = aname.sym;
-        s->arena_s.body = body;
-        return s;
-    }
-    if (t.kind == SC_TOK_KW_SWITCH) {
-        sc_advance(p);
-        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after 'switch'")) return nullptr;
-        ScExpr *cond = sc_parse_expr(p);
-        if (cond == nullptr) return nullptr;
-        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after switch condition")) return nullptr;
-        if (!sc_expect(p, SC_TOK_LBRACE, "expected '{' in switch")) return nullptr;
-
-        ScSwitchCase *cases = nullptr;
-        size_t ccount = 0;
-        size_t ccap = 0;
-        const ScLocalTag *outer = p->block_tags;
-        p->block_tags = p->local_tags;
-        while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
-            ScSwitchCase sc = { .span = sc_peek(p).span };
-            if (sc_match(p, SC_TOK_KW_CASE)) {
-                sc.label = sc_parse_assign(p);
-                if (sc.label == nullptr) { p->local_tags = p->block_tags; p->block_tags = outer; free(cases); return nullptr; }
-                if (!sc_expect(p, SC_TOK_COLON, "expected ':' after case label")) { p->local_tags = p->block_tags; p->block_tags = outer; free(cases); return nullptr; }
-            } else if (sc_match(p, SC_TOK_KW_DEFAULT)) {
-                sc.is_default = true;
-                if (!sc_expect(p, SC_TOK_COLON, "expected ':' after default")) { p->local_tags = p->block_tags; p->block_tags = outer; free(cases); return nullptr; }
-            } else {
-                sc_diag_error(p->diag, "SC0125", sc_peek(p).span, "expected 'case' or 'default' in structured switch");
-                p->local_tags = p->block_tags;
-                p->block_tags = outer;
-                free(cases);
-                return nullptr;
-            }
-            ScStmt **stmts = nullptr;
-            size_t scount = 0;
-            size_t scap = 0;
-            while (sc_peek(p).kind != SC_TOK_KW_CASE &&
-                   sc_peek(p).kind != SC_TOK_KW_DEFAULT &&
-                   sc_peek(p).kind != SC_TOK_RBRACE &&
-                   sc_peek(p).kind != SC_TOK_EOF) {
-                if (sc_peek(p).kind == SC_TOK_LBRACKET2 && sc_peek_at(p, 1).kind == SC_TOK_IDENT &&
-                    strcmp(sc_intern_str(p->intern, sc_peek_at(p, 1).sym), "fallthrough") == 0 &&
-                    sc_peek_at(p, 2).kind == SC_TOK_RBRACKET2) {
-                    ScSpan marker = sc_advance(p).span;
-                    sc_advance(p);
-                    sc_advance(p);
-                    if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after [[fallthrough]]")) {
-                        p->local_tags = p->block_tags;
-                        p->block_tags = outer;
-                        free(stmts);
-                        free(cases);
-                        return nullptr;
-                    }
-                    ScTokKind next = sc_peek(p).kind;
-                    if (next != SC_TOK_KW_CASE && next != SC_TOK_KW_DEFAULT) {
-                        sc_diag_error(p->diag, "SC0124", marker, "[[fallthrough]] must precede the next switch label");
-                        p->local_tags = p->block_tags;
-                        p->block_tags = outer;
-                        free(stmts);
-                        free(cases);
-                        return nullptr;
-                    }
-                    sc.fallthrough = true;
-                    break;
-                }
-                size_t before = p->pos;
-                ScStmt *st = sc_parse_block_item(p);
-                if (st == nullptr || p->pos <= before) {
-                    p->local_tags = p->block_tags;
-                    p->block_tags = outer;
-                    free(stmts);
-                    free(cases);
-                    return nullptr;
-                }
-                if (scount >= scap) {
-                    void *buf = stmts;
-                    sc_parser_grow(&buf, &scap, sizeof(ScStmt *), 4);
-                    stmts = buf;
-                }
-                stmts[scount++] = st;
-            }
-            sc.stmt_count = scount;
-            if (scount > 0) {
-                sc.stmts = sc_arena_alloc_array(p->arena, ScStmt *, scount);
-                memcpy(sc.stmts, stmts, scount * sizeof(ScStmt *));
-            }
-            free(stmts);
-            if (ccount >= ccap) {
-                void *buf = cases;
-                sc_parser_grow(&buf, &ccap, sizeof(ScSwitchCase), 4);
-                cases = buf;
-            }
-            cases[ccount++] = sc;
-        }
-        ScToken rb = sc_peek(p);
-        p->local_tags = p->block_tags;
-        p->block_tags = outer;
-        if (!sc_expect(p, SC_TOK_RBRACE, "expected '}' after switch")) { free(cases); return nullptr; }
-
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_SWITCH;
-        s->span = sc_span_merge(t.span, rb.span);
-        s->switch_s.cond = cond;
-        s->switch_s.case_count = ccount;
-        if (ccount > 0) {
-            s->switch_s.cases = sc_arena_alloc_array(p->arena, ScSwitchCase, ccount);
-            memcpy(s->switch_s.cases, cases, ccount * sizeof(ScSwitchCase));
-        }
-        free(cases);
-        return s;
-    }
-    if (t.kind == SC_TOK_KW_IF) {
-        sc_advance(p);
-        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after 'if'")) return nullptr;
-        ScExpr *cond = sc_parse_expr(p);
-        if (cond == nullptr) return nullptr;
-        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after if condition")) return nullptr;
-        ScStmt *then_br = sc_parse_stmt(p);
-        if (then_br == nullptr) return nullptr;
-        ScStmt *else_br = nullptr;
-        if (sc_match(p, SC_TOK_KW_ELSE)) {
-            else_br = sc_parse_stmt(p);
-            if (else_br == nullptr) return nullptr;
-        }
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_IF;
-        s->span = sc_span_merge(t.span, else_br != nullptr ? else_br->span : then_br->span);
-        s->if_s.cond = cond;
-        s->if_s.then_br = then_br;
-        s->if_s.else_br = else_br;
-        return s;
-    }
-    if (t.kind == SC_TOK_KW_DO) {
-        sc_advance(p);
-        ScStmt *body = sc_parse_stmt(p);
-        if (body == nullptr) return nullptr;
-        if (!sc_expect(p, SC_TOK_KW_WHILE, "expected 'while' after 'do' body")) return nullptr;
-        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after 'while'")) return nullptr;
-        ScExpr *cond = sc_parse_expr(p);
-        if (cond == nullptr) return nullptr;
-        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after do-while condition")) return nullptr;
-        ScSpan end = sc_peek(p).span;
-        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after do-while statement")) return nullptr;
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_DO_WHILE;
-        s->span = sc_span_merge(t.span, end);
-        s->while_s.cond = cond;
-        s->while_s.body = body;
-        return s;
-    }
-    if (t.kind == SC_TOK_KW_WHILE) {
-        sc_advance(p);
-        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after 'while'")) return nullptr;
-        ScExpr *cond = sc_parse_expr(p);
-        if (cond == nullptr) return nullptr;
-        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after while condition")) return nullptr;
-        ScStmt *body = sc_parse_stmt(p);
-        if (body == nullptr) return nullptr;
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_WHILE;
-        s->span = sc_span_merge(t.span, body->span);
-        s->while_s.cond = cond;
-        s->while_s.body = body;
-        return s;
-    }
-    if (t.kind == SC_TOK_KW_FOR) {
-        sc_advance(p);
-        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after 'for'")) return nullptr;
-        ScStmt *init = nullptr;
-        if (sc_peek(p).kind != SC_TOK_SEMI) {
-            if (sc_starts_type(p)) {
-                init = sc_parse_var_decl(p, true);
-            } else {
-                ScExpr *ie = sc_parse_expr(p);
-                if (ie == nullptr) return nullptr;
-                if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after for init")) return nullptr;
-                init = sc_arena_alloc(p->arena, ScStmt);
-                init->kind = SC_STMT_EXPR;
-                init->span = ie->span;
-                init->expr.expr = ie;
-            }
-            if (init == nullptr) return nullptr;
-        } else {
-            sc_advance(p);
-        }
-        ScExpr *cond = nullptr;
-        if (sc_peek(p).kind != SC_TOK_SEMI) {
-            cond = sc_parse_expr(p);
-            if (cond == nullptr) return nullptr;
-        }
-        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after for condition")) return nullptr;
-        ScExpr *step = nullptr;
-        if (sc_peek(p).kind != SC_TOK_RPAREN) {
-            step = sc_parse_expr(p);
-            if (step == nullptr) return nullptr;
-        }
-        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after for header")) return nullptr;
-        ScStmt *body = sc_parse_stmt(p);
-        if (body == nullptr) return nullptr;
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_FOR;
-        s->span = sc_span_merge(t.span, body->span);
-        s->for_s.init = init;
-        s->for_s.cond = cond;
-        s->for_s.step = step;
-        s->for_s.body = body;
-        return s;
-    }
-    if (t.kind == SC_TOK_KW_RETURN) {
-        sc_advance(p);
-        ScExpr *val = nullptr;
-        if (sc_peek(p).kind != SC_TOK_SEMI) {
-            val = sc_parse_expr(p);
-            if (val == nullptr) return nullptr;
-        }
-        ScToken semi = sc_peek(p);
-        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after return")) return nullptr;
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_RETURN;
-        s->span = sc_span_merge(t.span, semi.span);
-        s->ret.expr = val;
-        return s;
-    }
-    if (t.kind == SC_TOK_KW_BREAK) {
-        sc_advance(p);
-        ScToken semi = sc_peek(p);
-        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after break")) return nullptr;
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_BREAK;
-        s->span = sc_span_merge(t.span, semi.span);
-        return s;
-    }
-    if (t.kind == SC_TOK_KW_CONTINUE) {
-        sc_advance(p);
-        ScToken semi = sc_peek(p);
-        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after continue")) return nullptr;
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_CONTINUE;
-        s->span = sc_span_merge(t.span, semi.span);
-        return s;
-    }
-    if (t.kind == SC_TOK_KW_GOTO) {
-        sc_advance(p);
-        if (sc_peek(p).kind != SC_TOK_IDENT) {
-            sc_diag_error(p->diag, "SC0117", sc_peek(p).span, "expected label name after goto");
-            return nullptr;
-        }
-        ScToken lbl = sc_advance(p);
-        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after goto")) return nullptr;
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_GOTO;
-        s->span = sc_span_merge(t.span, lbl.span);
-        s->goto_s.label = lbl.sym;
-        return s;
-    }
-    if (t.kind == SC_TOK_KW_DEFER) {
-        sc_advance(p);
-        ScStmt *body = sc_parse_stmt(p);
-        if (body == nullptr) return nullptr;
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_DEFER;
-        s->span = sc_span_merge(t.span, body->span);
-        s->defer_s.body = body;
-        return s;
-    }
-    if (t.kind == SC_TOK_IDENT && sc_peek_at(p, 1).kind == SC_TOK_COLON) {
-        sc_advance(p);
-        sc_advance(p);
-        ScStmt *inner = sc_parse_stmt(p);
-        if (inner == nullptr) return nullptr;
-        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-        s->kind = SC_STMT_LABEL;
-        s->span = sc_span_merge(t.span, inner->span);
-        s->label_s.label = t.sym;
-        s->label_s.stmt = inner;
-        return s;
-    }
-    if (t.kind == SC_TOK_KW_STATIC || sc_starts_type(p)) {
-        return sc_parse_var_decl(p, true);
-    }
-
-    ScExpr *e = sc_parse_expr(p);
-    if (e == nullptr) return nullptr;
-    ScToken semi = sc_peek(p);
-    if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after expression")) return nullptr;
-    ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
-    s->kind = SC_STMT_EXPR;
-    s->span = sc_span_merge(e->span, semi.span);
-    s->expr.expr = e;
-    return s;
-}
-
-static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, const ScAttrInfo *attrs) {
-    if (sc_peek(p).kind != SC_TOK_IDENT) {
-        sc_diag_error(p->diag, "SC0118", sc_peek(p).span, "expected struct/union name");
-        return nullptr;
-    }
-    ScToken name = sc_advance(p);
-    ScSymId *lt_params = nullptr;
-    size_t lt_count = 0;
-    if (!sc_parse_lifetime_params(p, &lt_params, &lt_count)) return nullptr;
-
-    ScToken semi = sc_peek(p);
-    if (sc_match(p, SC_TOK_SEMI)) {
-        if (!sc_reject_misplaced_attrs(p, attrs, false, false, false, false)) return nullptr;
-        if (!parse_record_fwd_attrs_ok(attrs->is_cell, attrs->is_packed, attrs->tagged_by != SC_SYM_NONE,
-                                       attrs->drop_fn != SC_SYM_NONE, attrs->drop_ptr_fn != SC_SYM_NONE, lt_count)) {
-            sc_diag_error(p->diag, "SC0118", start, "record layout, ownership and lifetimes belong on the definition");
-            return nullptr;
-        }
-        ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
-        d->kind = SC_DECL_STRUCT;
-        d->name = name.sym;
-        d->span = sc_span_merge(start, semi.span);
-        d->record.is_union = is_union;
-        d->record.is_forward = true;
-        return d;
-    }
-    if (!sc_reject_misplaced_attrs(p, attrs, true, false, false, false)) return nullptr;
-
-    if (!sc_expect(p, SC_TOK_LBRACE, "expected '{' in struct/union definition")) return nullptr;
-
-    ScFieldDecl *fields = nullptr;
-    size_t count = 0;
-    size_t cap = 0;
-    while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
-        ScAttrInfo fattr = {};
-        if (!sc_parse_attributes(p, &fattr)) { free(fields); return nullptr; }
-        if (!sc_validate_attrs(p, &fattr, sc_peek(p).span, false, false, false, false, false)) {
-            free(fields);
-            return nullptr;
-        }
-        /* Anonymous tagged union block inside a struct: `union { [[sc::when(A)]] int a; ... };` */
-        if (!is_union && sc_peek(p).kind == SC_TOK_KW_UNION && sc_peek_at(p, 1).kind == SC_TOK_LBRACE) {
-            sc_advance(p); /* union */
-            sc_advance(p); /* { */
-            while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
-                ScAttrInfo vattr = {};
-                if (!sc_parse_attributes(p, &vattr)) { free(fields); return nullptr; }
-                if (!sc_reject_misplaced_attrs(p, &vattr, false, false, false, false)) { free(fields); return nullptr; }
-                ScSpan vstart = sc_peek(p).span;
-                ScSymId vname = SC_SYM_NONE;
-                ScAstType *vty = sc_parse_type_with_declarator(p, &vname);
-                if (vty == nullptr) { free(fields); return nullptr; }
-                ScToken vsemi = sc_peek(p);
-                if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after union variant")) { free(fields); return nullptr; }
-                if (count >= cap) {
-                    void *buf = fields;
-                    sc_parser_grow(&buf, &cap, sizeof(ScFieldDecl), 8);
-                    fields = buf;
-                }
-                fields[count++] = (ScFieldDecl){
-                    .name = vname,
-                    .type = vty,
-                    .span = sc_span_merge(vstart, vsemi.span),
-                    .is_union_variant = true,
-                    .when_variant = vattr.when_variant,
-                };
-            }
-            if (!sc_expect(p, SC_TOK_RBRACE, "expected '}' after union")) { free(fields); return nullptr; }
-            if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after union")) { free(fields); return nullptr; }
-            continue;
-        }
-        ScSpan fstart = sc_peek(p).span;
-        ScSymId fname = SC_SYM_NONE;
-        ScAstType *fty = sc_parse_type_with_declarator(p, &fname);
-        if (fty == nullptr) { free(fields); return nullptr; }
-        ScExpr *bw = nullptr;
-        if (!is_union && sc_match(p, SC_TOK_COLON)) {
-            bw = sc_parse_assign(p);
-            if (bw == nullptr) { free(fields); return nullptr; }
-        }
-        if (fname == SC_SYM_NONE && bw == nullptr) {
-            sc_diag_error(p->diag, "SC0119", sc_peek(p).span, "expected field name");
-            free(fields);
-            return nullptr;
-        }
-        ScToken fsemi = sc_peek(p);
-        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after struct field")) { free(fields); return nullptr; }
-        if (count >= cap) {
-            void *buf = fields;
-            sc_parser_grow(&buf, &cap, sizeof(ScFieldDecl), 8);
-            fields = buf;
-        }
-        fields[count++] = (ScFieldDecl){
-            .name = fname,
-            .type = fty,
-            .span = sc_span_merge(fstart, fsemi.span),
-            .counted_by = fattr.counted_by,
-            .sized_by = fattr.sized_by,
-            .bit_width = bw,
+        ScDecl *decl = sc_arena_alloc(arena, ScDecl);
+        *decl = (ScDecl){
+            .kind = SC_DECL_STRUCT,
+            .name = sc_intern_n(intern, (const char *)unique, fmt.len),
+            .span = sc_span_from_parse(ps->local_tags[i].span),
+            .tag_input = root_file,
+            .record = { .is_forward = true, .is_union = ps->local_tags[i].is_union },
         };
+        ps->m_local_tags[i] = decl;
     }
-    ScToken rb = sc_peek(p);
-    if (!sc_expect(p, SC_TOK_RBRACE, "expected '}'")) { free(fields); return nullptr; }
-    if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after struct definition")) { free(fields); return nullptr; }
+    for (uint32_t i = 0; i < res->types_used; ++i) {
+        ps->m_types[i] = sc_arena_alloc(arena, ScAstType);
+    }
+    for (uint32_t i = 0; i < res->exprs_used; ++i) {
+        ps->m_exprs[i] = sc_arena_alloc(arena, ScExpr);
+    }
+    for (uint32_t i = 0; i < res->stmts_used; ++i) {
+        ps->m_stmts[i] = sc_arena_alloc(arena, ScStmt);
+    }
+    for (uint32_t i = 0; i < res->decls_used; ++i) {
+        ps->m_decls[i] = sc_arena_alloc(arena, ScDecl);
+    }
 
-    ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
-    d->kind = SC_DECL_STRUCT;
-    d->name = name.sym;
-    d->span = sc_span_merge(start, rb.span);
-    d->record.is_union = is_union;
-    d->record.is_cell = attrs->is_cell;
-    d->record.is_packed = attrs->is_packed;
-    d->record.tagged_by = attrs->tagged_by;
-    d->record.field_count = count;
-    d->record.drop_fn = attrs->drop_fn;
-    d->record.drop_ptr_fn = attrs->drop_ptr_fn;
-    d->record.lifetime_params = lt_params;
-    d->record.lifetime_param_count = lt_count;
-    if (count > 0) {
-        d->record.fields = sc_arena_alloc_array(p->arena, ScFieldDecl, count);
-        memcpy(d->record.fields, fields, count * sizeof(ScFieldDecl));
-    }
-    free(fields);
-    return d;
-}
+    /* Pass 2: non-recursive O(1)-stack wiring across all four AST domains. */
+    materialize_types(arena, ps, res);
+    materialize_exprs(arena, ps, res);
+    materialize_stmt(arena, intern, ps, res);
+    materialize_decl(arena, intern, tokens, root_file, ps, res);
 
-static bool sc_parse_enum_literal(ScParser *p, ScToken *lit, int64_t *out) {
-    bool neg = sc_match(p, SC_TOK_MINUS);
-    if (sc_peek(p).kind != SC_TOK_INT_LIT) {
-        sc_diag_error(p->diag, "SC0128", sc_peek(p).span, "expected integer literal for enum value");
-        return false;
-    }
-    *lit = sc_advance(p);
-    struct ParseEnumVal r = parse_enum_literal_val(lit->int_val, neg);
-    if (!r.ok) {
-        sc_diag_error(p->diag, "SC0128", lit->span, "enum value out of signed 64-bit range");
-        return false;
-    }
-    *out = r.value;
-    return true;
-}
-
-/* An integer literal, negated or not. In parentheses another may be subtracted
- * from it, which is how <stdint.h> writes INT64_MIN. */
-static bool sc_parse_enum_value(ScParser *p, int64_t *out) {
-    bool parens = sc_match(p, SC_TOK_LPAREN);
-    ScToken lit = {};
-    if (!sc_parse_enum_literal(p, &lit, out)) return false;
-    if (!parens) return true;
-    if (sc_match(p, SC_TOK_MINUS)) {
-        ScToken second = {};
-        int64_t amount = 0;
-        if (!sc_parse_enum_literal(p, &second, &amount)) return false;
-        struct ParseEnumVal diff = parse_enum_diff_val(
-            *out, lit.int_val, lit.int_long_count, lit.int_is_unsigned,
-            amount, second.int_val, second.int_long_count, second.int_is_unsigned);
-        if (!diff.ok) {
-            sc_diag_error(p->diag, "SC0128", lit.span, "enum value needs a signed difference in the range of its type");
-            return false;
+    /* Pass 3: transactional publication — hoisted local tags first, then top-level decls. */
+    if ((size_t)res->local_tags_used > SIZE_MAX - (size_t)res->decl_ids_used) abort();
+    const size_t total = (size_t)res->local_tags_used + (size_t)res->decl_ids_used;
+    out_tu->decl_count = total;
+    if (total > 0) {
+        out_tu->decls = sc_arena_alloc_array(arena, ScDecl *, total);
+        for (uint32_t i = 0; i < res->local_tags_used; ++i) {
+            out_tu->decls[i] = ps->m_local_tags[i];
         }
-        *out = diff.value;
-    }
-    return sc_expect(p, SC_TOK_RPAREN, "expected ')' after enum value");
-}
-
-static ScDecl *sc_parse_enum_decl(ScParser *p, ScSpan start) {
-    if (sc_peek(p).kind != SC_TOK_IDENT) {
-        sc_diag_error(p->diag, "SC0126", sc_peek(p).span, "expected enum name");
-        return nullptr;
-    }
-    ScToken name = sc_advance(p);
-    ScAstType *underlying = nullptr;
-    if (sc_match(p, SC_TOK_COLON)) {
-        underlying = sc_parse_base_type(p);
-        if (underlying == nullptr) return nullptr;
-    }
-    if (!sc_expect(p, SC_TOK_LBRACE, "expected '{' in enum definition")) return nullptr;
-
-    ScEnumVariant *vars = nullptr;
-    size_t count = 0;
-    size_t cap = 0;
-    int64_t next_val = 0;
-    bool next_val_overflow = false;
-    while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
-        if (sc_peek(p).kind != SC_TOK_IDENT) {
-            sc_diag_error(p->diag, "SC0127", sc_peek(p).span, "expected enum enumerator name");
-            free(vars);
-            return nullptr;
+        for (uint32_t i = 0; i < res->decl_ids_used; ++i) {
+            uint32_t did = ps->decl_ids[i];
+            if (did >= res->decls_used) abort();
+            out_tu->decls[res->local_tags_used + i] = ps->m_decls[did];
         }
-        ScToken vt = sc_advance(p);
-        int64_t val = next_val;
-        if (sc_match(p, SC_TOK_EQ)) {
-            if (!sc_parse_enum_value(p, &val)) {
-                free(vars);
-                return nullptr;
-            }
-        } else if (next_val_overflow) {
-            sc_diag_error(p->diag, "SC0128", vt.span, "implicit enum value overflows signed 64-bit range");
-            free(vars);
-            return nullptr;
-        }
-        struct ParseEnumVal step = parse_enum_next_val(val);
-        next_val = step.value;
-        next_val_overflow = !step.ok;
-        if (count >= cap) {
-            void *buf = vars;
-            sc_parser_grow(&buf, &cap, sizeof(ScEnumVariant), 8);
-            vars = buf;
-        }
-        vars[count++] = (ScEnumVariant){ .name = vt.sym, .value = val, .span = vt.span };
-        if (!sc_match(p, SC_TOK_COMMA)) break;
     }
-    ScToken rb = sc_peek(p);
-    if (!sc_expect(p, SC_TOK_RBRACE, "expected '}' after enum")) { free(vars); return nullptr; }
-    if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after enum")) { free(vars); return nullptr; }
-
-    ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
-    d->kind = SC_DECL_ENUM;
-    d->name = name.sym;
-    d->span = sc_span_merge(start, rb.span);
-    d->enum_d.variant_count = count;
-    d->enum_d.underlying_type = underlying;
-    if (count > 0) {
-        d->enum_d.variants = sc_arena_alloc_array(p->arena, ScEnumVariant, count);
-        memcpy(d->enum_d.variants, vars, count * sizeof(ScEnumVariant));
-    }
-    free(vars);
-    return d;
-}
-
-static ScDecl *sc_parse_top_decl(ScParser *p) {
-    ScAttrInfo attrs = {};
-    if (!sc_parse_attributes(p, &attrs)) return nullptr;
-
-    ScSpan start = sc_peek(p).span;
-    if (attrs.is_packed && sc_peek(p).kind != SC_TOK_KW_STRUCT &&
-        sc_peek(p).kind != SC_TOK_KW_UNION && sc_peek(p).kind != SC_TOK_KW_TYPEDEF) {
-        if (!sc_validate_attrs(p, &attrs, start, false, true, true, true, true)) return nullptr;
-    }
-
-    /* Top-level static_assert(...) */
-    if (sc_peek(p).kind == SC_TOK_KW_STATIC_ASSERT) {
-        if (!sc_reject_misplaced_attrs(p, &attrs, false, false, false, false)) return nullptr;
-        sc_advance(p);
-        ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
-        d->kind = SC_DECL_STATIC_ASSERT;
-        ScSpan end;
-        if (!sc_parse_static_assert(p, &d->static_assert_d.cond, &d->static_assert_d.msg, &end)) return nullptr;
-        d->span = sc_span_merge(start, end);
-        return d;
-    }
-
-    /* Standalone enum definition: `enum Kind [: uint8_t] { ... };` */
-    if (parse_is_standalone_enum_start((enum ParseTokKind)sc_peek(p).kind,
-                                       (enum ParseTokKind)sc_peek_at(p, 1).kind,
-                                       (enum ParseTokKind)sc_peek_at(p, 2).kind)) {
-        if (!sc_reject_misplaced_attrs(p, &attrs, false, false, false, false)) return nullptr;
-        sc_advance(p);
-        return sc_parse_enum_decl(p, start);
-    }
-
-    /* typedef */
-    if (sc_match(p, SC_TOK_KW_TYPEDEF)) {
-        if ((sc_peek(p).kind == SC_TOK_KW_STRUCT || sc_peek(p).kind == SC_TOK_KW_UNION) &&
-            (sc_peek_at(p, 1).kind == SC_TOK_LBRACE ||
-             (sc_peek_at(p, 1).kind == SC_TOK_IDENT && sc_peek_at(p, 2).kind == SC_TOK_LBRACE))) {
-            if (!sc_reject_misplaced_attrs(p, &attrs, true, false, false, false)) return nullptr;
-            bool is_union = (sc_advance(p).kind == SC_TOK_KW_UNION);
-            ScSymId tag = SC_SYM_NONE;
-            if (sc_peek(p).kind == SC_TOK_IDENT) {
-                tag = sc_advance(p).sym;
-            }
-            if (sc_peek(p).kind == SC_TOK_LBRACE) {
-                sc_advance(p);
-                ScFieldDecl *fields = nullptr;
-                size_t count = 0;
-                size_t cap = 0;
-                while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
-                    ScAttrInfo fattr = {};
-                    if (!sc_parse_attributes(p, &fattr)) { free(fields); return nullptr; }
-                    if (!sc_validate_attrs(p, &fattr, sc_peek(p).span, false, false, false, false, false)) {
-                        free(fields);
-                        return nullptr;
-                    }
-                    ScSpan fstart = sc_peek(p).span;
-                    ScSymId fname = SC_SYM_NONE;
-                    ScAstType *fty = sc_parse_type_with_declarator(p, &fname);
-                    if (fty == nullptr) { free(fields); return nullptr; }
-                    ScExpr *bw = nullptr;
-                    if (!is_union && sc_match(p, SC_TOK_COLON)) {
-                        bw = sc_parse_assign(p);
-                        if (bw == nullptr) { free(fields); return nullptr; }
-                    }
-                    if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after field")) { free(fields); return nullptr; }
-                    if (count >= cap) {
-                        void *buf = fields;
-                        sc_parser_grow(&buf, &cap, sizeof(ScFieldDecl), 8);
-                        fields = buf;
-                    }
-                    fields[count++] = (ScFieldDecl){ .name = fname, .type = fty, .span = fstart, .bit_width = bw };
-                }
-                if (!sc_expect(p, SC_TOK_RBRACE, "expected '}'")) { free(fields); return nullptr; }
-                if (sc_peek(p).kind != SC_TOK_IDENT) {
-                    sc_diag_error(p->diag, "SC0120", sc_peek(p).span, "expected typedef name");
-                    free(fields);
-                    return nullptr;
-                }
-                ScToken alias = sc_advance(p);
-                if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after typedef")) { free(fields); return nullptr; }
-                sc_register_typedef(p, alias.sym);
-                ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
-                d->kind = SC_DECL_STRUCT;
-                d->name = tag != SC_SYM_NONE ? tag : alias.sym;
-                d->span = sc_span_merge(start, alias.span);
-                d->record.is_union = is_union;
-                d->record.is_cell = attrs.is_cell;
-                d->record.is_packed = attrs.is_packed;
-                d->record.tagged_by = attrs.tagged_by;
-                d->record.field_count = count;
-                d->record.drop_fn = attrs.drop_fn;
-                d->record.drop_ptr_fn = attrs.drop_ptr_fn;
-                if (count > 0) {
-                    d->record.fields = sc_arena_alloc_array(p->arena, ScFieldDecl, count);
-                    memcpy(d->record.fields, fields, count * sizeof(ScFieldDecl));
-                }
-                free(fields);
-                return d;
-            }
-        }
-        if (!sc_validate_attrs(p, &attrs, start, false, false, false, false, false)) return nullptr;
-        ScSymId alias = SC_SYM_NONE;
-        ScAstType *ty = sc_parse_type_with_declarator(p, &alias);
-        if (ty == nullptr) return nullptr;
-        if (alias == SC_SYM_NONE) {
-            sc_diag_error(p->diag, "SC0120", sc_peek(p).span, "expected typedef name");
-            return nullptr;
-        }
-        ScToken semi = sc_peek(p);
-        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after typedef")) return nullptr;
-        sc_register_typedef(p, alias);
-        ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
-        d->kind = SC_DECL_TYPEDEF;
-        d->name = alias;
-        d->span = sc_span_merge(start, semi.span);
-        d->typedef_d.type = ty;
-        return d;
-    }
-
-    /* Standalone struct/union definition or forward declaration. */
-    if (parse_is_top_record_start((enum ParseTokKind)sc_peek(p).kind,
-                                  (enum ParseTokKind)sc_peek_at(p, 1).kind,
-                                  (enum ParseTokKind)sc_peek_at(p, 2).kind,
-                                  (enum ParseTokKind)sc_peek_at(p, 3).kind)) {
-        bool is_union = (sc_advance(p).kind == SC_TOK_KW_UNION);
-        return sc_parse_record_decl(p, is_union, start, &attrs);
-    }
-
-    if (attrs.is_packed) {
-        if (!sc_validate_attrs(p, &attrs, start, false, true, true, true, true)) return nullptr;
-    }
-    bool is_extern = false;
-    bool is_static = false;
-    bool is_atomic = false;
-    bool is_thread_local = false;
-    while (true) {
-        if (sc_match(p, SC_TOK_KW_EXTERN))            is_extern = true;
-        else if (sc_match(p, SC_TOK_KW_STATIC))       is_static = true;
-        else if (sc_match(p, SC_TOK_KW_INLINE))       { /* accepted */ }
-        else if (sc_match(p, SC_TOK_KW_ATOMIC))       is_atomic = true;
-        else if (sc_match(p, SC_TOK_KW_THREAD_LOCAL)) is_thread_local = true;
-        else if (sc_peek(p).kind == SC_TOK_LBRACKET2) {
-            if (!sc_parse_attributes(p, &attrs)) return nullptr;
-        }
-        else break;
-    }
-
-    ScSymId name = SC_SYM_NONE;
-    ScAstType *ret_or_var_ty = sc_parse_type_with_declarator(p, &name);
-    if (ret_or_var_ty == nullptr) return nullptr;
-    if (name == SC_SYM_NONE) {
-        sc_diag_error(p->diag, "SC0121", sc_peek(p).span, "expected declaration name");
-        return nullptr;
-    }
-
-    /* Function declaration or definition */
-    if (sc_match(p, SC_TOK_LPAREN)) {
-        if (!sc_reject_misplaced_attrs(p, &attrs, false, false, true, true)) return nullptr;
-        if (is_atomic || is_thread_local) {
-            sc_diag_error(p->diag, "SC0110", start,
-                          "_Atomic and thread_local are not valid on function declarations");
-            return nullptr;
-        }
-        ScParam *params = nullptr;
-        size_t count = 0;
-        size_t cap = 0;
-        bool is_variadic = false;
-
-        if (sc_peek(p).kind == SC_TOK_KW_VOID && sc_peek_at(p, 1).kind == SC_TOK_RPAREN) {
-            sc_advance(p);
-        } else {
-            while (sc_peek(p).kind != SC_TOK_RPAREN && sc_peek(p).kind != SC_TOK_EOF) {
-                if (sc_match(p, SC_TOK_ELLIPSIS)) {
-                    is_variadic = true;
-                    break;
-                }
-                ScSpan pstart = sc_peek(p).span;
-                ScSymId pname = SC_SYM_NONE;
-                ScAstType *pty = sc_parse_type_with_declarator(p, &pname);
-                if (pty == nullptr) { free(params); return nullptr; }
-                if (count >= cap) {
-                    void *buf = params;
-                    sc_parser_grow(&buf, &cap, sizeof(ScParam), 4);
-                    params = buf;
-                }
-                params[count++] = (ScParam){
-                    .name = pname,
-                    .type = pty,
-                    .span = pstart,
-                };
-                if (!sc_match(p, SC_TOK_COMMA)) break;
-                if (!sc_refuse_trailing_comma(p, false)) { free(params); return nullptr; }
-            }
-        }
-        ScToken rp = sc_peek(p);
-        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after parameter list")) {
-            free(params);
-            return nullptr;
-        }
-
-        ScStmt *body = nullptr;
-        ScSpan end_span = rp.span;
-        if (sc_peek(p).kind == SC_TOK_LBRACE) {
-            body = sc_parse_block(p);
-            if (body == nullptr) { free(params); return nullptr; }
-            end_span = body->span;
-        } else {
-            ScToken semi = sc_peek(p);
-            if (!sc_expect(p, SC_TOK_SEMI, "expected ';' or '{' after function signature")) {
-                free(params);
-                return nullptr;
-            }
-            end_span = semi.span;
-        }
-
-        if (attrs.is_filc_extern) {
-            if (body != nullptr) {
-                sc_diag_error(p->diag, "SC0110", sc_span_from_parse(attrs.filc_extern_span),
-                              "[[sc::filc_extern]] is only valid on a bodyless function declaration");
-                free(params);
-                return nullptr;
-            }
-            if (is_static) {
-                sc_diag_error(p->diag, "SC0110", sc_span_from_parse(attrs.filc_extern_span),
-                              "[[sc::filc_extern]] function declaration cannot be static");
-                free(params);
-                return nullptr;
-            }
-        }
-
-        ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
-        d->kind = SC_DECL_FUNC;
-        d->name = name;
-        d->span = sc_span_merge(start, end_span);
-        d->func.ret_type = ret_or_var_ty;
-        d->func.param_count = count;
-        d->func.body = body;
-        d->func.is_extern = is_extern;
-        d->func.is_filc_extern = attrs.is_filc_extern;
-        d->func.is_static = is_static;
-        d->func.is_variadic = is_variadic;
-        d->func.requires_lock_count = attrs.requires_lock_count;
-        for (uint8_t li = 0; li < attrs.requires_lock_count; ++li) {
-            d->func.requires_locks[li] = attrs.requires_locks[li];
-        }
-        if (count > 0) {
-            d->func.params = sc_arena_alloc_array(p->arena, ScParam, count);
-            memcpy(d->func.params, params, count * sizeof(ScParam));
-        }
-        free(params);
-        return d;
-    }
-
-    /* Global variable declaration */
-    if (!sc_reject_misplaced_attrs(p, &attrs, false, true, false, false)) return nullptr;
-    ScExpr *init = nullptr;
-    if (sc_match(p, SC_TOK_EQ)) {
-        init = sc_parse_assign(p);
-        if (init == nullptr) return nullptr;
-    }
-    ScToken semi = sc_peek(p);
-    if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after global declaration")) return nullptr;
-
-    ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
-    d->kind = SC_DECL_GLOBAL;
-    d->name = name;
-    d->span = sc_span_merge(start, semi.span);
-    d->global.type = ret_or_var_ty;
-    d->global.init = init;
-    d->global.is_const = ret_or_var_ty->is_const;
-    d->global.is_static = is_static;
-    d->global.is_atomic = is_atomic;
-    d->global.is_thread_local = is_thread_local;
-    d->global.guarded_by = attrs.guarded_by;
-    return d;
 }
 
 /* SC0240: the compiler declares hidden names of its own (`_sc_new`, `_sc_old`,
@@ -2440,64 +1877,50 @@ bool sc_parse(ScArena *arena,
     sc_check_source_tokens(intern, diag, tokens);
     if (sc_diag_has_errors(diag)) return false;
 
-    ScParser p = {
-        .arena = arena,
-        .intern = intern,
-        .diag = diag,
-        .toks = tokens->data,
-        .len = tokens->len,
-        .pos = 0,
-        .ptoks = sc_build_parse_toks(intern, tokens->data, tokens->len),
-    };
-    sc_pools_init(&p.pools);
-
-    ScDecl **decls = nullptr;
-    size_t count = 0;
-    size_t cap = 0;
-    bool ok = true;
-
-    while (sc_peek(&p).kind != SC_TOK_EOF) {
-        size_t start = p.pos;
-        ScDecl *d = sc_parse_top_decl(&p);
-        if (d == nullptr || diag->recursion_limit_exceeded || p.pos <= start) {
-            if (d != nullptr && !diag->recursion_limit_exceeded && p.pos <= start) {
-                sc_diag_error(diag, "SC0110", sc_peek(&p).span, "parser failed to advance token cursor");
-            }
-            ok = false;
-            break;
-        }
-        if (d->kind == SC_DECL_STRUCT || d->kind == SC_DECL_ENUM) {
-            size_t length = p.pos - start;
-            ScToken *definition = sc_arena_alloc_array(arena, ScToken, length);
-            memcpy(definition, p.toks + start, length * sizeof(*definition));
-            d->tag_tokens = definition;
-            d->tag_token_count = length;
-            d->tag_input = p.toks[p.len - 1].span.file_id;
-        }
-        if (count >= cap) {
-            void *buf = decls;
-            sc_parser_grow(&buf, &cap, sizeof(ScDecl *), 16);
-            decls = buf;
-        }
-        decls[count++] = d;
+    if (tokens->data[0].kind == SC_TOK_EOF) {
+        return true;
     }
 
+#ifdef __linux__
+    if (!diag->recursion_limit_exceeded &&
+        (uintptr_t)__builtin_frame_address(0) < diag->recursion_stack_floor) {
+        sc_diag_error(diag, "SC0011", tokens->data[0].span,
+                      "compiler recursion exhausted the available stack space");
+        diag->recursion_limit_exceeded = true;
+        return false;
+    }
+#endif
+
+    struct ParseTok *ptoks = sc_build_parse_toks(intern, tokens->data, tokens->len);
+    ScParsePoolState pools = {};
+    sc_pools_init(&pools, tokens->len);
+
+    struct ParseResult res = {};
+    while (true) {
+        struct ParsePools view = sc_make_pools_view(&pools, ptoks, tokens->len);
+        struct ParseInput in = {
+            .pos = 0,
+            .half_closed = 0,
+            .recursion_depth = diag->recursion_depth,
+            .recursion_limit = diag->recursion_limit,
+            .preset_exceeded = diag->recursion_limit_exceeded,
+        };
+        res = parse_translation_unit(&view, in);
+        if (res.status == PARSE_GROW) {
+            sc_pools_grow(&pools, res.grow_pool, res.grow_need);
+            continue;
+        }
+        break;
+    }
+
+    bool ok = sc_handle_parse_status(diag, &res, nullptr);
     if (ok && !sc_diag_has_errors(diag)) {
-        if (p.local_tag_count > SIZE_MAX - count) abort();
-        out_tu->decl_count = count + p.local_tag_count;
-        if (out_tu->decl_count > 0) {
-            out_tu->decls = sc_arena_alloc_array(arena, ScDecl *, out_tu->decl_count);
-            size_t index = p.local_tag_count;
-            for (const ScLocalTag *tag = p.all_local_tags; tag != nullptr; tag = tag->all) {
-                out_tu->decls[--index] = tag->decl;
-            }
-            if (count > 0) memcpy(out_tu->decls + p.local_tag_count, decls, count * sizeof(ScDecl *));
-        }
+        sc_materialize_tu(arena, intern, tokens, &pools, &res, out_tu);
+    } else {
+        ok = false;
     }
 
-    free(decls);
-    free(p.typedefs);
-    free(p.ptoks);
-    sc_pools_destroy(&p.pools);
+    free(ptoks);
+    sc_pools_destroy(&pools);
     return ok && !sc_diag_has_errors(diag);
 }

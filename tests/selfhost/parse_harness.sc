@@ -14,21 +14,23 @@
  *   E <mag> <neg> <rhs_mag> <rhs_neg> <l_lc> <l_u> <r_lc> <r_u>\n
  *   D <t0> <t1> <t2> <t3> <is_call> <is_init> <has_cast> <c> <p> <tb> <df> <dpf> <lt>\n
  *   F <cap> <file_id> <count>\n
- *   X <mode> <c_ty> <c_ex> <c_tid> <c_eid> <c_par> <c_ini> <c_gen> <c_lt> <c_msg> <c_scr>
- *     <pos> <hc> <rdepth> <rlim> <preset> <want_name> <ntoks> <ntdefs> <nltags>\n
- *     (followed by token records, typedef syms, local tag records)
+ *   X <mode> <c_ty> <c_ex> <c_st> <c_dc> <c_tid> <c_eid> <c_sid> <c_did>
+ *     <c_par> <c_ini> <c_gen> <c_fld> <c_ev> <c_sw> <c_lt> <c_msg> <c_scr> <c_td> <c_ltg>
+ *     <pos> <hc> <rdepth> <rlim> <preset> <ntoks> <ntdefs>\n
+ *     (followed by token records, and typedef syms for mode 2)
  *
  * With a second argument ("tag_empty", "tag_short", "locks_oob", "tail_oob",
- * "typedef_oob", "type_pool_oob", "expr_pool_oob", or "starts_type_oob"),
- * prints "past " and executes a deliberate out-of-bounds slice access inside
- * parse.sc that must trap identically on both backends.
+ * "typedef_oob", "type_pool_oob", "expr_pool_oob", "stmt_pool_oob",
+ * "decl_pool_oob", "field_pool_oob", "enum_pool_oob", "switch_pool_oob", or
+ * "starts_type_oob"), prints "past " and executes a deliberate out-of-bounds
+ * slice access inside parse.sc that must trap identically on both backends.
  */
 #include "front/parse.sc"
 
 static constexpr size_t MAX_FILE = 131072;
 static constexpr size_t MAX_BUF = 256;
 static constexpr size_t MAX_LIST = 32;
-static constexpr size_t MAX_TOKS = 128;
+static constexpr size_t MAX_TOKS = 192;
 static constexpr size_t MAX_POOL = 64;
 
 struct Output {
@@ -109,6 +111,11 @@ static int reach_past(const uint8_t[_Slice] mode) {
     enum ParseTokKind kinds[2] = { PARSE_TOK_IDENT, PARSE_TOK_EOF };
     struct ParseTypeNode tbuf[2] = {};
     struct ParseExprNode ebuf[2] = {};
+    struct ParseStmtNode sbuf[2] = {};
+    struct ParseDeclNode dbuf[2] = {};
+    struct ParseFieldDecl fbuf[2] = {};
+    struct ParseEnumVariant evbuf[2] = {};
+    struct ParseSwitchCase swbuf[2] = {};
     struct ParseTok ptoks[2] = {
         { .kind = PARSE_TOK_IDENT, .sym = 99U },
         { .kind = PARSE_TOK_EOF },
@@ -149,10 +156,35 @@ static int reach_past(const uint8_t[_Slice] mode) {
         sc_print_u64((uint64_t)n.kind);
         return 12;
     }
+    if (same_word(mode, "stmt_pool_oob")) {
+        struct ParseStmtNode n = parse_stmt_node_at(sbuf[..1], 1U);
+        sc_print_u64((uint64_t)n.kind);
+        return 13;
+    }
+    if (same_word(mode, "decl_pool_oob")) {
+        struct ParseDeclNode n = parse_decl_node_at(dbuf[..1], 1U);
+        sc_print_u64((uint64_t)n.kind);
+        return 14;
+    }
+    if (same_word(mode, "field_pool_oob")) {
+        struct ParseFieldDecl n = parse_field_decl_at(fbuf[..1], 1U);
+        sc_print_u64(n.name);
+        return 15;
+    }
+    if (same_word(mode, "enum_pool_oob")) {
+        struct ParseEnumVariant n = parse_enum_variant_at(evbuf[..1], 1U);
+        sc_print_u64(n.name);
+        return 16;
+    }
+    if (same_word(mode, "switch_pool_oob")) {
+        struct ParseSwitchCase n = parse_switch_case_at(swbuf[..1], 1U);
+        sc_print_u64(n.stmt_count);
+        return 17;
+    }
     if (same_word(mode, "starts_type_oob")) {
         bool ok = parse_starts_type_at(ptoks[..2], 0U, ids[..1], 2U);
         sc_print_u64(ok ? 1 : 0);
-        return 13;
+        return 18;
     }
     return 10;
 }
@@ -170,10 +202,6 @@ static void put_res_summary(struct Output *out, struct ParseResult r) {
     put(out, ' ');
     put_u64(out, r.err_span.len);
     put(out, ' ');
-    put_u64(out, r.root_id);
-    put(out, ' ');
-    put_u64(out, r.decl_name);
-    put(out, ' ');
     put_u64(out, r.end_pos);
     put(out, ' ');
     put_u64(out, r.end_half_closed);
@@ -182,9 +210,17 @@ static void put_res_summary(struct Output *out, struct ParseResult r) {
     put(out, ' ');
     put_u64(out, r.exprs_used);
     put(out, ' ');
+    put_u64(out, r.stmts_used);
+    put(out, ' ');
+    put_u64(out, r.decls_used);
+    put(out, ' ');
     put_u64(out, r.type_ids_used);
     put(out, ' ');
     put_u64(out, r.expr_ids_used);
+    put(out, ' ');
+    put_u64(out, r.stmt_ids_used);
+    put(out, ' ');
+    put_u64(out, r.decl_ids_used);
     put(out, ' ');
     put_u64(out, r.params_used);
     put(out, ' ');
@@ -192,9 +228,19 @@ static void put_res_summary(struct Output *out, struct ParseResult r) {
     put(out, ' ');
     put_u64(out, r.generic_assocs_used);
     put(out, ' ');
+    put_u64(out, r.fields_used);
+    put(out, ' ');
+    put_u64(out, r.enum_variants_used);
+    put(out, ' ');
+    put_u64(out, r.switch_cases_used);
+    put(out, ' ');
     put_u64(out, r.lifetimes_used);
     put(out, ' ');
     put_u64(out, r.msg_parts_used);
+    put(out, ' ');
+    put_u64(out, r.typedefs_used);
+    put(out, ' ');
+    put_u64(out, r.local_tags_used);
     put(out, ' ');
     put_u64(out, r.final_depth);
 }
@@ -214,15 +260,22 @@ int main(int argc, char *argv[]) {
     uint32_t list_buf[MAX_LIST] = {};
     enum ParseTokKind kind_buf[MAX_LIST] = {};
     struct ParseTok tok_buf[MAX_TOKS] = {};
-    uint32_t tdef_buf[MAX_LIST] = {};
-    struct ParseLocalTag ltag_buf[MAX_LIST] = {};
+    uint32_t tdef_buf[MAX_POOL] = {};
+    struct ParseLocalTag ltag_buf[MAX_POOL] = {};
     struct ParseTypeNode type_pool[MAX_POOL] = {};
     struct ParseExprNode expr_pool[MAX_POOL] = {};
+    struct ParseStmtNode stmt_pool[MAX_POOL] = {};
+    struct ParseDeclNode decl_pool[MAX_POOL] = {};
     uint32_t tid_pool[MAX_POOL] = {};
     uint32_t eid_pool[MAX_POOL] = {};
+    uint32_t sid_pool[MAX_POOL] = {};
+    uint32_t did_pool[MAX_POOL] = {};
     struct ParseParamNode param_pool[MAX_POOL] = {};
     struct ParseInitItemNode init_pool[MAX_POOL] = {};
     struct ParseGenericAssocNode gen_pool[MAX_POOL] = {};
+    struct ParseFieldDecl field_pool[MAX_POOL] = {};
+    struct ParseEnumVariant enum_pool[MAX_POOL] = {};
+    struct ParseSwitchCase switch_pool[MAX_POOL] = {};
     uint32_t lt_pool[MAX_POOL] = {};
     uint32_t msg_pool[MAX_POOL] = {};
     uint32_t scr_pool[MAX_POOL] = {};
@@ -450,27 +503,36 @@ int main(int argc, char *argv[]) {
             uint32_t mode = (uint32_t)read_u64(file, &at);
             size_t c_ty = (size_t)read_u64(file, &at);
             size_t c_ex = (size_t)read_u64(file, &at);
+            size_t c_st = (size_t)read_u64(file, &at);
+            size_t c_dc = (size_t)read_u64(file, &at);
             size_t c_tid = (size_t)read_u64(file, &at);
             size_t c_eid = (size_t)read_u64(file, &at);
+            size_t c_sid = (size_t)read_u64(file, &at);
+            size_t c_did = (size_t)read_u64(file, &at);
             size_t c_par = (size_t)read_u64(file, &at);
             size_t c_ini = (size_t)read_u64(file, &at);
             size_t c_gen = (size_t)read_u64(file, &at);
+            size_t c_fld = (size_t)read_u64(file, &at);
+            size_t c_ev = (size_t)read_u64(file, &at);
+            size_t c_sw = (size_t)read_u64(file, &at);
             size_t c_lt = (size_t)read_u64(file, &at);
             size_t c_msg = (size_t)read_u64(file, &at);
             size_t c_scr = (size_t)read_u64(file, &at);
+            size_t c_td = (size_t)read_u64(file, &at);
+            size_t c_ltg = (size_t)read_u64(file, &at);
             size_t pos = (size_t)read_u64(file, &at);
             size_t hc = (size_t)read_u64(file, &at);
             uint32_t rdepth = (uint32_t)read_u64(file, &at);
             uint32_t rlim = (uint32_t)read_u64(file, &at);
             bool preset = read_u64(file, &at) != 0;
-            bool want_name = read_u64(file, &at) != 0;
             size_t ntoks = (size_t)read_u64(file, &at);
             size_t ntdefs = (size_t)read_u64(file, &at);
-            size_t nltags = (size_t)read_u64(file, &at);
-            if (c_ty > MAX_POOL || c_ex > MAX_POOL || c_tid > MAX_POOL || c_eid > MAX_POOL ||
-                c_par > MAX_POOL || c_ini > MAX_POOL || c_gen > MAX_POOL || c_lt > MAX_POOL ||
-                c_msg > MAX_POOL || c_scr > MAX_POOL || ntoks > MAX_TOKS ||
-                ntdefs > MAX_LIST || nltags > MAX_LIST) {
+            if (c_ty > MAX_POOL || c_ex > MAX_POOL || c_st > MAX_POOL || c_dc > MAX_POOL ||
+                c_tid > MAX_POOL || c_eid > MAX_POOL || c_sid > MAX_POOL || c_did > MAX_POOL ||
+                c_par > MAX_POOL || c_ini > MAX_POOL || c_gen > MAX_POOL || c_fld > MAX_POOL ||
+                c_ev > MAX_POOL || c_sw > MAX_POOL || c_lt > MAX_POOL || c_msg > MAX_POOL ||
+                c_scr > MAX_POOL || c_td > MAX_POOL || c_ltg > MAX_POOL ||
+                ntoks > MAX_TOKS || ntdefs > MAX_POOL) {
                 return 15;
             }
             for (size_t i = 0; i < ntoks; ++i) {
@@ -481,6 +543,7 @@ int main(int argc, char *argv[]) {
                 uint32_t sym = (uint32_t)read_u64(file, &at);
                 uint64_t ival = read_u64(file, &at);
                 uint8_t flags = (uint8_t)read_u64(file, &at);
+                uint8_t ilc = (uint8_t)read_u64(file, &at);
                 enum ParsePrimKind bprim = (enum ParsePrimKind)read_u64(file, &at);
                 enum ParseAttrArgs sarg = (enum ParseAttrArgs)read_u64(file, &at);
                 enum ParseScAttrKind scak = (enum ParseScAttrKind)read_u64(file, &at);
@@ -490,7 +553,7 @@ int main(int argc, char *argv[]) {
                     .int_val = ival,
                     .sym = sym,
                     .kind = tk,
-                    .int_long_count = 0U,
+                    .int_long_count = ilc,
                     .builtin_prim = bprim,
                     .std_attr_args = sarg,
                     .sc_attr_kind = scak,
@@ -504,26 +567,27 @@ int main(int argc, char *argv[]) {
                 };
             }
             for (size_t i = 0; i < ntdefs; ++i) tdef_buf[i] = (uint32_t)read_u64(file, &at);
-            for (size_t i = 0; i < nltags; ++i) {
-                uint32_t nm = (uint32_t)read_u64(file, &at);
-                uint32_t dn = (uint32_t)read_u64(file, &at);
-                bool iu = read_u64(file, &at) != 0;
-                ltag_buf[i] = (struct ParseLocalTag){ .name = nm, .decl_name = dn, .is_union = iu };
-            }
             struct ParsePools pools = {
                 .toks = tok_buf[..ntoks],
-                .typedefs = tdef_buf[..ntdefs],
-                .local_tags = ltag_buf[..nltags],
                 .types = type_pool[..c_ty],
                 .exprs = expr_pool[..c_ex],
+                .stmts = stmt_pool[..c_st],
+                .decls = decl_pool[..c_dc],
                 .type_ids = tid_pool[..c_tid],
                 .expr_ids = eid_pool[..c_eid],
+                .stmt_ids = sid_pool[..c_sid],
+                .decl_ids = did_pool[..c_did],
                 .params = param_pool[..c_par],
                 .init_items = init_pool[..c_ini],
                 .generic_assocs = gen_pool[..c_gen],
+                .fields = field_pool[..c_fld],
+                .enum_variants = enum_pool[..c_ev],
+                .switch_cases = switch_pool[..c_sw],
                 .lifetimes = lt_pool[..c_lt],
                 .msg_parts = msg_pool[..c_msg],
                 .scratch_ids = scr_pool[..c_scr],
+                .typedefs = tdef_buf[..c_td],
+                .local_tags = ltag_buf[..c_ltg],
             };
             struct ParseInput in = {
                 .pos = pos,
@@ -531,74 +595,65 @@ int main(int argc, char *argv[]) {
                 .recursion_depth = rdepth,
                 .recursion_limit = rlim,
                 .preset_exceeded = preset,
-                .want_name = want_name,
             };
             put_text(&out, "X ");
             if (mode == 0U) {
-                struct ParseResult r = parse_assign_into(&pools, in);
-                put_res_summary(&out, r);
-                if (r.status == PARSE_OK && r.root_id < r.exprs_used) {
-                    struct ParseExprNode root = parse_expr_node_at(expr_pool[..r.exprs_used], r.root_id);
-                    put(&out, ' ');
-                    put_u64(&out, (uint64_t)root.kind);
-                    put(&out, ' ');
-                    put_u64(&out, (uint64_t)root.op);
-                    put(&out, ' ');
-                    put_u64(&out, root.span.offset);
-                    put(&out, ' ');
-                    put_u64(&out, root.span.len);
-                    put(&out, ' ');
-                    put_u64(&out, root.list_count);
-                }
-            } else if (mode == 1U || mode == 2U) {
-                struct ParseResult r = mode == 1U
-                    ? parse_type_with_declarator_into(&pools, in)
-                    : parse_base_type_into(&pools, in);
-                put_res_summary(&out, r);
-                if (r.status == PARSE_OK && r.root_id < r.types_used) {
-                    struct ParseTypeNode root = parse_type_node_at(type_pool[..r.types_used], r.root_id);
-                    put(&out, ' ');
-                    put_u64(&out, (uint64_t)root.kind);
-                    put(&out, ' ');
-                    put_u64(&out, (uint64_t)root.prim);
-                    put(&out, ' ');
-                    put_u64(&out, root.sym);
-                    put(&out, ' ');
-                    put_u64(&out, root.list_count);
-                }
-            } else if (mode == 3U) {
-                struct ParseAttrs attrs = {};
-                struct ParseResult r = parse_attributes_into(&pools, in, &attrs, true);
+                struct ParseResult r = parse_translation_unit(&pools, in);
                 put_res_summary(&out, r);
                 if (r.status == PARSE_OK) {
-                    struct ParseResult v = parse_validate_attrs(&attrs, (struct ParseSpan){ .file_id = 1U, .offset = 7U, .len = 1U },
-                                                                false, true, true, true, true);
-                    put(&out, ' ');
-                    put_u64(&out, attrs.is_cell ? 1 : 0);
-                    put(&out, ' ');
-                    put_u64(&out, attrs.is_packed ? 1 : 0);
-                    put(&out, ' ');
-                    put_u64(&out, attrs.guarded_by);
-                    put(&out, ' ');
-                    put_u64(&out, attrs.requires_lock_count);
-                    put(&out, ' ');
-                    put_u64(&out, (uint64_t)v.err_kind);
+                    for (uint32_t i = 0U; i < r.decl_ids_used; ++i) {
+                        uint32_t did = did_pool[(size_t)i];
+                        struct ParseDeclNode d = parse_decl_node_at(decl_pool[..r.decls_used], did);
+                        put(&out, ' ');
+                        put_u64(&out, (uint64_t)d.kind);
+                        put(&out, ':');
+                        put_u64(&out, d.name);
+                        put(&out, ':');
+                        put_u64(&out, d.tok_start);
+                        put(&out, ':');
+                        put_u64(&out, d.tok_len);
+                        put(&out, ':');
+                        put_u64(&out, d.list_count);
+                    }
+                    if (r.stmts_used > 0U) {
+                        struct ParseStmtNode s0 = parse_stmt_node_at(stmt_pool[..r.stmts_used], r.stmts_used - 1U);
+                        put(&out, ' ');
+                        put_u64(&out, (uint64_t)s0.kind);
+                    }
+                    if (r.fields_used > 0U) {
+                        struct ParseFieldDecl f0 = parse_field_decl_at(field_pool[..r.fields_used], 0U);
+                        put(&out, ' ');
+                        put_u64(&out, f0.name);
+                    }
+                    if (r.enum_variants_used > 0U) {
+                        struct ParseEnumVariant ev0 = parse_enum_variant_at(enum_pool[..r.enum_variants_used], 0U);
+                        put(&out, ' ');
+                        put_i64(&out, ev0.value);
+                    }
+                    if (r.switch_cases_used > 0U) {
+                        struct ParseSwitchCase sw0 = parse_switch_case_at(switch_pool[..r.switch_cases_used], 0U);
+                        put(&out, ' ');
+                        put_u64(&out, sw0.fallthrough ? 1 : 0);
+                    }
+                    if (r.types_used > 0U) {
+                        struct ParseTypeNode t0 = parse_type_node_at(type_pool[..r.types_used], 0U);
+                        put(&out, ' ');
+                        put_u64(&out, (uint64_t)t0.kind);
+                    }
+                    if (r.exprs_used > 0U) {
+                        struct ParseExprNode e0 = parse_expr_node_at(expr_pool[..r.exprs_used], 0U);
+                        put(&out, ' ');
+                        put_u64(&out, (uint64_t)e0.kind);
+                    }
                 }
-            } else if (mode == 4U) {
-                struct ParseResult r = parse_lifetime_params_into(&pools, in, true);
-                put_res_summary(&out, r);
-                for (uint32_t i = 0U; r.status == PARSE_OK && i < r.lifetimes_used; ++i) {
-                    put(&out, ' ');
-                    put_u64(&out, lt_pool[(size_t)i]);
-                }
-            } else if (mode == 5U) {
+            } else if (mode == 1U) {
                 struct ParseResult r = parse_message_parts(&pools, in);
                 put_res_summary(&out, r);
                 for (uint32_t i = 0U; r.status == PARSE_OK && i < r.msg_parts_used; ++i) {
                     put(&out, ' ');
                     put_u64(&out, msg_pool[(size_t)i]);
                 }
-            } else if (mode == 6U) {
+            } else if (mode == 2U) {
                 bool st = parse_starts_type_at(tok_buf[..ntoks], pos, tdef_buf[..ntdefs], ntdefs);
                 put_u64(&out, st ? 1 : 0);
             } else {

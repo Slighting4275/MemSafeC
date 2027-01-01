@@ -607,7 +607,52 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
             { "[[sc::filc_extern]] void bad_body(void) {}\n", false, "SC0110" },
             { "[[sc::packed]] int bad_packed;\n", false, "SC0245" },
             { "[[sc::packed]] struct FwdBad;\n", false, "SC0118" },
+            /* Nested local-tag scoping, hoisting order, switch scopes & error-exit restoration */
+            { "int f(void) { struct T; { struct T; } union T; return 0; }\n", false, "SC0227" },
+            { "int f(void) { struct T; { union T; union T *p = nullptr; } struct T *q = nullptr; return (q != nullptr); }\n", true, nullptr },
+            { "int f(void) { struct T; struct T; struct T *p = nullptr; return p != nullptr; }\n", true, nullptr },
+            { "int f(int x) {\n"
+              "  switch (x) {\n"
+              "    case 0: struct T; struct T *p = nullptr; (void)p; break;\n"
+              "    case 1: union T; break;\n"
+              "  }\n"
+              "  return 0;\n"
+              "}\n", false, "SC0227" },
+            { "int f(int x) {\n"
+              "  switch (x) {\n"
+              "    case 0: { struct T; struct T *p = nullptr; (void)p; } break;\n"
+              "    case 1: union T; union T *q = nullptr; (void)q; break;\n"
+              "  }\n"
+              "  return 0;\n"
+              "}\n", true, nullptr },
+            { "int f(void) { { struct A; int bad = ; } return 0; }\n", false, "SC0114" },
+            { "int f(int x) { switch (x) { case 0: struct A; int bad = ; } return 0; }\n", false, "SC0114" },
+            /* [[fallthrough]]; placement & nested switch inside case */
+            { "int f(int x, int y) {\n"
+              "  switch (x) {\n"
+              "    case 0:\n"
+              "      switch (y) {\n"
+              "        case 1: [[fallthrough]];\n"
+              "        default: break;\n"
+              "      }\n"
+              "      [[fallthrough]];\n"
+              "    case 1:\n"
+              "      [[fallthrough]];\n"
+              "    default:\n"
+              "      return 1;\n"
+              "  }\n"
+              "}\n", true, nullptr },
+            { "int f(int x) { switch (x) { case 0: [[fallthrough]]; int y = 1; case 1: break; } return 0; }\n", false, "SC0124" },
             { "int f(int x) { switch (x) { case 0: [[fallthrough]]; } return 0; }\n", false, "SC0124" },
+            /* [[sc::*]] decl/field attrs, filc_extern static, typedef struct/union, bitfields, variadic, atomic/thread_local */
+            { "[[sc::filc_extern]] static void bad_static_ext(void);\n", false, "SC0110" },
+            { "_Atomic int g_atom = 1; thread_local int g_tl = 2;\n"
+              "typedef struct TagS { int a : 3; int b : 5; } AliasS;\n"
+              "typedef union { int i; double d; } AliasU;\n"
+              "int varfn(int n, ...);\n"
+              "int use_types(AliasS s, AliasU u) { return s.a + u.i + g_atom + g_tl; }\n", true, nullptr },
+            { "_Atomic int bad_fn_atom(void) { return 0; }\n", false, "SC0110" },
+            { "thread_local int bad_fn_tl(void) { return 0; }\n", false, "SC0110" },
             { "int _sc_hidden(void) { return 0; }\n", false, "SC0240" },
             { "__unsafe int bad_unsafe(void) { return 0; }\n", false, "SC0241" },
             /* Signed 64-bit enum arithmetic */
@@ -644,9 +689,15 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
         ParseRunConfig pre_cfg = { .src = "int f(void) { return 1; }\n", .preset_exceeded = true };
         failed += check_one(a, b, &pre_cfg, false, nullptr, total);
 
+        ParseRunConfig empty_pre_cfg = { .src = "", .preset_exceeded = true };
+        failed += check_one(a, b, &empty_pre_cfg, true, nullptr, total);
+
 #ifdef __linux__
         ParseRunConfig floor_cfg = { .src = "int f(void) { return (1 + 2); }\n", .force_stack_floor = true };
         failed += check_one(a, b, &floor_cfg, false, "SC0011", total);
+
+        ParseRunConfig empty_floor_cfg = { .src = "", .force_stack_floor = true };
+        failed += check_one(a, b, &empty_floor_cfg, true, nullptr, total);
 #endif
     }
 
@@ -754,39 +805,70 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
         }
     }
 
-    /* ==== Family 7: Forced tiny initial pool capacities (cap 0 & cap 1) exercising ALL 10 pools ==== */
+    /* ==== Family 7: Forced tiny initial pool capacities (cap 0 & cap 1) exercising ALL 19 pools ==== */
     {
         const char *mega_src =
             "static_assert(1, u8\"msg1\" L\"msg2\" u\"msg3\" U\"msg4\");\n"
+            "typedef int MyInt;\n"
+            "typedef long MyLong;\n"
+            "enum Color : uint8_t { RED = 1, GREEN = 2, BLUE = (-2147483647 - 1) };\n"
             "[[deprecated(u8\"old\" \"_fn\"), nodiscard(\"check\" \"_ret\")]]\n"
-            "int helper(int a, int b, int c);\n"
+            "int helper(MyInt a, MyInt b, MyInt c);\n"
             "struct Pair { int x; int y; };\n"
             "struct Box<'a, 'b, 'c, 'd> {\n"
             "  const int *'a p;\n"
             "  int (*cb)(int, int (*)(int, int), const int[_Slice]);\n"
             "  int grid[2][3];\n"
+            "  unsigned bits : 5;\n"
             "};\n"
-            "int stress(int a, int b, int c, int s[4]) {\n"
+            "int stress(MyInt a, MyInt b, MyInt c, int s[4]) {\n"
+            "  struct LocalA;\n"
+            "  { union LocalB; union LocalB *lb = nullptr; (void)lb; }\n"
+            "  struct LocalA *la = nullptr;\n"
             "  struct Pair ps[2] = { { .x = a, .y = b }, { .x = c, .y = 4 } };\n"
             "  int g = _Generic(a,\n"
             "                   int: _Generic(b, int: helper(a, b, c), default: 2),\n"
-            "                   long: 3,\n"
+            "                   MyLong: 3,\n"
             "                   default: 4);\n"
+            "  switch (a) {\n"
+            "    case 0:\n"
+            "      switch (b) {\n"
+            "        case 1: [[fallthrough]];\n"
+            "        default: g += 1; break;\n"
+            "      }\n"
+            "      [[fallthrough]];\n"
+            "    case 1:\n"
+            "      g += 2;\n"
+            "      break;\n"
+            "    default:\n"
+            "      break;\n"
+            "  }\n"
+            "  for (int i = 0; i < 2; ++i) { g += i; }\n"
+            "  static_assert(1, \"in\" \"_fn\");\n"
             "  typeof(ps[0].x + g) r = (int)(s[0..2].len + s[1..].len + s[..2].len);\n"
-            "  return g + r + ps[1].y;\n"
+            "  return g + r + ps[1].y + (la != nullptr);\n"
             "}\n";
 
-        const uint32_t ALL_10_POOLS =
+        const uint32_t ALL_19_POOLS =
             (1U << PARSE_POOL_TYPES) |
             (1U << PARSE_POOL_EXPRS) |
+            (1U << PARSE_POOL_STMTS) |
+            (1U << PARSE_POOL_DECLS) |
             (1U << PARSE_POOL_TYPE_IDS) |
             (1U << PARSE_POOL_EXPR_IDS) |
+            (1U << PARSE_POOL_STMT_IDS) |
+            (1U << PARSE_POOL_DECL_IDS) |
             (1U << PARSE_POOL_PARAMS) |
             (1U << PARSE_POOL_INIT_ITEMS) |
             (1U << PARSE_POOL_GENERIC_ASSOCS) |
+            (1U << PARSE_POOL_FIELDS) |
+            (1U << PARSE_POOL_ENUM_VARIANTS) |
+            (1U << PARSE_POOL_SWITCH_CASES) |
             (1U << PARSE_POOL_LIFETIMES) |
             (1U << PARSE_POOL_MSG_PARTS) |
-            (1U << PARSE_POOL_SCRATCH_IDS);
+            (1U << PARSE_POOL_SCRATCH_IDS) |
+            (1U << PARSE_POOL_TYPEDEFS) |
+            (1U << PARSE_POOL_LOCAL_TAGS);
 
         for (size_t mode = 1; mode <= 2; ++mode) {
             (void)sc_parse_take_test_grow_mask();
@@ -794,9 +876,9 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
             failed += check_one(a, b, &cfg, true, nullptr, total);
             if (a == stage0_parse && b == sc_parse) {
                 uint32_t mask = sc_parse_take_test_grow_mask();
-                if ((mask & ALL_10_POOLS) != ALL_10_POOLS) {
+                if ((mask & ALL_19_POOLS) != ALL_19_POOLS) {
                     fprintf(stderr, "cap_mode=%zu missed pool growth: got 0x%x want 0x%x\n",
-                            mode, mask, ALL_10_POOLS);
+                            mode, mask, ALL_19_POOLS);
                     ++failed;
                 }
             }
@@ -816,13 +898,17 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
             ++*total;
         }
 
-        /* Diagnostic parity under forced cap 0 on malformed inputs */
+        /* Diagnostic parity under forced cap 0 on malformed inputs across all domains */
         static const struct { const char *src; const char *code; } ERR_CAP0[] = {
             { "int f(int a, int b,);\n", "SC0112" },
             { "int f(void) { return g(1, 2,); }\n", "SC0114" },
             { "int f(void) { return _Generic(1, int: {}, default: 2); }\n", "SC0114" },
             { "[[deprecated(\"a\" 1)]] int f(void);\n", "SC0110" },
             { "struct S<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q> { int x; };\n", "SC0110" },
+            { "int f(void) { struct T; { struct T; } union T; return 0; }\n", "SC0227" },
+            { "int f(int x) { switch (x) { case 0: [[fallthrough]]; } return 0; }\n", "SC0124" },
+            { "enum Over { A = 9223372036854775807, B };\n", "SC0128" },
+            { "[[sc::filc_extern]] static void bad_ext(void);\n", "SC0110" },
         };
         for (size_t i = 0; i < sizeof ERR_CAP0 / sizeof *ERR_CAP0; ++i) {
             ParseRunConfig ecfg = { .src = ERR_CAP0[i].src, .pool_cap_mode = 1 };
@@ -1020,6 +1106,93 @@ static bool fault_corrupt_member_arrow(ScArena *arena, ScInterner *intern, ScDia
     return ok;
 }
 
+static bool fault_corrupt_switch_fallthrough(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
+                                             const ScTokenVec *tokens, ScTranslationUnit *out_tu) {
+    bool ok = sc_parse(arena, intern, diag, tokens, out_tu);
+    if (ok) {
+        for (size_t i = 0; i < out_tu->decl_count; ++i) {
+            if (out_tu->decls[i]->kind == SC_DECL_FUNC && out_tu->decls[i]->func.body != nullptr) {
+                ScStmt *blk = out_tu->decls[i]->func.body;
+                for (size_t j = 0; j < blk->block.count; ++j) {
+                    ScStmt *st = blk->block.stmts[j];
+                    if (st->kind == SC_STMT_SWITCH && st->switch_s.case_count > 0 &&
+                        st->switch_s.cases[0].fallthrough) {
+                        st->switch_s.cases[0].fallthrough = false;
+                        return ok;
+                    }
+                }
+            }
+        }
+    }
+    return ok;
+}
+
+static bool fault_corrupt_stmt_for_step(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
+                                        const ScTokenVec *tokens, ScTranslationUnit *out_tu) {
+    bool ok = sc_parse(arena, intern, diag, tokens, out_tu);
+    if (ok) {
+        for (size_t i = 0; i < out_tu->decl_count; ++i) {
+            if (out_tu->decls[i]->kind == SC_DECL_FUNC && out_tu->decls[i]->func.body != nullptr) {
+                ScStmt *blk = out_tu->decls[i]->func.body;
+                for (size_t j = 0; j < blk->block.count; ++j) {
+                    ScStmt *st = blk->block.stmts[j];
+                    if (st->kind == SC_STMT_FOR && st->for_s.step != nullptr) {
+                        st->for_s.step = nullptr;
+                        return ok;
+                    }
+                }
+            }
+        }
+    }
+    return ok;
+}
+
+static bool fault_corrupt_decl_tag_tokens(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
+                                          const ScTokenVec *tokens, ScTranslationUnit *out_tu) {
+    bool ok = sc_parse(arena, intern, diag, tokens, out_tu);
+    if (ok) {
+        for (size_t i = 0; i < out_tu->decl_count; ++i) {
+            if (out_tu->decls[i]->kind == SC_DECL_STRUCT && out_tu->decls[i]->tag_token_count > 1) {
+                out_tu->decls[i]->tag_token_count--;
+                break;
+            }
+        }
+    }
+    return ok;
+}
+
+static bool fault_swap_local_tag_hoist_order(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
+                                             const ScTokenVec *tokens, ScTranslationUnit *out_tu) {
+    bool ok = sc_parse(arena, intern, diag, tokens, out_tu);
+    if (ok && out_tu->decl_count >= 2 &&
+        out_tu->decls[0]->kind == SC_DECL_STRUCT && out_tu->decls[0]->record.is_forward &&
+        out_tu->decls[1]->kind == SC_DECL_STRUCT && out_tu->decls[1]->record.is_forward &&
+        out_tu->decls[0]->tag_token_count == 0 && out_tu->decls[1]->tag_token_count == 0) {
+        ScDecl *tmp = out_tu->decls[0];
+        out_tu->decls[0] = out_tu->decls[1];
+        out_tu->decls[1] = tmp;
+    }
+    return ok;
+}
+
+static bool fault_corrupt_record_field_bitwidth(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
+                                                const ScTokenVec *tokens, ScTranslationUnit *out_tu) {
+    bool ok = sc_parse(arena, intern, diag, tokens, out_tu);
+    if (ok) {
+        for (size_t i = 0; i < out_tu->decl_count; ++i) {
+            if (out_tu->decls[i]->kind == SC_DECL_STRUCT) {
+                for (size_t k = 0; k < out_tu->decls[i]->record.field_count; ++k) {
+                    if (out_tu->decls[i]->record.fields[k].bit_width != nullptr) {
+                        out_tu->decls[i]->record.fields[k].bit_width = nullptr;
+                        return ok;
+                    }
+                }
+            }
+        }
+    }
+    return ok;
+}
+
 static size_t find_faults(void) {
     static const ParseRunFn FAULTS[] = {
         fault_skip_empty_tu_clear,
@@ -1032,6 +1205,11 @@ static size_t find_faults(void) {
         fault_corrupt_init_designator,
         fault_corrupt_generic_assoc,
         fault_corrupt_member_arrow,
+        fault_corrupt_switch_fallthrough,
+        fault_corrupt_stmt_for_step,
+        fault_corrupt_decl_tag_tokens,
+        fault_swap_local_tag_hoist_order,
+        fault_corrupt_record_field_bitwidth,
     };
     for (size_t i = 0; i < sizeof FAULTS / sizeof *FAULTS; ++i) {
         size_t total = 0;
@@ -1049,29 +1227,36 @@ static void write_hex(FILE *out, const uint8_t *data, size_t len) {
 }
 
 static void write_res_summary(FILE *a, struct ParseResult r) {
-    fprintf(a, "%u %u %zu %u %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %zu %zu "
-               "%" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32,
+    fprintf(a, "%u %u %zu %u %" PRIu32 " %" PRIu32 " %zu %zu "
+               "%" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " "
+               "%" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " "
+               "%" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " "
+               "%" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " "
+               "%" PRIu32 " %" PRIu32 " %" PRIu32,
             (unsigned)r.status, (unsigned)r.grow_pool, r.grow_need, (unsigned)r.err_kind,
-            r.err_span.offset, r.err_span.len, r.root_id, r.decl_name,
-            r.end_pos, r.end_half_closed,
-            r.types_used, r.exprs_used, r.type_ids_used, r.expr_ids_used,
-            r.params_used, r.init_items_used, r.generic_assocs_used,
-            r.lifetimes_used, r.msg_parts_used, r.final_depth);
+            r.err_span.offset, r.err_span.len, r.end_pos, r.end_half_closed,
+            r.types_used, r.exprs_used, r.stmts_used, r.decls_used,
+            r.type_ids_used, r.expr_ids_used, r.stmt_ids_used, r.decl_ids_used,
+            r.params_used, r.init_items_used, r.generic_assocs_used, r.fields_used,
+            r.enum_variants_used, r.switch_cases_used, r.lifetimes_used, r.msg_parts_used,
+            r.typedefs_used, r.local_tags_used, r.final_depth);
 }
 
-static void emit_x_query(FILE *q, FILE *a, uint32_t mode,
-                         size_t c_ty, size_t c_ex, size_t c_tid, size_t c_eid,
-                         size_t c_par, size_t c_ini, size_t c_gen, size_t c_lt,
-                         size_t c_msg, size_t c_scr,
+typedef struct HarnessCaps {
+    size_t ty, ex, st, dc, tid, eid, sid, did, par, ini, gen, fld, ev, sw, lt, msg, scr, td, ltg;
+} HarnessCaps;
+
+static void emit_x_query(FILE *q, FILE *a, uint32_t mode, HarnessCaps caps,
                          struct ParseInput in,
                          const struct ParseTok *toks, size_t ntoks,
-                         const uint32_t *tdefs, size_t ntdefs,
-                         const struct ParseLocalTag *ltags, size_t nltags) {
-    fprintf(q, "X %" PRIu32 " %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %" PRIu32 " %" PRIu32 " %d %d %zu %zu %zu\n",
-            mode, c_ty, c_ex, c_tid, c_eid, c_par, c_ini, c_gen, c_lt, c_msg, c_scr,
+                         const uint32_t *tdefs, size_t ntdefs) {
+    fprintf(q, "X %" PRIu32 " %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu "
+               "%zu %zu %" PRIu32 " %" PRIu32 " %d %zu %zu\n",
+            mode, caps.ty, caps.ex, caps.st, caps.dc, caps.tid, caps.eid, caps.sid, caps.did,
+            caps.par, caps.ini, caps.gen, caps.fld, caps.ev, caps.sw, caps.lt, caps.msg,
+            caps.scr, caps.td, caps.ltg,
             in.pos, in.half_closed, in.recursion_depth, in.recursion_limit,
-            in.preset_exceeded ? 1 : 0, in.want_name ? 1 : 0,
-            ntoks, ntdefs, nltags);
+            in.preset_exceeded ? 1 : 0, ntoks, ntdefs);
     for (size_t i = 0; i < ntoks; ++i) {
         const struct ParseTok *t = &toks[i];
         unsigned flags = (t->int_is_unsigned ? 1U : 0U) |
@@ -1080,88 +1265,103 @@ static void emit_x_query(FILE *q, FILE *a, uint32_t mode,
                          (t->is_builtin_type ? 8U : 0U) |
                          (t->is_builtin_typedef ? 16U : 0U) |
                          (t->is_string_prefix ? 32U : 0U);
-        fprintf(q, "%u %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu64 " %u %u %u %u %u\n",
+        fprintf(q, "%u %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu64 " %u %u %u %u %u %u\n",
                 (unsigned)t->kind, t->span.file_id, t->span.offset, t->span.len,
-                t->sym, t->int_val, flags, (unsigned)t->builtin_prim,
-                (unsigned)t->std_attr_args, (unsigned)t->sc_attr_kind,
-                (unsigned)t->special_ident);
+                t->sym, t->int_val, flags, (unsigned)t->int_long_count,
+                (unsigned)t->builtin_prim, (unsigned)t->std_attr_args,
+                (unsigned)t->sc_attr_kind, (unsigned)t->special_ident);
     }
     for (size_t i = 0; i < ntdefs; ++i) fprintf(q, "%" PRIu32 "\n", tdefs[i]);
-    for (size_t i = 0; i < nltags; ++i) {
-        fprintf(q, "%" PRIu32 " %" PRIu32 " %d\n", ltags[i].name, ltags[i].decl_name, ltags[i].is_union ? 1 : 0);
-    }
 
     struct ParseTypeNode type_pool[64] = {};
     struct ParseExprNode expr_pool[64] = {};
+    struct ParseStmtNode stmt_pool[64] = {};
+    struct ParseDeclNode decl_pool[64] = {};
     uint32_t tid_pool[64] = {};
     uint32_t eid_pool[64] = {};
+    uint32_t sid_pool[64] = {};
+    uint32_t did_pool[64] = {};
     struct ParseParamNode param_pool[64] = {};
     struct ParseInitItemNode init_pool[64] = {};
     struct ParseGenericAssocNode gen_pool[64] = {};
+    struct ParseFieldDecl field_pool[64] = {};
+    struct ParseEnumVariant enum_pool[64] = {};
+    struct ParseSwitchCase switch_pool[64] = {};
     uint32_t lt_pool[64] = {};
     uint32_t msg_pool[64] = {};
     uint32_t scr_pool[64] = {};
+    uint32_t tdef_pool[64] = {};
+    struct ParseLocalTag ltag_pool[64] = {};
+    for (size_t i = 0; i < ntdefs; ++i) tdef_pool[i] = tdefs[i];
+
     struct ParsePools pools = {
         .toks = { toks, ntoks },
-        .typedefs = { tdefs, ntdefs },
-        .local_tags = { ltags, nltags },
-        .types = { type_pool, c_ty },
-        .exprs = { expr_pool, c_ex },
-        .type_ids = { tid_pool, c_tid },
-        .expr_ids = { eid_pool, c_eid },
-        .params = { param_pool, c_par },
-        .init_items = { init_pool, c_ini },
-        .generic_assocs = { gen_pool, c_gen },
-        .lifetimes = { lt_pool, c_lt },
-        .msg_parts = { msg_pool, c_msg },
-        .scratch_ids = { scr_pool, c_scr },
+        .types = { type_pool, caps.ty },
+        .exprs = { expr_pool, caps.ex },
+        .stmts = { stmt_pool, caps.st },
+        .decls = { decl_pool, caps.dc },
+        .type_ids = { tid_pool, caps.tid },
+        .expr_ids = { eid_pool, caps.eid },
+        .stmt_ids = { sid_pool, caps.sid },
+        .decl_ids = { did_pool, caps.did },
+        .params = { param_pool, caps.par },
+        .init_items = { init_pool, caps.ini },
+        .generic_assocs = { gen_pool, caps.gen },
+        .fields = { field_pool, caps.fld },
+        .enum_variants = { enum_pool, caps.ev },
+        .switch_cases = { switch_pool, caps.sw },
+        .lifetimes = { lt_pool, caps.lt },
+        .msg_parts = { msg_pool, caps.msg },
+        .scratch_ids = { scr_pool, caps.scr },
+        .typedefs = { tdef_pool, caps.td },
+        .local_tags = { ltag_pool, caps.ltg },
     };
 
     fputs("X ", a);
     if (mode == 0U) {
-        struct ParseResult r = parse_assign_into(&pools, in);
-        write_res_summary(a, r);
-        if (r.status == PARSE_OK && r.root_id < r.exprs_used) {
-            struct ParseExprNode root = parse_expr_node_at((sc_slice_c_struct_ParseExprNode){ expr_pool, r.exprs_used }, r.root_id);
-            fprintf(a, " %u %u %" PRIu32 " %" PRIu32 " %" PRIu32,
-                    (unsigned)root.kind, (unsigned)root.op, root.span.offset, root.span.len, root.list_count);
-        }
-    } else if (mode == 1U || mode == 2U) {
-        struct ParseResult r = mode == 1U
-            ? parse_type_with_declarator_into(&pools, in)
-            : parse_base_type_into(&pools, in);
-        write_res_summary(a, r);
-        if (r.status == PARSE_OK && r.root_id < r.types_used) {
-            struct ParseTypeNode root = parse_type_node_at((sc_slice_c_struct_ParseTypeNode){ type_pool, r.types_used }, r.root_id);
-            fprintf(a, " %u %u %" PRIu32 " %" PRIu32,
-                    (unsigned)root.kind, (unsigned)root.prim, root.sym, root.list_count);
-        }
-    } else if (mode == 3U) {
-        struct ParseAttrs attrs = {};
-        struct ParseResult r = parse_attributes_into(&pools, in, &attrs, true);
+        struct ParseResult r = parse_translation_unit(&pools, in);
         write_res_summary(a, r);
         if (r.status == PARSE_OK) {
-            struct ParseResult v = parse_validate_attrs(&attrs, (struct ParseSpan){ .file_id = 1U, .offset = 7U, .len = 1U },
-                                                        false, true, true, true, true);
-            fprintf(a, " %d %d %" PRIu32 " %u %u",
-                    attrs.is_cell ? 1 : 0, attrs.is_packed ? 1 : 0,
-                    attrs.guarded_by, (unsigned)attrs.requires_lock_count, (unsigned)v.err_kind);
+            for (uint32_t i = 0U; i < r.decl_ids_used; ++i) {
+                uint32_t did = did_pool[i];
+                struct ParseDeclNode d = parse_decl_node_at((sc_slice_c_struct_ParseDeclNode){ decl_pool, r.decls_used }, did);
+                fprintf(a, " %u:%" PRIu32 ":%zu:%zu:%" PRIu32,
+                        (unsigned)d.kind, d.name, d.tok_start, d.tok_len, d.list_count);
+            }
+            if (r.stmts_used > 0U) {
+                struct ParseStmtNode s0 = parse_stmt_node_at((sc_slice_c_struct_ParseStmtNode){ stmt_pool, r.stmts_used }, r.stmts_used - 1U);
+                fprintf(a, " %u", (unsigned)s0.kind);
+            }
+            if (r.fields_used > 0U) {
+                struct ParseFieldDecl f0 = parse_field_decl_at((sc_slice_c_struct_ParseFieldDecl){ field_pool, r.fields_used }, 0U);
+                fprintf(a, " %" PRIu32, f0.name);
+            }
+            if (r.enum_variants_used > 0U) {
+                struct ParseEnumVariant ev0 = parse_enum_variant_at((sc_slice_c_struct_ParseEnumVariant){ enum_pool, r.enum_variants_used }, 0U);
+                fprintf(a, " %" PRId64, ev0.value);
+            }
+            if (r.switch_cases_used > 0U) {
+                struct ParseSwitchCase sw0 = parse_switch_case_at((sc_slice_c_struct_ParseSwitchCase){ switch_pool, r.switch_cases_used }, 0U);
+                fprintf(a, " %d", sw0.fallthrough ? 1 : 0);
+            }
+            if (r.types_used > 0U) {
+                struct ParseTypeNode t0 = parse_type_node_at((sc_slice_c_struct_ParseTypeNode){ type_pool, r.types_used }, 0U);
+                fprintf(a, " %u", (unsigned)t0.kind);
+            }
+            if (r.exprs_used > 0U) {
+                struct ParseExprNode e0 = parse_expr_node_at((sc_slice_c_struct_ParseExprNode){ expr_pool, r.exprs_used }, 0U);
+                fprintf(a, " %u", (unsigned)e0.kind);
+            }
         }
-    } else if (mode == 4U) {
-        struct ParseResult r = parse_lifetime_params_into(&pools, in, true);
-        write_res_summary(a, r);
-        for (uint32_t i = 0; r.status == PARSE_OK && i < r.lifetimes_used; ++i) {
-            fprintf(a, " %" PRIu32, lt_pool[i]);
-        }
-    } else if (mode == 5U) {
+    } else if (mode == 1U) {
         struct ParseResult r = parse_message_parts(&pools, in);
         write_res_summary(a, r);
-        for (uint32_t i = 0; r.status == PARSE_OK && i < r.msg_parts_used; ++i) {
+        for (uint32_t i = 0U; r.status == PARSE_OK && i < r.msg_parts_used; ++i) {
             fprintf(a, " %" PRIu32, msg_pool[i]);
         }
-    } else if (mode == 6U) {
+    } else if (mode == 2U) {
         bool st = parse_starts_type_at((sc_slice_c_struct_ParseTok){ toks, ntoks }, in.pos,
-                                       (sc_slice_c_uint32_t){ tdefs, ntdefs }, ntdefs);
+                                       (sc_slice_c_uint32_t){ tdef_pool, ntdefs }, ntdefs);
         fprintf(a, "%d", st ? 1 : 0);
     }
     fputc('\n', a);
@@ -1451,104 +1651,141 @@ static size_t emit_harness_cases(FILE *q, FILE *a) {
         }
     }
 
-    /* X: Stage 15b flat-pool expression, type, attribute, lifetime, message & starts-type queries */
+    /* X: Stage 15c whole-TU statement/decl/type/expr/local-tag/switch/enum queries on both backends */
     {
         const struct ParseInput def_in = { .recursion_limit = 64 };
-
-        /* X1 & X2: Expression `a[b[0]]` with joined `]]` — first with tiny expr pool (PARSE_GROW), then full */
-        const struct ParseTok expr_toks[] = {
-            { .kind = PARSE_TOK_IDENT, .span = { 1, 0, 1, 0 }, .sym = 10 },
-            { .kind = PARSE_TOK_LBRACKET, .span = { 1, 1, 1, 0 } },
-            { .kind = PARSE_TOK_IDENT, .span = { 1, 2, 1, 0 }, .sym = 11 },
-            { .kind = PARSE_TOK_LBRACKET, .span = { 1, 3, 1, 0 } },
-            { .kind = PARSE_TOK_INT_LIT, .span = { 1, 4, 1, 0 }, .int_val = 0, .int_is_decimal = true },
-            { .kind = PARSE_TOK_RBRACKET2, .span = { 1, 5, 2, 0 }, .int_val = 1 },
-            { .kind = PARSE_TOK_EOF, .span = { 1, 7, 0, 0 } },
+        const HarnessCaps FULL_CAPS = {
+            .ty = 32, .ex = 32, .st = 32, .dc = 16, .tid = 16, .eid = 16, .sid = 32, .did = 16,
+            .par = 16, .ini = 16, .gen = 8, .fld = 16, .ev = 16, .sw = 16, .lt = 16, .msg = 16,
+            .scr = 32, .td = 16, .ltg = 16,
         };
-        emit_x_query(q, a, 0, 8, 2, 8, 8, 8, 8, 8, 8, 8, 8, def_in, expr_toks, 7, nullptr, 0, nullptr, 0);
+
+        /* X1 & X2: Whole TU with `enum E { A = 7 }; struct S<'a> { int x; }; typedef int T; int f(T a) { struct L; switch (a) { case 0: [[fallthrough]]; default: return a[b[0]]; } }`
+         * First with tiny caps (PARSE_GROW on stmts/decls/fields/switch_cases/local_tags), then FULL_CAPS (PARSE_OK). */
+        const struct ParseTok tu_toks[] = {
+            /* enum E { A = 7 }; */
+            { .kind = PARSE_TOK_KW_ENUM, .span = { 1, 0, 4, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 5, 1, 0 }, .sym = 10 },
+            { .kind = PARSE_TOK_LBRACE, .span = { 1, 7, 1, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 9, 1, 0 }, .sym = 11 },
+            { .kind = PARSE_TOK_EQ, .span = { 1, 11, 1, 0 } },
+            { .kind = PARSE_TOK_INT_LIT, .span = { 1, 13, 1, 0 }, .int_val = 7, .int_is_decimal = true },
+            { .kind = PARSE_TOK_RBRACE, .span = { 1, 15, 1, 0 } },
+            { .kind = PARSE_TOK_SEMI, .span = { 1, 16, 1, 0 } },
+            /* struct S<'a> { int x; }; */
+            { .kind = PARSE_TOK_KW_STRUCT, .span = { 1, 18, 6, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 25, 1, 0 }, .sym = 20 },
+            { .kind = PARSE_TOK_LT, .span = { 1, 26, 1, 0 } },
+            { .kind = PARSE_TOK_LIFETIME, .span = { 1, 27, 2, 0 }, .sym = 21 },
+            { .kind = PARSE_TOK_GT, .span = { 1, 29, 1, 0 } },
+            { .kind = PARSE_TOK_LBRACE, .span = { 1, 31, 1, 0 } },
+            { .kind = PARSE_TOK_KW_INT, .span = { 1, 33, 3, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 37, 1, 0 }, .sym = 22 },
+            { .kind = PARSE_TOK_SEMI, .span = { 1, 38, 1, 0 } },
+            { .kind = PARSE_TOK_RBRACE, .span = { 1, 40, 1, 0 } },
+            { .kind = PARSE_TOK_SEMI, .span = { 1, 41, 1, 0 } },
+            /* typedef int T; */
+            { .kind = PARSE_TOK_KW_TYPEDEF, .span = { 1, 43, 7, 0 } },
+            { .kind = PARSE_TOK_KW_INT, .span = { 1, 51, 3, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 55, 1, 0 }, .sym = 30 },
+            { .kind = PARSE_TOK_SEMI, .span = { 1, 56, 1, 0 } },
+            /* int f(T a) { struct L; switch (a) { case 0: [[fallthrough]]; default: return a[b[0]]; } } */
+            { .kind = PARSE_TOK_KW_INT, .span = { 1, 58, 3, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 62, 1, 0 }, .sym = 40 },
+            { .kind = PARSE_TOK_LPAREN, .span = { 1, 63, 1, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 64, 1, 0 }, .sym = 30 },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 66, 1, 0 }, .sym = 41 },
+            { .kind = PARSE_TOK_RPAREN, .span = { 1, 67, 1, 0 } },
+            { .kind = PARSE_TOK_LBRACE, .span = { 1, 69, 1, 0 } },
+            { .kind = PARSE_TOK_KW_STRUCT, .span = { 1, 71, 6, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 78, 1, 0 }, .sym = 50 },
+            { .kind = PARSE_TOK_SEMI, .span = { 1, 79, 1, 0 } },
+            { .kind = PARSE_TOK_KW_SWITCH, .span = { 1, 81, 6, 0 } },
+            { .kind = PARSE_TOK_LPAREN, .span = { 1, 88, 1, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 89, 1, 0 }, .sym = 41 },
+            { .kind = PARSE_TOK_RPAREN, .span = { 1, 90, 1, 0 } },
+            { .kind = PARSE_TOK_LBRACE, .span = { 1, 92, 1, 0 } },
+            { .kind = PARSE_TOK_KW_CASE, .span = { 1, 94, 4, 0 } },
+            { .kind = PARSE_TOK_INT_LIT, .span = { 1, 99, 1, 0 }, .int_val = 0, .int_is_decimal = true },
+            { .kind = PARSE_TOK_COLON, .span = { 1, 100, 1, 0 } },
+            { .kind = PARSE_TOK_LBRACKET2, .span = { 1, 102, 2, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 104, 11, 0 }, .sym = 51, .special_ident = PARSE_IDENT_FALLTHROUGH },
+            { .kind = PARSE_TOK_RBRACKET2, .span = { 1, 115, 2, 0 } },
+            { .kind = PARSE_TOK_SEMI, .span = { 1, 117, 1, 0 } },
+            { .kind = PARSE_TOK_KW_DEFAULT, .span = { 1, 119, 7, 0 } },
+            { .kind = PARSE_TOK_COLON, .span = { 1, 126, 1, 0 } },
+            { .kind = PARSE_TOK_KW_RETURN, .span = { 1, 128, 6, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 135, 1, 0 }, .sym = 41 },
+            { .kind = PARSE_TOK_LBRACKET, .span = { 1, 136, 1, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 137, 1, 0 }, .sym = 42 },
+            { .kind = PARSE_TOK_LBRACKET, .span = { 1, 138, 1, 0 } },
+            { .kind = PARSE_TOK_INT_LIT, .span = { 1, 139, 1, 0 }, .int_val = 0, .int_is_decimal = true },
+            { .kind = PARSE_TOK_RBRACKET2, .span = { 1, 140, 2, 0 }, .int_val = 1 },
+            { .kind = PARSE_TOK_SEMI, .span = { 1, 142, 1, 0 } },
+            { .kind = PARSE_TOK_RBRACE, .span = { 1, 144, 1, 0 } },
+            { .kind = PARSE_TOK_RBRACE, .span = { 1, 146, 1, 0 } },
+            { .kind = PARSE_TOK_EOF, .span = { 1, 147, 0, 0 } },
+        };
+        HarnessCaps grow_dc = FULL_CAPS;
+        grow_dc.dc = 1;
+        emit_x_query(q, a, 0, grow_dc, def_in, tu_toks, sizeof tu_toks / sizeof *tu_toks, nullptr, 0);
         ++count;
-        emit_x_query(q, a, 0, 8, 16, 8, 8, 8, 8, 8, 8, 8, 8, def_in, expr_toks, 7, nullptr, 0, nullptr, 0);
+        HarnessCaps grow_sw = FULL_CAPS;
+        grow_sw.sw = 1;
+        emit_x_query(q, a, 0, grow_sw, def_in, tu_toks, sizeof tu_toks / sizeof *tu_toks, nullptr, 0);
+        ++count;
+        HarnessCaps grow_ltg = FULL_CAPS;
+        grow_ltg.ltg = 0;
+        emit_x_query(q, a, 0, grow_ltg, def_in, tu_toks, sizeof tu_toks / sizeof *tu_toks, nullptr, 0);
+        ++count;
+        emit_x_query(q, a, 0, FULL_CAPS, def_in, tu_toks, sizeof tu_toks / sizeof *tu_toks, nullptr, 0);
         ++count;
 
-        /* X3: Recursion limit exceeded cleanly on `((0))` with limit = 1 */
+        /* X5: Nested local-tag conflict `{ struct T; { struct T; } union T; }` -> PARSE_ERR_LOCAL_TAG_CONFLICT */
+        const struct ParseTok ltag_conflict[] = {
+            { .kind = PARSE_TOK_KW_INT, .span = { 1, 0, 3, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 4, 1, 0 }, .sym = 1 },
+            { .kind = PARSE_TOK_LPAREN, .span = { 1, 5, 1, 0 } },
+            { .kind = PARSE_TOK_KW_VOID, .span = { 1, 6, 4, 0 } },
+            { .kind = PARSE_TOK_RPAREN, .span = { 1, 10, 1, 0 } },
+            { .kind = PARSE_TOK_LBRACE, .span = { 1, 12, 1, 0 } },
+            { .kind = PARSE_TOK_KW_STRUCT, .span = { 1, 14, 6, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 21, 1, 0 }, .sym = 99 },
+            { .kind = PARSE_TOK_SEMI, .span = { 1, 22, 1, 0 } },
+            { .kind = PARSE_TOK_LBRACE, .span = { 1, 24, 1, 0 } },
+            { .kind = PARSE_TOK_KW_STRUCT, .span = { 1, 26, 6, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 33, 1, 0 }, .sym = 99 },
+            { .kind = PARSE_TOK_SEMI, .span = { 1, 34, 1, 0 } },
+            { .kind = PARSE_TOK_RBRACE, .span = { 1, 36, 1, 0 } },
+            { .kind = PARSE_TOK_KW_UNION, .span = { 1, 38, 5, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 44, 1, 0 }, .sym = 99 },
+            { .kind = PARSE_TOK_SEMI, .span = { 1, 45, 1, 0 } },
+            { .kind = PARSE_TOK_RBRACE, .span = { 1, 47, 1, 0 } },
+            { .kind = PARSE_TOK_EOF, .span = { 1, 48, 0, 0 } },
+        };
+        emit_x_query(q, a, 0, FULL_CAPS, def_in, ltag_conflict, sizeof ltag_conflict / sizeof *ltag_conflict, nullptr, 0);
+        ++count;
+
+        /* X6: Recursion limit exceeded cleanly on nested blocks `int f(void) { { { } } }` with limit = 1 */
         const struct ParseTok rec_toks[] = {
-            { .kind = PARSE_TOK_LPAREN, .span = { 1, 0, 1, 0 } },
-            { .kind = PARSE_TOK_LPAREN, .span = { 1, 1, 1, 0 } },
-            { .kind = PARSE_TOK_INT_LIT, .span = { 1, 2, 1, 0 }, .int_val = 0, .int_is_decimal = true },
-            { .kind = PARSE_TOK_RPAREN, .span = { 1, 3, 1, 0 } },
-            { .kind = PARSE_TOK_RPAREN, .span = { 1, 4, 1, 0 } },
-            { .kind = PARSE_TOK_EOF, .span = { 1, 5, 0, 0 } },
+            { .kind = PARSE_TOK_KW_INT, .span = { 1, 0, 3, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 4, 1, 0 }, .sym = 1 },
+            { .kind = PARSE_TOK_LPAREN, .span = { 1, 5, 1, 0 } },
+            { .kind = PARSE_TOK_KW_VOID, .span = { 1, 6, 4, 0 } },
+            { .kind = PARSE_TOK_RPAREN, .span = { 1, 10, 1, 0 } },
+            { .kind = PARSE_TOK_LBRACE, .span = { 1, 12, 1, 0 } },
+            { .kind = PARSE_TOK_LBRACE, .span = { 1, 14, 1, 0 } },
+            { .kind = PARSE_TOK_LBRACE, .span = { 1, 16, 1, 0 } },
+            { .kind = PARSE_TOK_RBRACE, .span = { 1, 18, 1, 0 } },
+            { .kind = PARSE_TOK_RBRACE, .span = { 1, 20, 1, 0 } },
+            { .kind = PARSE_TOK_RBRACE, .span = { 1, 22, 1, 0 } },
+            { .kind = PARSE_TOK_EOF, .span = { 1, 23, 0, 0 } },
         };
         const struct ParseInput lim_in = { .recursion_limit = 1 };
-        emit_x_query(q, a, 0, 8, 16, 8, 8, 8, 8, 8, 8, 8, 8, lim_in, rec_toks, 6, nullptr, 0, nullptr, 0);
+        emit_x_query(q, a, 0, FULL_CAPS, lim_in, rec_toks, sizeof rec_toks / sizeof *rec_toks, nullptr, 0);
         ++count;
 
-        /* X4: Function pointer declarator `int (*cb)(int, MyT)` with typedef `MyT = 42` */
-        const struct ParseTok fp_toks[] = {
-            { .kind = PARSE_TOK_KW_INT, .span = { 1, 0, 3, 0 } },
-            { .kind = PARSE_TOK_LPAREN, .span = { 1, 4, 1, 0 } },
-            { .kind = PARSE_TOK_STAR, .span = { 1, 5, 1, 0 } },
-            { .kind = PARSE_TOK_IDENT, .span = { 1, 6, 2, 0 }, .sym = 77 },
-            { .kind = PARSE_TOK_RPAREN, .span = { 1, 8, 1, 0 } },
-            { .kind = PARSE_TOK_LPAREN, .span = { 1, 9, 1, 0 } },
-            { .kind = PARSE_TOK_KW_INT, .span = { 1, 10, 3, 0 } },
-            { .kind = PARSE_TOK_COMMA, .span = { 1, 13, 1, 0 } },
-            { .kind = PARSE_TOK_IDENT, .span = { 1, 15, 3, 0 }, .sym = 42 },
-            { .kind = PARSE_TOK_RPAREN, .span = { 1, 18, 1, 0 } },
-            { .kind = PARSE_TOK_EOF, .span = { 1, 19, 0, 0 } },
-        };
-        const uint32_t tdefs[1] = { 42U };
-        const struct ParseInput want_in = { .recursion_limit = 64, .want_name = true };
-        emit_x_query(q, a, 1, 16, 8, 8, 8, 8, 8, 8, 8, 8, 8, want_in, fp_toks, 11, tdefs, 1, nullptr, 0);
-        ++count;
-
-        /* X5 & X6: Base type `struct T` with local tag remapping vs kind conflict (`union T`) */
-        const struct ParseTok stag_toks[] = {
-            { .kind = PARSE_TOK_KW_STRUCT, .span = { 1, 0, 6, 0 } },
-            { .kind = PARSE_TOK_IDENT, .span = { 1, 7, 1, 0 }, .sym = 50 },
-            { .kind = PARSE_TOK_EOF, .span = { 1, 8, 0, 0 } },
-        };
-        const struct ParseLocalTag ltags_ok[1] = { { .name = 50, .decl_name = 900, .is_union = false } };
-        const struct ParseLocalTag ltags_bad[1] = { { .name = 50, .decl_name = 900, .is_union = true } };
-        emit_x_query(q, a, 2, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, def_in, stag_toks, 3, nullptr, 0, ltags_ok, 1);
-        ++count;
-        emit_x_query(q, a, 2, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, def_in, stag_toks, 3, nullptr, 0, ltags_bad, 1);
-        ++count;
-
-        /* X7: Attributes `[[sc::packed, sc::guarded_by(mtx)]]` + `parse_validate_attrs` SC0245 check */
-        const struct ParseTok attr_toks[] = {
-            { .kind = PARSE_TOK_LBRACKET2, .span = { 1, 0, 2, 0 } },
-            { .kind = PARSE_TOK_IDENT, .span = { 1, 2, 2, 0 }, .sym = 1, .special_ident = PARSE_IDENT_SC },
-            { .kind = PARSE_TOK_COLON2, .span = { 1, 4, 2, 0 } },
-            { .kind = PARSE_TOK_IDENT, .span = { 1, 6, 6, 0 }, .sym = 2, .sc_attr_kind = PARSE_SC_ATTR_PACKED },
-            { .kind = PARSE_TOK_COMMA, .span = { 1, 12, 1, 0 } },
-            { .kind = PARSE_TOK_IDENT, .span = { 1, 14, 2, 0 }, .sym = 1, .special_ident = PARSE_IDENT_SC },
-            { .kind = PARSE_TOK_COLON2, .span = { 1, 16, 2, 0 } },
-            { .kind = PARSE_TOK_IDENT, .span = { 1, 18, 10, 0 }, .sym = 3, .sc_attr_kind = PARSE_SC_ATTR_GUARDED_BY },
-            { .kind = PARSE_TOK_LPAREN, .span = { 1, 28, 1, 0 } },
-            { .kind = PARSE_TOK_IDENT, .span = { 1, 29, 3, 0 }, .sym = 88 },
-            { .kind = PARSE_TOK_RPAREN, .span = { 1, 32, 1, 0 } },
-            { .kind = PARSE_TOK_RBRACKET2, .span = { 1, 33, 2, 0 } },
-            { .kind = PARSE_TOK_EOF, .span = { 1, 35, 0, 0 } },
-        };
-        emit_x_query(q, a, 3, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, def_in, attr_toks, 13, nullptr, 0, nullptr, 0);
-        ++count;
-
-        /* X8 & X9: Lifetime params `<'a, 'b>` — first with cap 1 (PARSE_GROW), then cap 4 (PARSE_OK) */
-        const struct ParseTok lt_toks[] = {
-            { .kind = PARSE_TOK_LT, .span = { 1, 0, 1, 0 } },
-            { .kind = PARSE_TOK_LIFETIME, .span = { 1, 1, 2, 0 }, .sym = 101 },
-            { .kind = PARSE_TOK_COMMA, .span = { 1, 3, 1, 0 } },
-            { .kind = PARSE_TOK_LIFETIME, .span = { 1, 5, 2, 0 }, .sym = 102 },
-            { .kind = PARSE_TOK_GT, .span = { 1, 7, 1, 0 } },
-            { .kind = PARSE_TOK_EOF, .span = { 1, 8, 0, 0 } },
-        };
-        emit_x_query(q, a, 4, 8, 8, 8, 8, 8, 8, 8, 1, 8, 8, def_in, lt_toks, 6, nullptr, 0, nullptr, 0);
-        ++count;
-        emit_x_query(q, a, 4, 8, 8, 8, 8, 8, 8, 8, 4, 8, 8, def_in, lt_toks, 6, nullptr, 0, nullptr, 0);
-        ++count;
-
-        /* X10 & X11: Concatenated encoded message `u8"a" L"b"` — cap 1 (PARSE_GROW), then cap 4 (PARSE_OK) */
+        /* X7 & X8: Concatenated encoded message `u8"a" L"b"` — cap 1 (PARSE_GROW), then FULL_CAPS (PARSE_OK) */
         const struct ParseTok msg_toks[] = {
             { .kind = PARSE_TOK_IDENT, .span = { 1, 0, 2, 0 }, .sym = 200, .is_string_prefix = true },
             { .kind = PARSE_TOK_STR_LIT, .span = { 1, 2, 3, 0 }, .sym = 201 },
@@ -1556,17 +1793,20 @@ static size_t emit_harness_cases(FILE *q, FILE *a) {
             { .kind = PARSE_TOK_STR_LIT, .span = { 1, 7, 3, 0 }, .sym = 203 },
             { .kind = PARSE_TOK_EOF, .span = { 1, 10, 0, 0 } },
         };
-        emit_x_query(q, a, 5, 8, 8, 8, 8, 8, 8, 8, 8, 1, 8, def_in, msg_toks, 5, nullptr, 0, nullptr, 0);
+        HarnessCaps grow_msg = FULL_CAPS;
+        grow_msg.msg = 1;
+        emit_x_query(q, a, 1, grow_msg, def_in, msg_toks, sizeof msg_toks / sizeof *msg_toks, nullptr, 0);
         ++count;
-        emit_x_query(q, a, 5, 8, 8, 8, 8, 8, 8, 8, 8, 4, 8, def_in, msg_toks, 5, nullptr, 0, nullptr, 0);
+        emit_x_query(q, a, 1, FULL_CAPS, def_in, msg_toks, sizeof msg_toks / sizeof *msg_toks, nullptr, 0);
         ++count;
 
-        /* X12: `parse_starts_type_at` hitting user typedef `42` */
+        /* X9: `parse_starts_type_at` hitting user typedef `42` */
         const struct ParseTok st_toks[] = {
             { .kind = PARSE_TOK_IDENT, .span = { 1, 0, 3, 0 }, .sym = 42 },
             { .kind = PARSE_TOK_EOF, .span = { 1, 3, 0, 0 } },
         };
-        emit_x_query(q, a, 6, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, def_in, st_toks, 2, tdefs, 1, nullptr, 0);
+        const uint32_t tdefs[1] = { 42U };
+        emit_x_query(q, a, 2, FULL_CAPS, def_in, st_toks, sizeof st_toks / sizeof *st_toks, tdefs, 1);
         ++count;
     }
 
