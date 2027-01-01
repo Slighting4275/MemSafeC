@@ -1,6 +1,6 @@
 # Check compiler modules together before emitting C
 
-**Status** Accepted (16 checked compiler modules: 14 standalone + frozen 2-module `--lib-split` storage bundle, `split == 1`; production cutover through Milestone 11.4b verified at `79e4f2f057ca4baf4f68b727a81120fcd7cb5db1` by musl CI Run #175; Stage 12 extended qualification, Stage 13 standalone span/diag modules, Stage 14 standalone preprocessor at `49eb1791599379b09c1c96b29e5eb10fc69a5544` via Run #185 `53068380744`, Stage 15a standalone parser scaffold at `c0afc8ca283b35eb1fdb5667c04f668e0d239f10` via Run #187 `53080386744`, and Stage 15b flat-pool types/expressions at `d87dc9133b450afd027b9a42902f0de95934b226` via Run #189 `53090078928` are all musl CI-verified on `main`; Stage 15c full recursive-descent parser at `bc11aa18316ae15bedd64bb30818333f7df534fc` passed 8/8 local dual-toolchain glibc + CI musl verification on `selfhost/stage15c-parse-full` with GitHub Actions musl CI pending dispatch; Stages 16–26 remain open).
+**Status** Accepted (18 checked compiler modules: 16 standalone + frozen 2-module `--lib-split` storage bundle, `split == 1`; production cutover through Milestone 11.4b verified at `79e4f2f057ca4baf4f68b727a81120fcd7cb5db1` by musl CI Run #175; Stage 12 extended qualification, Stage 13 standalone span/diag modules, Stage 14 standalone preprocessor at `49eb1791599379b09c1c96b29e5eb10fc69a5544` via Run #185 `53068380744`, Stage 15a standalone parser scaffold at `c0afc8ca283b35eb1fdb5667c04f668e0d239f10` via Run #187 `53080386744`, Stage 15b flat-pool types/expressions at `d87dc9133b450afd027b9a42902f0de95934b226` via Run #189 `53090078928`, Stage 15c full recursive-descent parser at `bc11aa18316ae15bedd64bb30818333f7df534fc` / `278c767c2f68a9bf5600753aa077df8805b359b6` via Run #191 `53097300289`, and Stage 16a standalone target layout at `df0d434bb16a8aae4cf85123b3703bc1ae3f817a` via Run #193 `53107246727` are all musl CI-verified on `main`; Stage 16b standalone C type rules at `99796ca78d5743caafa5841d9bfc4e69acc5000d` passed 8/8 local dual-toolchain glibc + CI musl qualification on `selfhost/stage16b-ctype` with GitHub Actions musl CI pending dispatch; Stages 17–26 remain open).
 
 ## Why one module per library stops working
 
@@ -76,9 +76,9 @@ before production bootstrap admission (`79e4f2f`).
 
 ## Migration milestones
 
-Stages 11.0–15b are complete and musl CI-verified on `main` through `d87dc9133b450afd027b9a42902f0de95934b226`; Stage 15c is on `selfhost/stage15c-parse-full` (8/8 local glibc + CI musl qualification passed, GitHub Actions musl CI pending dispatch); **Stages 16–26 remain open**.
+Stages 11.0–16a are complete and musl CI-verified on `main` through `df0d434bb16a8aae4cf85123b3703bc1ae3f817a`; Stage 16b is on `selfhost/stage16b-ctype` (8/8 local glibc + CI musl qualification passed, GitHub Actions musl CI pending dispatch); **Stages 17–26 remain open**.
 
-Stages 13 (`span.sc`, `diag.sc`), 14 (`pp.sc`), and 15 (`parse.sc`) were intentionally kept as standalone `SELFHOST_HOSTS` modules (bringing the compiler to 14 standalone units + 1 frozen 2-module `--lib-split` storage bundle = 16 checked modules, `split == 1`) rather than expanding `build/selfhost/storage/` or creating a second `--lib-split` bundle. Stages 13 and 14 wrap pure, zero-allocation checked logic behind thin C host adapters without cross-partition calls, and Stage 15 remained standalone because `src/front/ast.h` is header-only with a single C entry point (`sc_parse`) and 100% of internal parser helpers are already `static` inside `src/front/parse.sc`. Keeping `build/selfhost/storage/` frozen at 2 modules avoids unnecessary churn to the pinned storage/bitset proof units while reserving `split == 2` for Stage 16/17+ if multiple distinct C hosts genuinely share hidden checked helpers.
+Stages 13 (`span.sc`, `diag.sc`), 14 (`pp.sc`), 15 (`parse.sc`), and 16 (`layout.sc`, `ctype.sc`) were intentionally kept as standalone `SELFHOST_HOSTS` modules (bringing the compiler to 16 standalone units + 1 frozen 2-module `--lib-split` storage bundle = 18 checked modules, `split == 1`) rather than expanding `build/selfhost/storage/` or creating a second `--lib-split` bundle. Stages 13 and 14 wrap pure, zero-allocation checked logic behind thin C host adapters without cross-partition calls, Stage 15 remained standalone because `src/front/ast.h` is header-only with a single C entry point (`sc_parse`) and 100% of internal parser helpers are already `static` inside `src/front/parse.sc`, and Stage 16 remained standalone because there are zero private cross-partition helpers hideable via `.exports` between `layout` and `ctype` (`src/sema/type.h` remains a header-only ABI and `src/sema/builtins.c` stays a static C table like `diag_codes.c`). Keeping `build/selfhost/storage/` frozen at 2 modules avoids unnecessary churn to the pinned storage/bitset proof units while reserving `split == 2` evaluation for Stage 17+ where genuine shared private helpers appear.
 
 | Stage | Status | Work and exit check |
 |---|---|---|
@@ -91,8 +91,8 @@ Stages 13 (`span.sc`, `diag.sc`), 14 (`pp.sc`), and 15 (`parse.sc`) were intenti
 | 12 | Complete (`be9fcfc`, `a5a413b`, merged on `main`) | Extended storage qualification: dual-backend growth/rehash parity, forced-move stale-view survival, 12-cycle arena lifetime, 100k/1M key stress + independent reference model, `union_find.c` isolated to `m0_common_test`, and checked-vs-Stage 0 C benchmarks. |
 | 13 | Complete (`6f02175` / Run #180; `8f2897e` + `3292eec` / Run #183) | Self-hosted `src/common/span.sc` + `span_host.c` (11th standalone module, Run #180 `53033916846`, artifact `45275420...13340b`) and `src/common/diag.sc` + `diag_host.c` (12th standalone module, Run #183 `53063213682`, 31m 28s, 7/7 gates, artifact `eb2d7dd7...7e13c8`), preserving `diag_codes.c`, `build/selfhost/storage/`, and all live proofs intact; 134-order header matrix. |
 | 14 | Complete (`f4906ec`, `f38de24`, `49eb179`, Run #185 `53068380744`) | Self-hosted `src/front/pp.sc` + `pp_host.c` as the 13th standalone module (`split == 1`), cut `tests/pp_wf_test.c` over to `pp_host.c`, hardened `run_pp(PpOutcome *o)`, and passed musl CI Run #185 (`53068380744`, 23m 2s total / 22m 59s safety job, 7/7 gates, artifact `a0165129...f5d876`) with `main` fast-forwarded to `49eb179`. |
-| 15 | 15a/15b musl CI verified (`c0afc8c` Run #187, `d87dc91` Run #189); 15c local dual-toolchain 8/8 passed (`bc11aa1`), CI pending | Self-hosted full recursive-descent parser (`src/front/parse.sc` 4,577 lines + `src/front/parse_host.c` 1,926 lines) as the 14th standalone module (`split == 1`): 15a (`c0afc8c`, Run #187 `53080386744`) cut live `GD17` proof (`front/parse_host.i -> front/parse_host.o`), 75/75 `report.c` hashes, and `parse_wf_test.c` over; 15b (`d87dc91`, Run #189 `53090078928`) migrated flat AST pools, attributes/types/expressions, and O(1)-stack materialization; 15c (`bc11aa1`) completed statements/declarations/TU over 19 flat POD pools (8/8 local glibc + CI musl, 184-order matrix, 3,072 KiB debug stack sweep, 16/16 corpus parity, cross-libc byte-identical `parse_sc.{c,h}`), pending musl CI dispatch. |
-| 16 | Open | Move type and layout queries. Compare target layouts. |
+| 15 | Complete (15a `c0afc8c` Run #187 `53080386744`; 15b `d87dc91` Run #189 `53090078928`; 15c `bc11aa1`/`278c767` Run #191 `53097300289`) | Self-hosted full recursive-descent parser (`src/front/parse.sc` 4,577 lines + `src/front/parse_host.c` 1,926 lines) as the 14th standalone module (`split == 1`): 15a cut live `GD17` proof (`front/parse_host.i -> front/parse_host.o`), 75/75 `report.c` hashes, and `parse_wf_test.c` over; 15b migrated flat AST pools, attributes/types/expressions, and O(1)-stack materialization; 15c completed statements/declarations/TU over 19 flat POD pools (Run #191 `53097300289`, 29m 43s, 7/7 gates, artifact `64a84c09...5ca3512`) and fast-forwarded `main` to `278c767`. |
+| 16 | 16a musl CI verified (`df0d434` Run #193 `53107246727`); 16b local dual-toolchain 8/8 qualified (`99796ca`), CI pending | Self-hosted target layout (`src/sema/layout.sc` 381 lines + `layout_host.c` 258 lines, 15th standalone module, Run #193 `53107246727`, 21m 48s, 7/7 gates, artifact `080d040d...1bfddae`, `main` synced) and shared C type rules (`src/sema/ctype.sc` 953 lines + `ctype_host.c` 764 lines, 16th standalone module, `split == 1`, 5th proved `.i -> .o` route `sema/ctype_host.i -> sema/ctype_host.o` with verbatim `sc_address_calls` for `verify-gd3` and 176/176 `borrow-refinement.sha256`, 8/8 local glibc + CI musl passed, CI pending); `type.h` header-only and `builtins.c` static C table unchanged. |
 | 17 | Open | Move name resolution and semantic checks. Compare accepted programs and diagnostics. |
 | 18 | Open | Lower to MIR. Compare control flow, cleanup edges and drop order. |
 | 19 | Open | Migrate move and initialization checks. Replay ownership cases. |
@@ -142,14 +142,21 @@ Stage 12 (`be9fcfc6a66161e87d09da66f8d1ba4a446db755` / `a5a413b`), Stage 13a
 `a0165129ed99ab8a0216bd5d672f5bebc215d4f5ea7641f5cd8c68d28cf5d876`), Stage 15a
 (`c0afc8ca283b35eb1fdb5667c04f668e0d239f10`, Run #187 `53080386744`, 35m 52s,
 7/7 gates, artifact
-`e9a71163d2bebb57b0ece28c3c22d4a0d4856c5af1575f2b010473c7a17c517f`), and Stage
+`e9a71163d2bebb57b0ece28c3c22d4a0d4856c5af1575f2b010473c7a17c517f`), Stage
 15b (`d87dc9133b450afd027b9a42902f0de95934b226`, Run #189 `53090078928`,
 33m 44s, 7/7 gates, artifact
-`294ca7ff514a5f35ffe426210582f5e5d7b9bcfb6e36d802bdc4c16d27995c4d`) are all
+`294ca7ff514a5f35ffe426210582f5e5d7b9bcfb6e36d802bdc4c16d27995c4d`), Stage
+15c (`bc11aa18316ae15bedd64bb30818333f7df534fc` /
+`278c767c2f68a9bf5600753aa077df8805b359b6`, Run #191 `53097300289`, 29m 43s,
+7/7 gates, artifact
+`64a84c0922fcda4692c6dcf0f6b3782dbd447c65d60059c034936246e5ca3512`), and Stage
+16a (`df0d434bb16a8aae4cf85123b3703bc1ae3f817a`, Run #193 `53107246727`,
+21m 48s, 7/7 gates, artifact
+`080d040d61cc735ed202cddaef7057166f833220f04e540d0c5de79f01bfddae`) are all
 merged onto `main` with `build/selfhost/storage/` unchanged (6/6 byte-identical
-bundle outputs). Stage 15c (`bc11aa18316ae15bedd64bb30818333f7df534fc`) passed
-8/8 local dual-toolchain (glibc `36f07a2` + CI musl `e7947f0`) verification and
-remains on `selfhost/stage15c-parse-full` pending GitHub Actions musl CI.
+bundle outputs). Stage 16b (`99796ca78d5743caafa5841d9bfc4e69acc5000d`) passed
+8/8 local dual-toolchain (glibc `36f07a2` + CI musl `e7947f0`) qualification
+and remains on `selfhost/stage16b-ctype` pending GitHub Actions musl CI.
 
 ## Evidence and limits
 
