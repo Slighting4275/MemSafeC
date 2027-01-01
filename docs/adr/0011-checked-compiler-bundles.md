@@ -1,6 +1,6 @@
 # Check compiler modules together before emitting C
 
-**Status** Accepted (production cutover through Milestone 11.4b verified at `79e4f2f057ca4baf4f68b727a81120fcd7cb5db1` by musl CI Run #175; Stage 12 extended qualification at `be9fcfc6a66161e87d09da66f8d1ba4a446db755` passed 8/8 local glibc gates with musl CI pending dispatch; Stages 13–26 remain open).
+**Status** Accepted (production cutover through Milestone 11.4b verified at `79e4f2f057ca4baf4f68b727a81120fcd7cb5db1` by musl CI Run #175; Stage 12 extended qualification and Stage 13 standalone span/diag modules verified on `main` through `3292eecb811567140f97c50c70c4a50a2c5f20e7` by musl CI Run #180 and Run #183; Stage 14 standalone preprocessor at `f38de243c648fce6e2e3023f66b6a00ab7132450` passed 8/8 dual-toolchain local glibc + CI musl verification on `selfhost/stage14-pp` with GitHub Actions musl CI pending dispatch; Stages 15–26 remain open).
 
 ## Why one module per library stops working
 
@@ -76,7 +76,9 @@ before production bootstrap admission (`79e4f2f`).
 
 ## Migration milestones
 
-Stages 11.0–11.4b are complete and musl CI-verified on `main`; Stage 11.4c and Stage 12 are on `selfhost/stage12-storage-qual` (8/8 local glibc gates passed, musl CI pending dispatch); **Stages 13–26 remain open**.
+Stages 11.0–13 are complete and musl CI-verified on `main` through `3292eecb811567140f97c50c70c4a50a2c5f20e7`; Stage 14 is on `selfhost/stage14-pp` (8/8 local glibc + CI musl qualification passed, GitHub Actions musl CI pending dispatch); **Stages 15–26 remain open**.
+
+Stages 13 (`span.sc`, `diag.sc`) and 14 (`pp.sc`) were intentionally kept as standalone `SELFHOST_HOSTS` modules (bringing the compiler to 13 standalone units + 1 frozen 2-module `--lib-split` storage bundle = 15 checked modules) rather than expanding `build/selfhost/storage/` or creating a second `--lib-split` bundle. Neither stage requires hidden cross-partition Safe C23 helpers or hot-path cross-module calls across checked units—each wraps pure, zero-allocation checked logic behind a thin C host adapter—so keeping `build/selfhost/storage/` frozen at 2 modules avoids unnecessary churn to the pinned storage/bitset proof units while reserving multi-bundle `--lib-split` expansion for later stages (such as AST/parser, type/layout, or checker/MIR stages) that genuinely share hidden internal helpers or hot-path checked calls.
 
 | Stage | Status | Work and exit check |
 |---|---|---|
@@ -85,10 +87,10 @@ Stages 11.0–11.4b are complete and musl CI-verified on `main`; Stage 11.4c and
 | 11.2–11.3 | Complete (`1fb838a`, `d72640b`, `50c35bb`) | Stabilize module identities, revalidate post-mangling mutex/destructor identities, filter exports and split a checked graph into separately compiled partitions. |
 | 11.4a | Complete (`13875eb`) | Compare the growing arena and interner with their C twins, including failed allocations and retries, outside the compiler link. |
 | 11.4b | Complete (`79e4f2f`, Run #175) | Link the split storage bundle through C hosts. Check the 4 linked proof `.i` -> `.o` units, fixed point, symbols and incremental builds; musl CI verified (7/7 gates, 0 omitted). |
-| 11.4c | Complete (docs closeout on `selfhost/stage12-storage-qual`) | Update `README.md`, `docs/SELF_HOSTING_ASSESSMENT.md`, and ADR 0011 to record verified 11.4b cutover and Stage 12 qualification evidence. |
-| 12 | Local 8/8 glibc passed (`be9fcfc`); musl CI pending | Extended storage qualification: dual-backend growth/rehash parity, forced-move stale-view survival, 12-cycle arena lifetime, 100k/1M key stress + independent reference model, `union_find.c` isolated to `m0_common_test`, and checked-vs-Stage 0 C benchmarks. |
-| 13 | Open | Move spans and diagnostics to IDs. Compare locations and messages. |
-| 14 | Open | Connect lexing and preprocessing. Replay token, expansion and budget cases. |
+| 11.4c | Complete (`a5a413b`) | Update `README.md`, `docs/SELF_HOSTING_ASSESSMENT.md`, and ADR 0011 to record verified 11.4b cutover and Stage 12 qualification evidence. |
+| 12 | Complete (`be9fcfc`, `a5a413b`, merged on `main`) | Extended storage qualification: dual-backend growth/rehash parity, forced-move stale-view survival, 12-cycle arena lifetime, 100k/1M key stress + independent reference model, `union_find.c` isolated to `m0_common_test`, and checked-vs-Stage 0 C benchmarks. |
+| 13 | Complete (`6f02175` / Run #180; `8f2897e` + `3292eec` / Run #183) | Self-hosted `src/common/span.sc` + `span_host.c` (11th standalone module, Run #180 `53033916846`, artifact `45275420...13340b`) and `src/common/diag.sc` + `diag_host.c` (12th standalone module, Run #183 `53063213682`, 31m 28s, 7/7 gates, artifact `eb2d7dd7...7e13c8`), preserving `diag_codes.c`, `build/selfhost/storage/`, and all live proofs intact; 134-order header matrix. |
+| 14 | Local 8/8 glibc + CI musl passed (`f4906ec`, `f38de24`); GitHub CI pending | Self-hosted `src/front/pp.sc` + `pp_host.c` as the 13th standalone module (`split` remains `1`), cut `tests/pp_wf_test.c` over to `pp_host.c`, hardened `run_pp(PpOutcome *o)`, and qualified 7 edge-case families, 8 planted faults, 89 dual-backend queries + 4 traps, 5-target fixed point, and 158-order header matrix locally under both glibc (`36f07a2`) and CI musl (`e7947f0`). |
 | 15 | Open | Move parsing and AST storage. Check nesting limits and rollback. |
 | 16 | Open | Move type and layout queries. Compare target layouts. |
 | 17 | Open | Move name resolution and semantic checks. Compare accepted programs and diagnostics. |
@@ -128,9 +130,18 @@ Milestone 11.4b production cutover completed at commit
 `safety.yml` Run #175 (`52634658254`, 30m 15s, 7/7 gates passed, 0 omitted
 cases, artifact SHA-256
 `5f844f522509fff4a6fb5e53c507a78f69f6d5526c4e9ee11243dcc6ab8333bc`).
-Stage 12 extended qualification (`be9fcfc6a66161e87d09da66f8d1ba4a446db755`)
-passed 8/8 local glibc Fil-C 0.687 (`36f07a2`) gates and remains on
-`selfhost/stage12-storage-qual` pending its own musl CI run.
+Stage 12 (`be9fcfc6a66161e87d09da66f8d1ba4a446db755` / `a5a413b`), Stage 13a
+(`6f021759dc47671e725794ee3f3f6c1c75f6b21f`, Run #180 `53033916846`, artifact
+`45275420c667642cb0be1e154a1fd2939082d6fd1ecb6de723cbc630bd13340b`), and Stage
+13b (`8f2897e3d919cd23b25ec2b7759093cdaecdda90` +
+`3292eecb811567140f97c50c70c4a50a2c5f20e7`, Run #183 `53063213682`, 31m 28s,
+7/7 gates, artifact
+`eb2d7dd7fabe80e197d219591dd79e82486c33b557c6536d45f0bd03cb7e13c8`) are all
+merged onto `main` with `build/selfhost/storage/` unchanged (6/6 byte-identical
+bundle outputs). Stage 14 (`f4906ecaae18cd1f6c5ef78a467be786a3ffedd0` +
+`f38de243c648fce6e2e3023f66b6a00ab7132450`) passed 8/8 local dual-toolchain
+(glibc `36f07a2` + CI musl `e7947f0`) verification and remains on
+`selfhost/stage14-pp` pending GitHub Actions musl CI.
 
 ## Evidence and limits
 
