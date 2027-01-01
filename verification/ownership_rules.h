@@ -331,8 +331,8 @@ static int ownership_refinement(char **paths) {
     if (authority_induction()) facts |= CL(AUTHORITY);
     if (effect_induction() && verify_cleanup_fields(units[EFFECTS]) &&
         verify_flag_temporary_construction(units[EFFECTS])) facts |= CL(DESTRUCTION);
-    if (cleanup_refinement(paths[7],paths[8],paths[EFFECTS],paths[SLOTS],paths[9]) == 0) facts |= CL(PLAN);
-    if (drop_flag_refinement(paths[7],paths[8],paths[EFFECTS],paths[SLOTS],paths[9],paths[PLACES]) == 0)
+    if (cleanup_refinement(paths[15],paths[7],paths[16],paths[8],paths[EFFECTS],paths[SLOTS],paths[9]) == 0) facts |= CL(PLAN);
+    if (drop_flag_refinement(paths[15],paths[7],paths[16],paths[8],paths[EFFECTS],paths[SLOTS],paths[9],paths[PLACES]) == 0)
         facts |= CL(FLAGS);
     if (verify_region_arena(units[ALIASES]) && verify_mir_arena(units[PLACES])) facts |= CL(REGION);
     if (ownership_drain()) facts |= CL(DRAIN);

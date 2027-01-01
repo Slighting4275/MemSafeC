@@ -6,6 +6,7 @@
 #include "alignment_rules.h"
 #include "affine_consequence.h"
 #include "bitset_units.h"
+#include "exits_units.h"
 
 /* Syntax-directed proof rules for the byte cursor, decimal loop, and slot
  * arithmetic. Word evaluation is interpreted as a finite guard partition.
@@ -907,21 +908,37 @@ static bool reject_cleanup_mutation(char *unit, const char *original, size_t off
     return rejected;
 }
 
-static int cleanup_refinement(const char *exits_path, const char *move_path, const char *type_path,
+static EuUnits *exits_units(const char *core, const char *host, const char *stage0) {
+    static EuUnits u;
+    unsigned refused = 0;
+    if (!eu_load(&u, core, host) || (refused = eu_controls(&u, stage0)) == 0 || !eu_admit(&u)) {
+        fputs("REJECT exits units\n", stderr);
+        return nullptr;
+    }
+    printf("PASS exits units: 7 checked functions, 20 slice checks, 2 div checks, %u changes rejected, stage 0's exits.i among them\n", refused);
+    return &u;
+}
+
+static int cleanup_refinement(const char *exits_core, const char *exits_host, const char *exits_stage0,
+                              const char *move_path, const char *type_path,
                               const char *lir_path, const char *emitter_path) {
-    static char exits[512 * 1024], moves[512 * 1024], types[1024 * 1024];
+    (void)verify_cleanup_stack;
+    (void)verify_cleanup_planner;
+    (void)verify_cleanup_guard;
+    static char moves[512 * 1024], types[1024 * 1024];
     static char lir[512 * 1024], emitter[512 * 1024];
-    if (!read_preprocessed(exits_path, exits, sizeof exits) ||
-        !read_preprocessed(move_path, moves, sizeof moves) ||
+    EuUnits *ex = exits_units(exits_core, exits_host, exits_stage0);
+    if (ex == nullptr) return 1;
+    if (!read_preprocessed(move_path, moves, sizeof moves) ||
         !read_preprocessed(type_path, types, sizeof types) ||
         !read_preprocessed(lir_path, lir, sizeof lir) ||
         !read_preprocessed(emitter_path, emitter, sizeof emitter)) return 2;
     bool order = cleanup_order_induction();
     bool ownership = cleanup_ownership_induction();
     bool flow = cleanup_dataflow_induction();
-    bool planner = verify_cleanup_planner(exits);
-    bool guard = verify_cleanup_guard(exits);
-    bool stack = verify_cleanup_stack(exits);
+    bool planner = eu_verify_cleanup_planner(ex);
+    bool guard = eu_verify_cleanup_guard(ex);
+    bool stack = eu_verify_cleanup_stack(ex);
     bool move = verify_cleanup_move(moves) && verify_cleanup_annotations(moves);
     bool construction = verify_cleanup_construction(types) && cleanup_replacement_induction() &&
                         verify_cleanup_registration(types) && verify_cleanup_edges(types);
@@ -943,11 +960,11 @@ static int cleanup_refinement(const char *exits_path, const char *move_path, con
                 (int)g_last_exp.size, g_last_exp.start ? g_last_exp.start : "");
         return 1;
     }
-    if (!reject_cleanup_mutation(exits, ".depth > target_depth", 7, '<', verify_cleanup_planner) ||
-        !reject_cleanup_mutation(exits, "SC_EXIT_DEFER, SC_EXIT_DROP, SC_EXIT_ARENA };", 8, 'X', verify_cleanup_planner) ||
-        !reject_cleanup_mutation(exits, "&& !with_arenas", 3, ' ', verify_cleanup_planner) ||
-        !reject_cleanup_mutation(exits, "action->returned || action->owns", 8, 'x', verify_cleanup_guard) ||
-        !reject_cleanup_mutation(exits, "SC_DROP_SAVED_FLAG : SC_DROP_SCOPE_FLAG", 8, 'X', verify_cleanup_guard) ||
+    if (!eu_refused_in(ex, ex->core_raw, "ex_plan_first(", "+(target_depth); typeof(_sc_cmp_a + _sc_cmp_b) _sc_cmp_x = _sc_cmp_a, _sc_cmp_y = _sc_cmp_b; _sc_cmp_x > ", 103, "<", true) ||
+        !eu_refused_in(ex, ex->core_raw, "ex_plan_order(", "+(EX_DEFER)", 2, "EX_DROP ", true) ||
+        !eu_refused_in(ex, ex->core_raw, "ex_plan_order(", "if ((with_arenas) != 0)", 18, "==", true) ||
+        !eu_refused_in(ex, ex->core_raw, "ex_drop_plan(", "in.returned ||", 12, "&&", true) ||
+        !eu_refused_in(ex, ex->core_raw, "ex_drop_plan(", "(EX_GUARD_SAVED_FLAG) : (EX_GUARD_SCOPE_FLAG)", 0, "(EX_GUARD_SCOPE_FLAG) : (EX_GUARD_SAVED_FLAG)", true) ||
         !reject_cleanup_mutation(moves, "a->owns != now", 8, '=', verify_cleanup_move) ||
         !reject_cleanup_mutation(types, "stmts[n++] = sc_glue_var(tc, old, ty, place);", 27, 'X', verify_cleanup_construction) ||
         !reject_cleanup_mutation(types, "if (selected && count == 1) continue;", 22, '!', verify_cleanup_fields) ||
@@ -965,12 +982,15 @@ static int cleanup_refinement(const char *exits_path, const char *move_path, con
     return 0;
 }
 
-static int drop_flag_refinement(const char *exits_path, const char *move_path, const char *type_path,
+static int drop_flag_refinement(const char *exits_core, const char *exits_host, const char *exits_stage0,
+                                const char *move_path, const char *type_path,
                                 const char *lir_path, const char *emitter_path, const char *mir_path) {
-    static char exits[512 * 1024], moves[512 * 1024], types[1024 * 1024];
+    (void)verify_flag_exit_helpers;
+    static char moves[512 * 1024], types[1024 * 1024];
     static char lir[512 * 1024], emitter[512 * 1024], mir[512 * 1024];
-    if (!read_preprocessed(exits_path, exits, sizeof exits) ||
-        !read_preprocessed(move_path, moves, sizeof moves) ||
+    EuUnits *ex = exits_units(exits_core, exits_host, exits_stage0);
+    if (ex == nullptr) return 1;
+    if (!read_preprocessed(move_path, moves, sizeof moves) ||
         !read_preprocessed(type_path, types, sizeof types) ||
         !read_preprocessed(lir_path, lir, sizeof lir) ||
         !read_preprocessed(emitter_path, emitter, sizeof emitter) ||
@@ -979,7 +999,7 @@ static int drop_flag_refinement(const char *exits_path, const char *move_path, c
     bool path = flag_path_induction();
     bool diagnostics = flag_readable_induction();
     bool temporary = flag_temporary_induction();
-    bool exit_helpers = verify_flag_exit_helpers(exits);
+    bool exit_helpers = eu_verify_flag_helpers(ex);
     bool move_helpers = verify_flag_move_helpers(moves) && verify_flag_mir_sites(mir) &&
                         verify_cleanup_move(moves) && verify_cleanup_annotations(moves);
     bool native = verify_flag_native_helpers(lir) && verify_flag_native_sites(lir) &&
@@ -990,7 +1010,7 @@ static int drop_flag_refinement(const char *exits_path, const char *move_path, c
                         verify_cleanup_construction(types) && verify_cleanup_fields(types);
     bool prior = cleanup_order_induction() && cleanup_ownership_induction() &&
                  cleanup_dataflow_induction() && cleanup_region_order() && cleanup_arena_bridge() &&
-                 verify_cleanup_stack(exits) && verify_cleanup_planner(exits) && verify_cleanup_guard(exits) &&
+                 eu_verify_cleanup_stack(ex) && eu_verify_cleanup_planner(ex) && eu_verify_cleanup_guard(ex) &&
                  verify_cleanup_lir(lir) && verify_cleanup_emitter(emitter) && verify_mir_arena(mir);
     ArenaFacts facts = (projection ? DF(DF_PROJECTION) : 0) | (path ? DF(DF_PATH) : 0) |
                        (diagnostics ? DF(DF_DIAGNOSTICS) : 0) | (temporary ? DF(DF_TEMPORARY) : 0) |
@@ -1005,8 +1025,8 @@ static int drop_flag_refinement(const char *exits_path, const char *move_path, c
                 (int)g_last_exp.size, g_last_exp.start ? g_last_exp.start : "");
         return 1;
     }
-    if (!reject_cleanup_mutation(exits, "static constexpr char prefix[] = \"_sc_live_\";", 35, 'x', verify_flag_exit_helpers) ||
-        !reject_cleanup_mutation(exits, "*st = (ScExitStack){};", 1, 'x', verify_flag_exit_helpers) ||
+    if (!eu_refused_in(ex, ex->core_raw, "ex_format_drop_flag(", "(95U)", 1, "96U", true) ||
+        !eu_refused_in(ex, ex->host_raw, "sc_exits_free(", "*st = (ScExitStack){};", 0, "                      ", true) ||
         !reject_cleanup_mutation(moves, "if (st[loc] == SC_MV_MOVED)", 12, '!', verify_flag_move_helpers) ||
         !reject_cleanup_mutation(moves, "s->src.field_depth == 0 || s->src.has_deref", 19, '!', verify_flag_move_helpers) ||
         !reject_cleanup_mutation(moves, "now == SC_MV_INIT || now == SC_MV_UNREACHABLE", 4, '!', verify_flag_move_helpers) ||
@@ -1148,7 +1168,7 @@ int main(int argc, char **argv) {
     if (argc==5 && !strcmp(argv[1],"--frontend")) return frontend_proof(argv+2);
     if (argc==7 && !strcmp(argv[1],"--scaling")) return scaling_proof(argv+2);
     if (argc==7 && !strcmp(argv[1],"--surviving")) return survival_proof(argv+2);
-    if (argc==7 && !strcmp(argv[1],"--destructor")) return destructor_proof(argv+2);
+    if (argc==9 && !strcmp(argv[1],"--destructor")) return destructor_proof(argv+2);
     if (argc==6 && !strcmp(argv[1],"--storage")) return storage_proof(argv[2],argv[3],argv[4],argv[5]);
     if (argc==6 && !strcmp(argv[1],"--loan-state")) {
         BuUnits *bits=bitset_units(argv+2);
@@ -1158,7 +1178,7 @@ int main(int argc, char **argv) {
         BuUnits *bits=bitset_units(argv+2);
         return bits==nullptr || borrow_transfer_proof(bits,argv[5]) || sweep_proof(bits,argv[5]) || decision_proof(argv[5]) || return_proof(argv[6]) || block_proof(bits,argv[5]);
     }
-    if (argc == 17 && strcmp(argv[1], "--ownership") == 0) return ownership_refinement(argv + 2);
+    if (argc == 19 && strcmp(argv[1], "--ownership") == 0) return ownership_refinement(argv + 2);
     if (argc == 5 && strcmp(argv[1], "--bitset") == 0) {
         BuUnits *u = bitset_units(argv + 2);
         if (u == nullptr || !bitset_source(u) ||
@@ -1169,10 +1189,10 @@ int main(int argc, char **argv) {
     }
     if (argc == 3 && strcmp(argv[1], "--borrow-projection") == 0)
         return borrow_projection_refinement(argv[2]);
-    if (argc == 8 && strcmp(argv[1], "--drop-flags") == 0)
-        return drop_flag_refinement(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]);
-    if (argc == 7 && strcmp(argv[1], "--cleanup") == 0)
-        return cleanup_refinement(argv[2], argv[3], argv[4], argv[5], argv[6]);
+    if (argc == 10 && strcmp(argv[1], "--drop-flags") == 0)
+        return drop_flag_refinement(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[8], argv[9]);
+    if (argc == 9 && strcmp(argv[1], "--cleanup") == 0)
+        return cleanup_refinement(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[8]);
     if (argc == 2 && strcmp(argv[1], "--liveness") == 0) return liveness_proof();
     if (argc == 4 && strcmp(argv[1], "--arena") == 0) return arena_refinement(argv[2], argv[3]);
     if (argc == 4 && strcmp(argv[1],"--arena-frontend")==0) return arena_frontend_refinement(argv[2],argv[3]);

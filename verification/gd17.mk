@@ -6,8 +6,8 @@ $(TEST_DIR)/gd17_source: verification/gd17_drop.h verification/gd17_storage.h ve
 $(TEST_DIR)/gd17.cert: $(TEST_DIR)/gd17_generate
 	./$< >$@.new.$$$$ && mv -f $@.new.$$$$ $@
 GD17_ROWS := $(BITSET_UNITS) $(addprefix $(OBJ_REL_DIR)/,check/borrowck.i check/regionck.i common/arena_host.i selfhost/storage/arena_sc.i)
-GD17_UNITS := $(addprefix $(OBJ_REL_DIR)/,common/intern_host.i front/parse_host.i mir/lower.i backend/lir.i sema/typeck.i check/borrowck.i check/regionck.i sema/exits.i check/moveck.i codegen/emit_c23.i \
-	selfhost/storage/intern_sc.i selfhost/storage/arena_sc.i common/arena_host.i common/intern.i common/arena.i)
+GD17_UNITS := $(addprefix $(OBJ_REL_DIR)/,common/intern_host.i front/parse_host.i mir/lower.i backend/lir.i sema/typeck.i check/borrowck.i check/regionck.i sema/exits_host.i check/moveck.i codegen/emit_c23.i \
+	selfhost/storage/intern_sc.i selfhost/storage/arena_sc.i common/arena_host.i common/intern.i common/arena.i selfhost/exits_sc.i sema/exits.i)
 .PHONY: verify-gd17-certificates verify-row-validity verify-drop-transfer-refinement verify-gd17
 verify-gd17-certificates: $(TEST_DIR)/gd17_check $(TEST_DIR)/gd17.cert
 	./$^

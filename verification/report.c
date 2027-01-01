@@ -327,6 +327,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS independent frame placement: 16384 abstract inputs") &&
             strstr(result.out.data,"PASS symbolic lifetime induction obligations and production joins") &&
             strstr(result.out.data,"PASS bitset units: every word access in range, 68 changes rejected, stage 0's bitset.i among them") &&
+            strstr(result.out.data,"PASS exits units:") &&
             strstr(result.out.data,"PASS bitset union and equality source") &&
             strstr(result.out.data,"PASS frontend authority: 19 paths") &&
             strstr(result.out.data,"PASS authority induction, 8 row widths and cyclic ancestry") &&
@@ -520,6 +521,8 @@ static void record_refinement_inputs(const char *dir) {
         "build/obj-release/backend/lir.i", "build/obj-release/backend/lir.o",
         "build/obj-release/check/regionck.i", "build/obj-release/check/regionck.o",
         "build/obj-release/mir/lower.i", "build/obj-release/mir/lower.o",
+        "build/obj-release/sema/exits_host.i", "build/obj-release/sema/exits_host.o",
+        "build/obj-release/selfhost/exits_sc.i", "build/obj-release/selfhost/exits_sc.o",
         "build/obj-release/sema/exits.i", "build/obj-release/sema/exits.o",
         "build/obj-release/check/moveck.i", "build/obj-release/check/moveck.o",
         "build/obj-release/check/borrowck.i", "build/obj-release/check/borrowck.o",

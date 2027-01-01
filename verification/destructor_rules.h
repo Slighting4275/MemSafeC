@@ -40,50 +40,13 @@ static bool destructor_visitor(const char *unit) {
         "(void)sc_region_read_value(check, &state[view.slot + i], diag, stmt->span); } }");
 }
 
-/* Decode the planner's category permutation. A queried identity
- * occurs once at one rank, independently of the lengths of the runs. */
-static bool destructor_order(const char *unit) {
-    Source s={.next=strstr(unit,"static constexpr ScExitKind order[3]")};
-    if(!s.next||!need(&s,"static constexpr ScExitKind order[3]={"))return false;
-    unsigned rank[3]={3,3,3};
-    for(unsigned i=0;i<3;i++){
-        unsigned k;
-        if(take(&s,"SC_EXIT_DROP"))k=1;
-        else if(take(&s,"SC_EXIT_ARENA"))k=2;
-        else if(take(&s,"SC_EXIT_DEFER"))k=0;
-        else return false;
-        if(rank[k]!=3||!need(&s,i==2?"};":","))return false;
-        rank[k]=i;
-    }
-    for(unsigned a=0;a<3;a++)for(unsigned b=0;b<3;b++){
-        /* a is the older registration. Compare same-scope pairs. */
-        if((rank[a]<rank[b])!=(a<b))return false;
-    }
-    return cleanup_order_induction();
+/* Order and guard verification on the checked exits_sc.i + exits_host.i pair. */
+static bool destructor_order(const EuUnits *ex) {
+    return eu_destructor_order(ex) && cleanup_order_induction();
 }
 
-/* Compare production guards with a concrete owner at the dispatch
- * boundary. On overwrite the installed obligation may differ from
- * the captured one. Unknown is the legacy unconditional contract. */
-static bool destructor_guard(const char *unit) {
-    Source s={.next=strstr(unit,"if (action->returned || action->owns")};
-    Source f={.next=strstr(unit,"plan.guard = action->overwrite")};
-    if(!s.next||!f.next||!need(&s,"if(action->returned")||
-       !need(&f,"plan.guard=action->overwrite?"))return false;
-    bool both=borrow_choice(&s,"&&","||");
-    bool swap=borrow_choice(&f,"SC_DROP_SCOPE_FLAG","SC_DROP_SAVED_FLAG");
-    if(!need(&s,"action->owns==SC_OWNS_NO)")||!need(&f,":SC_DROP_SCOPE_FLAG;"))return false;
-    for(unsigned m=0;m<64;m++){
-        unsigned owns=m&3;
-        bool returned=m&4,replacement=m&8,live=m&16,current=m&32;
-        if(owns!=CLEAN_MAYBE&&live!=(owns!=CLEAN_NO))continue;
-        bool skip=both ? returned&&owns==CLEAN_NO : returned||owns==CLEAN_NO;
-        bool scope=replacement?current:live;
-        bool saved=replacement?live:current;
-        bool run=!skip&&(owns!=CLEAN_MAYBE||(replacement&&!swap?saved:scope));
-        if(run!=(live&&!returned))return false;
-    }
-    return cleanup_ownership_induction();
+static bool destructor_guard(const EuUnits *ex) {
+    return eu_destructor_guard(ex) && cleanup_ownership_induction();
 }
 
 /* One arbitrary dynamic token. Local, captured, parameter/return,
@@ -192,22 +155,24 @@ static bool destructor_types(const char *types) {
 }
 
 static int destructor_proof(char **paths) {
-    static char units[5][2*1024*1024];
-    for(unsigned i=0;i<5;i++)if(!read_preprocessed(paths[i],units[i],sizeof units[i]))return 2;
-    char *e=units[0],*t=units[1],*r=units[2],*b=units[3],*l=units[4];
-    if(!verify_cleanup_planner(e)||!verify_cleanup_guard(e)||!admit_destructor_selection(t)||
+    EuUnits *ex=exits_units(paths[0],paths[1],paths[2]);
+    if(ex==nullptr)return 1;
+    static char units[4][2*1024*1024];
+    for(unsigned i=0;i<4;i++)if(!read_preprocessed(paths[i+3],units[i],sizeof units[i]))return 2;
+    char *t=units[0],*r=units[1],*b=units[2],*l=units[3];
+    if(!eu_verify_cleanup_planner(ex)||!eu_verify_cleanup_guard(ex)||!admit_destructor_selection(t)||
        !admit_origin_creation(r)||!admit_solver(b)||!block_word(b)||!verify_mir_arena(l)||
        !destructor_visitor(r)||!verify_region_arena(r)||
        !cleanup_body(l,".src = storage,\n                        .exit_action = e->binary.overwrite,",
            ".drop_phase = is_ref ? SC_MIR_DROP_CHECK_OLD : SC_MIR_DROP_COMPLETE, });")||
-       !destructor_order(e)||!destructor_guard(e)||!destructor_types(t)||
+       !destructor_order(ex)||!destructor_guard(ex)||!destructor_types(t)||
        !destructor_token(0)||!destructor_demand(r,0)||!cleanup_leaf_induction()||
        !cleanup_replacement_induction()||!cleanup_region_order()||!flag_temporary_induction()||
        !flag_path_induction()||!origin_induction(ORIGIN_RULES,0)||!call_induction(CALL_STEPS+2))return 1;
     for(unsigned i=1;i<=10;i++)if(destructor_token(i))return 1;
     for(unsigned i=1;i<=6;i++)if(destructor_demand(r,i))return 1;
     if(!reject_cleanup_mutation(r,"first + i) && !writes) continue;",0,'X',destructor_visitor)||
-       !reject_cleanup_mutation(e,"SC_EXIT_DEFER, SC_EXIT_DROP, SC_EXIT_ARENA };",8,'X',destructor_order)||
+       !eu_refused_in(ex,ex->core_raw,"ex_plan_order(","+(EX_DEFER)",2,"EX_DROP ",true)||
        !reject_cleanup_mutation(t,"sc_type_is_owned(r->fields[f].type) && sc_type_reaches_destructor",0,'X',destructor_types)||
        !reject_cleanup_mutation(b,"r = s->drop_reads",0,'X',admit_solver))return 1;
     puts("PASS destructor induction: token conservation, ordered guards, member demand, glue closure, 20 rejected mutations");

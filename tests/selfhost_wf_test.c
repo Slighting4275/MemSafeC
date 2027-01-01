@@ -31,6 +31,7 @@
 #include "selfhost_contract_cases.h"
 #include "selfhost_ctype.h"
 #include "selfhost_diag.h"
+#include "selfhost_exits.h"
 #include "selfhost_index.h"
 #include "selfhost_intern.h"
 #include "selfhost_layout.h"
@@ -73,6 +74,7 @@
 #define CTYPE_HARNESS "tests/selfhost/ctype_harness.sc"
 #define AST_QUERY_HARNESS "tests/selfhost/ast_query_harness.sc"
 #define CHECKS_HARNESS "tests/selfhost/checks_harness.sc"
+#define EXITS_HARNESS "tests/selfhost/exits_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -107,7 +109,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query, test_checks;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query, test_checks, test_exits;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -356,6 +358,25 @@ static const Module MODULES[] = {
       "           ck_call_param(cd, 1U, 0U) && ck_call_holds_arg(CK_TY_SLICE, 0U, arg_eff.len, arg_eff) &&\n"
       "           ck_arith_check(CK_TOK_SLASH) == CK_ARITH_DIVISOR &&\n"
       "           ck_arith_base_op(CK_TOK_PLUS_EQ) == CK_TOK_PLUS && ck_arith_traps(sc, true);\n"
+      "}\n" },
+    { "src/sema/exits.sc", "exits_sc.c", "exits_sc.h",
+      test_exits,
+      { "enum ExKind : uint8_t {", "enum ExOwns : uint8_t {", "enum ExDropGuard : uint8_t {",
+        "enum ExShortDrop : uint8_t {", "enum ExTypeKind : uint8_t {", "struct ExEntry {",
+        "struct ExLenPlan {", "struct ExDropIn {", "struct ExDropOut {", "struct ExGrowPlan {",
+        "} sc_slice_c_struct_ExEntry;" },
+      { "ScExitStack", "ScDropPlan", "SC_EXIT_", "sync.h" },
+      "bool use_exits(sc_slice_c_uint8_t base, sc_slice_uint8_t dst, sc_slice_c_struct_ExEntry entries, sc_slice_uint32_t out) {\n"
+      "    const struct ExLenPlan lp = ex_drop_flag_len(base.len);\n"
+      "    if (lp.ok && lp.len <= dst.len) (void)ex_format_drop_flag(base, dst);\n"
+      "    const struct ExDropIn in = { .owns = EX_OWNS_YES, .ty_kind = EX_TY_PTR, .ty_owned = true };\n"
+      "    const struct ExDropOut d = ex_drop_plan(in);\n"
+      "    const struct ExGrowPlan g = ex_plan_grow(0U, 0U, 8U);\n"
+      "    const size_t first = ex_plan_first(entries, 0U);\n"
+      "    const size_t keep = ex_pop_count(entries, 1U);\n"
+      "    uint32_t n = 0U;\n"
+      "    if (entries.len - first <= out.len) n = ex_plan_order(entries, first, true, out);\n"
+      "    return lp.ok && d.guard == EX_GUARD_ALWAYS && g.ok && keep <= entries.len && n <= entries.len;\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1871,6 +1892,43 @@ static void test_checks(const Setup *s) {
     printf("PASS self-host checks: %zu targets, %zu edge-case families (%zu comparisons, %zu planted faults detected) "
            "alike in stage 0's checks.c and the shipped checks.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
            counts.targets, counts.families, counts.comparisons, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
+}
+
+static void test_exits(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "exits_queries");
+    path_in(binary, s->work, "exits");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    ExitsCounts counts;
+    selfhost_exits_cases(queries, answers, &counts);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = {
+        "format_short_prefix", "format_short_body", "order_short_out", "order_short_out_no_arena",
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               EXITS_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong exits answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "exits");
+    }
+    free(expected.data);
+    remove_file(s, "exits_queries");
+    printf("PASS self-host exits: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
+           "alike in stage 0's exits.c and the shipped exits.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.families, counts.comparisons, counts.faults, counts.queries,
            sizeof PAST / sizeof *PAST);
 }
 
