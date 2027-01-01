@@ -1,8 +1,10 @@
 /*
- * The C API of parse.h over the Safe C23 parser core in parse.sc (Stage 15a).
- * This host owns ScParser state, recursive-descent AST construction, ScArena
- * allocation, ScInterner interning, ScDiagEngine reporting, and the GD17-proved
- * sc_check_source_tokens namespace/keyword guard.
+ * The C API of parse.h over the Safe C23 parser core in parse.sc (Stage 15b).
+ * This host owns ScParser state, token pre-classification, flat pool grow-and-
+ * retry adapters, non-recursive O(1)-stack AST materialization, Statements /
+ * Blocks / Switches / Local-Tag hoisting and Top-Level Declarations (Stage 15c),
+ * ScArena allocation, ScInterner interning, ScDiagEngine reporting, and the
+ * GD17-proved sc_check_source_tokens namespace/keyword guard.
  *
  * build/safec23 links this file with selfhost/parse_sc.o. Stage 0 links parse.c.
  */
@@ -10,29 +12,60 @@
 #include "front/parse.h"
 #include "parse_sc.h" /* Generated from parse.sc by the bootstrap. */
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+static constexpr uint32_t SC_PARSE_NONE = 4294967295U;
+
 #define SAME_TOK(name) static_assert((int)PARSE_TOK_##name == (int)SC_TOK_##name)
 SAME_TOK(EOF);
+SAME_TOK(ERROR);
 SAME_TOK(IDENT);
 SAME_TOK(LIFETIME);
+SAME_TOK(INT_LIT);
+SAME_TOK(FLOAT_LIT);
+SAME_TOK(CHAR_LIT);
+SAME_TOK(STR_LIT);
+SAME_TOK(PP_NUMBER);
 SAME_TOK(KW_AUTO);
 SAME_TOK(KW_BOOL);
+SAME_TOK(KW_BREAK);
+SAME_TOK(KW_CASE);
 SAME_TOK(KW_CHAR);
 SAME_TOK(KW_CONST);
 SAME_TOK(KW_CONSTEXPR);
+SAME_TOK(KW_CONTINUE);
+SAME_TOK(KW_DEFAULT);
+SAME_TOK(KW_DO);
 SAME_TOK(KW_DOUBLE);
+SAME_TOK(KW_ELSE);
 SAME_TOK(KW_ENUM);
+SAME_TOK(KW_EXTERN);
+SAME_TOK(KW_FALSE);
 SAME_TOK(KW_FLOAT);
+SAME_TOK(KW_FOR);
+SAME_TOK(KW_GOTO);
+SAME_TOK(KW_IF);
+SAME_TOK(KW_INLINE);
 SAME_TOK(KW_INT);
 SAME_TOK(KW_LONG);
+SAME_TOK(KW_NULLPTR);
 SAME_TOK(KW_RESTRICT);
+SAME_TOK(KW_RETURN);
 SAME_TOK(KW_SHORT);
 SAME_TOK(KW_SIGNED);
+SAME_TOK(KW_SIZEOF);
+SAME_TOK(KW_ALIGNOF);
 SAME_TOK(KW_ALIGNAS);
+SAME_TOK(KW_GENERIC);
+SAME_TOK(KW_STATIC);
+SAME_TOK(KW_STATIC_ASSERT);
 SAME_TOK(KW_STRUCT);
+SAME_TOK(KW_SWITCH);
+SAME_TOK(KW_TRUE);
+SAME_TOK(KW_TYPEDEF);
 SAME_TOK(KW_TYPEOF);
 SAME_TOK(KW_TYPEOF_UNQUAL);
 SAME_TOK(KW_BITINT);
@@ -40,11 +73,38 @@ SAME_TOK(KW_UNION);
 SAME_TOK(KW_UNSIGNED);
 SAME_TOK(KW_VOID);
 SAME_TOK(KW_VOLATILE);
+SAME_TOK(KW_WHILE);
 SAME_TOK(KW_ATOMIC);
+SAME_TOK(KW_THREAD_LOCAL);
+SAME_TOK(KW_OWNED);
+SAME_TOK(KW_NULLABLE);
+SAME_TOK(KW_NOESCAPE);
+SAME_TOK(KW_SC_STATIC);
+SAME_TOK(KW_SLICE);
+SAME_TOK(KW_TAKE);
+SAME_TOK(KW_UNSAFE);
+SAME_TOK(KW_DEFER);
+SAME_TOK(KW_ARENA);
+SAME_TOK(KW_BIT_CAST);
+SAME_TOK(LPAREN);
 SAME_TOK(RPAREN);
 SAME_TOK(LBRACE);
+SAME_TOK(RBRACE);
+SAME_TOK(LBRACKET);
+SAME_TOK(RBRACKET);
+SAME_TOK(LBRACKET2);
+SAME_TOK(RBRACKET2);
 SAME_TOK(SEMI);
+SAME_TOK(COMMA);
+SAME_TOK(DOT);
+SAME_TOK(DOTDOT);
+SAME_TOK(ELLIPSIS);
+SAME_TOK(ARROW);
 SAME_TOK(COLON);
+SAME_TOK(COLON2);
+SAME_TOK(QUESTION);
+SAME_TOK(HASH);
+SAME_TOK(HASH2);
 SAME_TOK(PLUS);
 SAME_TOK(PLUSPLUS);
 SAME_TOK(PLUS_EQ);
@@ -102,11 +162,74 @@ SAME_PRIM(F32);
 SAME_PRIM(F64);
 #undef SAME_PRIM
 
+#define SAME_AST_TY(name) static_assert((int)PARSE_TY_##name == (int)SC_AST_TY_##name)
+SAME_AST_TY(PRIM);
+SAME_AST_TY(NAMED);
+SAME_AST_TY(PTR);
+SAME_AST_TY(ARRAY);
+SAME_AST_TY(SLICE);
+SAME_AST_TY(AUTO);
+SAME_AST_TY(TYPEOF);
+SAME_AST_TY(BITINT);
+SAME_AST_TY(FUNC_PTR);
+#undef SAME_AST_TY
+
+#define SAME_EXPR(name) static_assert((int)PARSE_EXPR_##name == (int)SC_EXPR_##name)
+SAME_EXPR(INT);
+SAME_EXPR(FLOAT);
+SAME_EXPR(BOOL);
+SAME_EXPR(CHAR);
+SAME_EXPR(STR);
+SAME_EXPR(NULLPTR);
+SAME_EXPR(IDENT);
+SAME_EXPR(UNARY);
+SAME_EXPR(BINARY);
+SAME_EXPR(TERNARY);
+SAME_EXPR(CALL);
+SAME_EXPR(MEMBER);
+SAME_EXPR(INDEX);
+SAME_EXPR(SUBSLICE);
+SAME_EXPR(TAKE);
+SAME_EXPR(BIT_CAST);
+SAME_EXPR(CAST);
+SAME_EXPR(TYPE_QUERY);
+SAME_EXPR(SIZEOF_EXPR);
+SAME_EXPR(INIT_LIST);
+SAME_EXPR(ARENA_ALLOC);
+SAME_EXPR(DROP_FREE);
+SAME_EXPR(GENERIC);
+#undef SAME_EXPR
+
 static_assert(sizeof(enum ParseTokKind) == sizeof(ScTokKind));
 static_assert(sizeof(enum ParsePrimKind) == sizeof(ScPrimKind));
+static_assert(sizeof(enum ParseAstTypeKind) == sizeof(ScAstTypeKind));
+static_assert(sizeof(enum ParseExprKind) == sizeof(ScExprKind));
+static_assert(sizeof(struct ParseSpan) == sizeof(ScSpan));
+static_assert(offsetof(struct ParseSpan, file_id) == offsetof(ScSpan, file_id));
+static_assert(offsetof(struct ParseSpan, offset) == offsetof(ScSpan, offset));
+static_assert(offsetof(struct ParseSpan, len) == offsetof(ScSpan, len));
+static_assert(offsetof(struct ParseSpan, macro_origin) == offsetof(ScSpan, macro_origin));
 static_assert(sizeof(ScSymId) == sizeof(uint32_t));
 static_assert(sizeof(ScFileId) == sizeof(uint32_t));
 static_assert(SC_MAX_FUNC_LOCKS == 8);
+
+/* Test-only hooks for forced tiny initial pool capacity stress testing
+ * (mode 0 = default, mode 1 = initial cap 0, mode 2 = initial cap 1). */
+static size_t g_parse_pool_cap_mode = 0;
+static uint32_t g_parse_pool_grow_mask = 0;
+
+void sc_parse_set_test_pool_init_cap(size_t mode);
+uint32_t sc_parse_take_test_grow_mask(void);
+
+void sc_parse_set_test_pool_init_cap(size_t mode) {
+    g_parse_pool_cap_mode = mode;
+}
+
+uint32_t sc_parse_take_test_grow_mask(void) {
+    uint32_t mask = g_parse_pool_grow_mask;
+    g_parse_pool_grow_mask = 0;
+    return mask;
+}
 
 typedef struct ScLocalTag {
     ScSymId name;
@@ -114,6 +237,35 @@ typedef struct ScLocalTag {
     const struct ScLocalTag *in_scope;
     const struct ScLocalTag *all;
 } ScLocalTag;
+
+typedef struct ScParsePoolState {
+    struct ParseTypeNode *types;
+    size_t types_cap;
+    struct ParseExprNode *exprs;
+    size_t exprs_cap;
+    uint32_t *type_ids;
+    size_t type_ids_cap;
+    uint32_t *expr_ids;
+    size_t expr_ids_cap;
+    struct ParseParamNode *params;
+    size_t params_cap;
+    struct ParseInitItemNode *init_items;
+    size_t init_items_cap;
+    struct ParseGenericAssocNode *generic_assocs;
+    size_t generic_assocs_cap;
+    uint32_t *lifetimes;
+    size_t lifetimes_cap;
+    uint32_t *msg_parts;
+    size_t msg_parts_cap;
+    uint32_t *scratch_ids;
+    size_t scratch_ids_cap;
+    struct ParseLocalTag *local_tags;
+    size_t local_tags_cap;
+    ScAstType **m_types;
+    size_t m_types_cap;
+    ScExpr **m_exprs;
+    size_t m_exprs_cap;
+} ScParsePoolState;
 
 typedef struct ScParser {
     ScArena *arena;
@@ -132,7 +284,29 @@ typedef struct ScParser {
     const ScLocalTag *all_local_tags;
     size_t local_tag_count;
     size_t half_closed; /* 1 + the position of a `]]` whose first `]` is already used, or 0. */
+
+    /* Stage 15b pre-classified token table and reusable flat pool buffers. */
+    struct ParseTok *ptoks;
+    ScParsePoolState pools;
 } ScParser;
+
+static struct ParseSpan sc_span_to_parse(ScSpan s) {
+    return (struct ParseSpan){
+        .file_id = s.file_id,
+        .offset = s.offset,
+        .len = s.len,
+        .macro_origin = s.macro_origin,
+    };
+}
+
+static ScSpan sc_span_from_parse(struct ParseSpan s) {
+    return (ScSpan){
+        .file_id = s.file_id,
+        .offset = s.offset,
+        .len = s.len,
+        .macro_origin = s.macro_origin,
+    };
+}
 
 static sc_slice_c_uint8_t sc_parse_sym_slice(const ScInterner *intern, ScSymId sym) {
     return (sc_slice_c_uint8_t){
@@ -204,7 +378,7 @@ static bool sc_expect(ScParser *p, ScTokKind kind, const char *msg) {
  * joins two adjacent brackets into the `]]` that ends an attribute list, but in
  * a[b[0]] they close two subscripts. Each call takes one half; the token is
  * consumed with its second half. */
-static bool sc_expect_rbracket(ScParser *p, ScSpan *span, const char *msg) {
+[[maybe_unused]] static bool sc_expect_rbracket(ScParser *p, ScSpan *span, const char *msg) {
     ScToken t = sc_peek(p);
     *span = t.span;
     if (t.kind != SC_TOK_RBRACKET2 || p->diag->recursion_limit_exceeded) {
@@ -234,36 +408,830 @@ static bool sc_refuse_trailing_comma(ScParser *p, bool is_call_args) {
     return false;
 }
 
-/* Whether the next token is a string, or one of the encoding prefixes right before a string. */
-static bool sc_starts_string(const ScParser *p) {
-    if (sc_peek(p).kind == SC_TOK_STR_LIT) return true;
-    if (sc_peek(p).kind != SC_TOK_IDENT || sc_peek_at(p, 1).kind != SC_TOK_STR_LIT || sc_peek_at(p, 1).has_leading_space) return false;
-    return parse_starts_string_prefix(sc_parse_sym_slice(p->intern, sc_peek(p).sym));
+/* ---- Token pre-classification pass (runs once per sc_parse invocation) ---- */
+
+static struct ParseTok *sc_build_parse_toks(const ScInterner *intern, const ScToken *toks, size_t len) {
+    if (len == 0 || toks == nullptr) return nullptr;
+    if (len > SIZE_MAX / sizeof(struct ParseTok)) abort();
+    struct ParseTok *out = malloc(len * sizeof(struct ParseTok));
+    if (out == nullptr) abort();
+
+    for (size_t i = 0; i < len; ++i) {
+        const ScToken *t = &toks[i];
+        struct ParseTok pt = {
+            .span = sc_span_to_parse(t->span),
+            .sym = t->sym,
+            .kind = (enum ParseTokKind)t->kind,
+            .int_long_count = t->int_long_count,
+            .float_is_f32 = t->float_is_f32,
+            .int_is_unsigned = t->int_is_unsigned,
+            .int_is_decimal = t->int_is_decimal,
+            .str_inexact = t->str_inexact,
+            .has_leading_space = t->has_leading_space,
+        };
+        if (t->kind == SC_TOK_FLOAT_LIT) {
+            pt.f64_val = t->float_val;
+        } else {
+            pt.int_val = t->int_val;
+        }
+        if (t->kind == SC_TOK_IDENT && intern != nullptr && t->sym != SC_SYM_NONE) {
+            sc_slice_c_uint8_t name = sc_parse_sym_slice(intern, t->sym);
+            struct ParsePrimResult bp = parse_builtin_type_name(name);
+            pt.is_builtin_type = bp.found;
+            pt.builtin_prim = bp.prim;
+            pt.is_builtin_typedef = parse_builtin_typedef_name(name);
+            pt.is_string_prefix = parse_starts_string_prefix(name);
+            pt.std_attr_args = parse_attr_arguments(name);
+            pt.sc_attr_kind = parse_sc_attr_kind(name);
+            pt.special_ident = parse_special_ident_kind(name);
+        }
+        out[i] = pt;
+    }
+    return out;
 }
 
-/* The message of a static_assert or an attribute: strings, which C joins. An encoding prefix changes
- * nothing, because no program can read the message. */
-static bool sc_parse_message(ScParser *p, ScSymId *out, const char *expected) {
-    char *text = nullptr;
-    size_t len = 0, cap = 0;
-    do {
-        if (sc_starts_string(p)) (void)sc_match(p, SC_TOK_IDENT);
-        const ScSymId part = sc_peek(p).sym;
-        if (!sc_expect(p, SC_TOK_STR_LIT, expected)) {
-            free(text);
+/* ---- Flat pool lifecycle & PARSE_GROW handling ---- */
+
+static void sc_pool_ensure_cap(void **buf, size_t *cap, size_t elem_size, size_t need, size_t default_init) {
+    size_t init = g_parse_pool_cap_mode != 0 ? 1 : default_init;
+    while (*cap < need) {
+        sc_parser_grow(buf, cap, elem_size, init);
+    }
+}
+
+static void sc_pools_init(ScParsePoolState *ps) {
+    *ps = (ScParsePoolState){};
+    if (g_parse_pool_cap_mode == 1) {
+        /* Forced initial capacity 0: every pool starts empty and grows on demand. */
+        return;
+    }
+    if (g_parse_pool_cap_mode == 2) {
+        /* Forced initial capacity 1: every pool starts at 1 element. */
+        sc_pool_ensure_cap((void **)&ps->types, &ps->types_cap, sizeof(*ps->types), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->exprs, &ps->exprs_cap, sizeof(*ps->exprs), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->type_ids, &ps->type_ids_cap, sizeof(*ps->type_ids), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->expr_ids, &ps->expr_ids_cap, sizeof(*ps->expr_ids), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->params, &ps->params_cap, sizeof(*ps->params), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->init_items, &ps->init_items_cap, sizeof(*ps->init_items), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->generic_assocs, &ps->generic_assocs_cap, sizeof(*ps->generic_assocs), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->lifetimes, &ps->lifetimes_cap, sizeof(*ps->lifetimes), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->msg_parts, &ps->msg_parts_cap, sizeof(*ps->msg_parts), 1, 1);
+        sc_pool_ensure_cap((void **)&ps->scratch_ids, &ps->scratch_ids_cap, sizeof(*ps->scratch_ids), 1, 1);
+        return;
+    }
+    sc_pool_ensure_cap((void **)&ps->types, &ps->types_cap, sizeof(*ps->types), 32, 32);
+    sc_pool_ensure_cap((void **)&ps->exprs, &ps->exprs_cap, sizeof(*ps->exprs), 64, 64);
+    sc_pool_ensure_cap((void **)&ps->type_ids, &ps->type_ids_cap, sizeof(*ps->type_ids), 16, 16);
+    sc_pool_ensure_cap((void **)&ps->expr_ids, &ps->expr_ids_cap, sizeof(*ps->expr_ids), 32, 32);
+    sc_pool_ensure_cap((void **)&ps->params, &ps->params_cap, sizeof(*ps->params), 16, 16);
+    sc_pool_ensure_cap((void **)&ps->init_items, &ps->init_items_cap, sizeof(*ps->init_items), 16, 16);
+    sc_pool_ensure_cap((void **)&ps->generic_assocs, &ps->generic_assocs_cap, sizeof(*ps->generic_assocs), 8, 8);
+    sc_pool_ensure_cap((void **)&ps->lifetimes, &ps->lifetimes_cap, sizeof(*ps->lifetimes), 16, 16);
+    sc_pool_ensure_cap((void **)&ps->msg_parts, &ps->msg_parts_cap, sizeof(*ps->msg_parts), 8, 8);
+    sc_pool_ensure_cap((void **)&ps->scratch_ids, &ps->scratch_ids_cap, sizeof(*ps->scratch_ids), 32, 32);
+}
+
+static void sc_pools_destroy(ScParsePoolState *ps) {
+    free(ps->types);
+    free(ps->exprs);
+    free(ps->type_ids);
+    free(ps->expr_ids);
+    free(ps->params);
+    free(ps->init_items);
+    free(ps->generic_assocs);
+    free(ps->lifetimes);
+    free(ps->msg_parts);
+    free(ps->scratch_ids);
+    free(ps->local_tags);
+    free(ps->m_types);
+    free(ps->m_exprs);
+    *ps = (ScParsePoolState){};
+}
+
+static void sc_pools_grow(ScParsePoolState *ps, enum ParsePoolId pool, size_t need) {
+    if ((uint32_t)pool < 32U) {
+        g_parse_pool_grow_mask |= (1U << (uint32_t)pool);
+    }
+    switch (pool) {
+        case PARSE_POOL_TYPES:
+            sc_pool_ensure_cap((void **)&ps->types, &ps->types_cap, sizeof(*ps->types), need, 32);
+            return;
+        case PARSE_POOL_EXPRS:
+            sc_pool_ensure_cap((void **)&ps->exprs, &ps->exprs_cap, sizeof(*ps->exprs), need, 64);
+            return;
+        case PARSE_POOL_TYPE_IDS:
+            sc_pool_ensure_cap((void **)&ps->type_ids, &ps->type_ids_cap, sizeof(*ps->type_ids), need, 16);
+            return;
+        case PARSE_POOL_EXPR_IDS:
+            sc_pool_ensure_cap((void **)&ps->expr_ids, &ps->expr_ids_cap, sizeof(*ps->expr_ids), need, 32);
+            return;
+        case PARSE_POOL_PARAMS:
+            sc_pool_ensure_cap((void **)&ps->params, &ps->params_cap, sizeof(*ps->params), need, 16);
+            return;
+        case PARSE_POOL_INIT_ITEMS:
+            sc_pool_ensure_cap((void **)&ps->init_items, &ps->init_items_cap, sizeof(*ps->init_items), need, 16);
+            return;
+        case PARSE_POOL_GENERIC_ASSOCS:
+            sc_pool_ensure_cap((void **)&ps->generic_assocs, &ps->generic_assocs_cap, sizeof(*ps->generic_assocs), need, 8);
+            return;
+        case PARSE_POOL_LIFETIMES:
+            sc_pool_ensure_cap((void **)&ps->lifetimes, &ps->lifetimes_cap, sizeof(*ps->lifetimes), need, 16);
+            return;
+        case PARSE_POOL_MSG_PARTS:
+            sc_pool_ensure_cap((void **)&ps->msg_parts, &ps->msg_parts_cap, sizeof(*ps->msg_parts), need, 8);
+            return;
+        case PARSE_POOL_SCRATCH_IDS:
+            sc_pool_ensure_cap((void **)&ps->scratch_ids, &ps->scratch_ids_cap, sizeof(*ps->scratch_ids), need, 32);
+            return;
+        case PARSE_POOL_NONE:
+            abort();
+    }
+    abort();
+}
+
+static size_t sc_snapshot_local_tags(ScParser *p) {
+    size_t count = 0;
+    for (const ScLocalTag *tag = p->local_tags; tag != nullptr; tag = tag->in_scope) {
+        ++count;
+    }
+    if (count == 0) return 0;
+    while (p->pools.local_tags_cap < count) {
+        sc_parser_grow((void **)&p->pools.local_tags, &p->pools.local_tags_cap,
+                       sizeof(*p->pools.local_tags), 8);
+    }
+    size_t i = 0;
+    for (const ScLocalTag *tag = p->local_tags; tag != nullptr; tag = tag->in_scope) {
+        p->pools.local_tags[i++] = (struct ParseLocalTag){
+            .name = tag->name,
+            .decl_name = tag->decl->name,
+            .is_union = tag->decl->record.is_union,
+        };
+    }
+    return count;
+}
+
+static struct ParsePools sc_make_pools_view(const ScParser *p, const struct ParseTok *ptoks,
+                                            size_t local_tag_count) {
+    return (struct ParsePools){
+        .toks = { .ptr = ptoks, .len = p->len },
+        .typedefs = { .ptr = p->typedefs, .len = p->typedef_count },
+        .local_tags = { .ptr = p->pools.local_tags, .len = local_tag_count },
+        .types = { .ptr = p->pools.types, .len = p->pools.types_cap },
+        .exprs = { .ptr = p->pools.exprs, .len = p->pools.exprs_cap },
+        .type_ids = { .ptr = p->pools.type_ids, .len = p->pools.type_ids_cap },
+        .expr_ids = { .ptr = p->pools.expr_ids, .len = p->pools.expr_ids_cap },
+        .params = { .ptr = p->pools.params, .len = p->pools.params_cap },
+        .init_items = { .ptr = p->pools.init_items, .len = p->pools.init_items_cap },
+        .generic_assocs = { .ptr = p->pools.generic_assocs, .len = p->pools.generic_assocs_cap },
+        .lifetimes = { .ptr = p->pools.lifetimes, .len = p->pools.lifetimes_cap },
+        .msg_parts = { .ptr = p->pools.msg_parts, .len = p->pools.msg_parts_cap },
+        .scratch_ids = { .ptr = p->pools.scratch_ids, .len = p->pools.scratch_ids_cap },
+    };
+}
+
+/* ---- Exhaustive ParseErrKind -> (code, message) dispatch ---- */
+
+static void sc_report_parse_err(ScDiagEngine *diag, enum ParseErrKind kind,
+                                ScSpan span, const char *msg_override) {
+    const char *code = "SC0110";
+    const char *msg = nullptr;
+    switch (kind) {
+        case PARSE_ERR_NONE:
+            return;
+        case PARSE_ERR_ATTR_CELL_NO_ARGS:
+            msg = "[[sc::cell]] takes no arguments";
+            break;
+        case PARSE_ERR_ATTR_PACKED_NO_ARGS:
+            msg = "[[sc::packed]] takes no arguments";
+            break;
+        case PARSE_ERR_ATTR_FILC_EXTERN_NO_ARGS:
+            msg = "[[sc::filc_extern]] takes no arguments";
+            break;
+        case PARSE_ERR_ATTR_DUP_CELL:
+            msg = "duplicate [[sc::cell]] attribute";
+            break;
+        case PARSE_ERR_ATTR_DUP_FILC_EXTERN:
+            msg = "duplicate [[sc::filc_extern]] attribute";
+            break;
+        case PARSE_ERR_ATTR_LOCK_LPAREN:
+            msg = "expected '(' with mutex identifier in lock attribute";
+            break;
+        case PARSE_ERR_ATTR_LOCK_IDENT:
+            msg = "expected mutex identifier in lock attribute";
+            break;
+        case PARSE_ERR_ATTR_LOCK_RPAREN:
+            msg = "expected ')' after single mutex identifier in lock attribute";
+            break;
+        case PARSE_ERR_ATTR_DUP_GUARDED_BY:
+            msg = "duplicate [[sc::guarded_by]] attribute on declaration";
+            break;
+        case PARSE_ERR_ATTR_DUP_REQUIRES_LOCK:
+            msg = "duplicate [[sc::requires_lock]] attribute for the same mutex";
+            break;
+        case PARSE_ERR_ATTR_TOO_MANY_LOCKS:
+            msg = "too many [[sc::requires_lock]] attributes on function (limit 8)";
+            break;
+        case PARSE_ERR_ATTR_ARG_RPAREN:
+            msg = "expected ')' in attribute argument";
+            break;
+        case PARSE_ERR_ATTR_NO_ARGS:
+            msg = "this attribute takes no arguments";
+            break;
+        case PARSE_ERR_ATTR_MSG_STRING:
+            msg = "expected a string as the message of the attribute";
+            break;
+        case PARSE_ERR_ATTR_MSG_RPAREN:
+            msg = "expected ')' after the message of the attribute";
+            break;
+        case PARSE_ERR_ATTR_CLOSE:
+            msg = "expected ']]' to close attribute";
+            break;
+        case PARSE_ERR_ATTR_MISPLACED_PACKED:
+            code = "SC0245";
+            msg = "[[sc::packed]] belongs on a record definition";
+            break;
+        case PARSE_ERR_ATTR_MISPLACED_CELL:
+            msg = "[[sc::cell]] is only valid on a struct or union definition";
+            break;
+        case PARSE_ERR_ATTR_MISPLACED_GUARDED_BY:
+            msg = "[[sc::guarded_by]] is only valid on a global variable declaration";
+            break;
+        case PARSE_ERR_ATTR_MISPLACED_REQUIRES_LOCK:
+            msg = "[[sc::requires_lock]] is only valid on a function declaration";
+            break;
+        case PARSE_ERR_ATTR_MISPLACED_FILC_EXTERN:
+            msg = "[[sc::filc_extern]] is only valid on a bodyless function declaration";
+            break;
+        case PARSE_ERR_LIFETIME_EXPECTED:
+            msg = "expected lifetime parameter";
+            break;
+        case PARSE_ERR_LIFETIME_LIMIT:
+            msg = "too many lifetime parameters (limit 16)";
+            break;
+        case PARSE_ERR_LIFETIME_GT:
+            msg = "expected '>' after lifetime parameter list";
+            break;
+        case PARSE_ERR_MSG_STRING:
+            msg = msg_override != nullptr ? msg_override : "expected a string";
+            break;
+        case PARSE_ERR_TYPEOF_LPAREN:
+            msg = "expected '(' after typeof";
+            break;
+        case PARSE_ERR_TYPEOF_RPAREN:
+            msg = "expected ')' after typeof";
+            break;
+        case PARSE_ERR_BITINT_LPAREN:
+            msg = "expected '(' after _BitInt";
+            break;
+        case PARSE_ERR_BITINT_WIDTH_EXPECTED:
+            code = "SC0129";
+            msg = "expected bit width in _BitInt(N)";
+            break;
+        case PARSE_ERR_BITINT_WIDTH_INVALID:
+            code = "SC0129";
+            msg = "invalid bit width in _BitInt(N)";
+            break;
+        case PARSE_ERR_BITINT_RPAREN:
+            msg = "expected ')' after _BitInt(N)";
+            break;
+        case PARSE_ERR_ALIGNAS_UNSUPPORTED:
+            code = "SC0112";
+            msg = "explicit object alignment is not supported in Safe C23";
+            break;
+        case PARSE_ERR_TAG_NAME:
+            code = "SC0111";
+            msg = "expected tag name";
+            break;
+        case PARSE_ERR_TAG_KIND_CONFLICT:
+            code = "SC0227";
+            msg = "record tag uses a different kind in this scope";
+            break;
+        case PARSE_ERR_TYPE_SPECIFIER:
+            code = "SC0112";
+            msg = "expected type specifier";
+            break;
+        case PARSE_ERR_SLICE_RBRACKET:
+            msg = "expected ']' after _Slice";
+            break;
+        case PARSE_ERR_FUNCPTR_RPAREN:
+            msg = "expected ')' in function pointer declarator";
+            break;
+        case PARSE_ERR_FUNCPTR_PARAMS_LPAREN:
+            msg = "expected '(' for function pointer parameters";
+            break;
+        case PARSE_ERR_TRAILING_COMMA_PARAM:
+            code = "SC0112";
+            msg = "expected a parameter after ','";
+            break;
+        case PARSE_ERR_FUNCPTR_PARAMS_RPAREN:
+            msg = "expected ')' after function pointer parameters";
+            break;
+        case PARSE_ERR_ARRAY_RBRACKET:
+            msg = "expected ']' in array declarator";
+            break;
+        case PARSE_ERR_INIT_LBRACE:
+            msg = "expected '{'";
+            break;
+        case PARSE_ERR_INIT_FIELD_NAME:
+            code = "SC0113";
+            msg = "expected field name after '.'";
+            break;
+        case PARSE_ERR_INIT_EQ:
+            msg = "expected '=' in designated initializer";
+            break;
+        case PARSE_ERR_INIT_RBRACE:
+            msg = "expected '}'";
+            break;
+        case PARSE_ERR_GENERIC_LPAREN:
+            msg = "expected '(' after _Generic";
+            break;
+        case PARSE_ERR_GENERIC_COMMA:
+            msg = "expected ',' after the _Generic controlling expression";
+            break;
+        case PARSE_ERR_GENERIC_CONTROL:
+            code = "SC0114";
+            msg = "_Generic requires a controlling expression";
+            break;
+        case PARSE_ERR_GENERIC_COLON:
+            msg = "expected ':' in _Generic association";
+            break;
+        case PARSE_ERR_GENERIC_ASSOC_EXPR:
+            code = "SC0114";
+            msg = "_Generic association requires an expression";
+            break;
+        case PARSE_ERR_GENERIC_RPAREN:
+            msg = "expected ')' after _Generic associations";
+            break;
+        case PARSE_ERR_ARENA_ALLOC_NAME:
+            code = "SC0122";
+            msg = "expected arena name as first argument to arena_alloc(A, T)";
+            break;
+        case PARSE_ERR_ARENA_ALLOC_COMMA:
+            msg = "expected ',' in arena_alloc(A, T)";
+            break;
+        case PARSE_ERR_ARENA_ALLOC_RPAREN:
+            msg = "expected ')' after arena_alloc";
+            break;
+        case PARSE_ERR_TAKE_LPAREN:
+            msg = "expected '(' after _Take";
+            break;
+        case PARSE_ERR_TAKE_RPAREN:
+            msg = "expected ')' after _Take operand";
+            break;
+        case PARSE_ERR_BITCAST_LPAREN:
+            msg = "expected '(' after sc_bit_cast";
+            break;
+        case PARSE_ERR_BITCAST_COMMA:
+            msg = "expected ',' in sc_bit_cast(To, expr)";
+            break;
+        case PARSE_ERR_BITCAST_RPAREN:
+            msg = "expected ')' after sc_bit_cast";
+            break;
+        case PARSE_ERR_TYPE_RPAREN:
+            msg = "expected ')' after type";
+            break;
+        case PARSE_ERR_EXPR_RPAREN:
+            msg = "expected ')'";
+            break;
+        case PARSE_ERR_EXPECTED_EXPR:
+            code = "SC0114";
+            msg = "expected expression";
+            break;
+        case PARSE_ERR_TRAILING_COMMA_ARG:
+            code = "SC0114";
+            msg = "expected an argument after ','";
+            break;
+        case PARSE_ERR_CALL_RPAREN:
+            msg = "expected ')' in call";
+            break;
+        case PARSE_ERR_SUBSLICE_RBRACKET:
+            msg = "expected ']' after sub-slice";
+            break;
+        case PARSE_ERR_INDEX_RBRACKET:
+            msg = "expected ']' after index";
+            break;
+        case PARSE_ERR_MEMBER_FIELD:
+            code = "SC0115";
+            msg = "expected field name";
+            break;
+        case PARSE_ERR_ALIGNOF_TYPE_RPAREN:
+            msg = "expected ')' after alignof type";
+            break;
+        case PARSE_ERR_SIZEOF_TYPE_RPAREN:
+            msg = "expected ')' after sizeof type";
+            break;
+        case PARSE_ERR_ALIGNOF_REQUIRES_TYPE:
+            msg = "alignof requires a parenthesized type name";
+            break;
+        case PARSE_ERR_CAST_RPAREN:
+            msg = "expected ')' after cast type";
+            break;
+        case PARSE_ERR_TERNARY_COLON:
+            msg = "expected ':' in ternary expression";
+            break;
+    }
+    if (msg != nullptr) {
+        sc_diag_error(diag, code, span, msg);
+    }
+}
+
+/* ---- Linux stack-floor & recursion preflight ---- */
+
+static bool sc_preflight_recursion(ScParser *p) {
+    if (p->diag->recursion_limit_exceeded) return false;
+    if (p->diag->recursion_depth >= p->diag->recursion_limit) {
+        sc_diag_recursion_limit(p->diag, sc_peek(p).span);
+        return false;
+    }
+#ifdef __linux__
+    if ((uintptr_t)__builtin_frame_address(0) < p->diag->recursion_stack_floor) {
+        sc_diag_error(p->diag, "SC0011", sc_peek(p).span,
+                      "compiler recursion exhausted the available stack space");
+        p->diag->recursion_limit_exceeded = true;
+        return false;
+    }
+#endif
+    return true;
+}
+
+static bool sc_handle_parse_status(ScParser *p, const struct ParseResult *res, const char *msg_override) {
+    if (res->final_depth != p->diag->recursion_depth) abort();
+    p->pos = res->end_pos;
+    p->half_closed = res->end_half_closed;
+    switch (res->status) {
+        case PARSE_OK:
+            return true;
+        case PARSE_RECURSION_LIMIT:
+            sc_diag_recursion_limit(p->diag, sc_span_from_parse(res->err_span));
             return false;
+        case PARSE_RECURSION_SUPPRESSED:
+            return false;
+        case PARSE_ERROR:
+            sc_report_parse_err(p->diag, res->err_kind, sc_span_from_parse(res->err_span), msg_override);
+            return false;
+        case PARSE_GROW:
+            abort();
+    }
+    abort();
+}
+
+/* ---- Non-recursive, O(1)-stack flat pool materialization ---- */
+
+static void sc_materialize_pools(ScParser *p, const struct ParseResult *res) {
+    ScParsePoolState *ps = &p->pools;
+    if (res->types_used > 0) {
+        while (ps->m_types_cap < (size_t)res->types_used) {
+            sc_parser_grow((void **)&ps->m_types, &ps->m_types_cap, sizeof(*ps->m_types), 32);
         }
-        const size_t part_len = sc_intern_len(p->intern, part);
-        while (cap - len <= part_len) {
-            void *grown = text;
-            sc_parser_grow(&grown, &cap, sizeof *text, 128);
-            text = grown;
+    }
+    if (res->exprs_used > 0) {
+        while (ps->m_exprs_cap < (size_t)res->exprs_used) {
+            sc_parser_grow((void **)&ps->m_exprs, &ps->m_exprs_cap, sizeof(*ps->m_exprs), 64);
         }
-        memcpy(text + len, sc_intern_str(p->intern, part), part_len);
-        len += part_len;
-    } while (sc_starts_string(p));
-    *out = sc_intern_n(p->intern, text, len);
-    free(text);
+    }
+
+    /* Pass 1: allocate all arena nodes up front (handles arbitrary child order). */
+    for (uint32_t i = 0; i < res->types_used; ++i) {
+        ps->m_types[i] = sc_arena_alloc(p->arena, ScAstType);
+    }
+    for (uint32_t i = 0; i < res->exprs_used; ++i) {
+        ps->m_exprs[i] = sc_arena_alloc(p->arena, ScExpr);
+    }
+
+    /* Pass 2a: wire every ScAstType node in O(1) stack. */
+    for (uint32_t i = 0; i < res->types_used; ++i) {
+        const struct ParseTypeNode *n = &ps->types[i];
+        ScAstType *at = ps->m_types[i];
+        at->kind = (ScAstTypeKind)n->kind;
+        at->span = sc_span_from_parse(n->span);
+        at->is_const = n->is_const;
+        at->is_constexpr = n->is_constexpr;
+        at->is_volatile = n->is_volatile;
+        at->is_restrict = n->is_restrict;
+        at->is_owned = n->is_owned;
+        at->is_nullable = n->is_nullable;
+        at->is_noescape = n->is_noescape;
+        at->is_static_lt = n->is_static_lt;
+        at->lifetime = n->lifetime;
+
+        switch (n->kind) {
+            case PARSE_TY_PRIM:
+                at->prim = (ScPrimKind)n->prim;
+                break;
+            case PARSE_TY_NAMED:
+                at->named.name = n->sym;
+                at->named.is_struct_tag = n->flag0;
+                at->named.is_union_tag = n->flag1;
+                at->named.is_enum_tag = n->flag2;
+                break;
+            case PARSE_TY_PTR:
+                if (n->inner >= res->types_used) abort();
+                at->ptr.inner = ps->m_types[n->inner];
+                break;
+            case PARSE_TY_ARRAY:
+                if (n->inner >= res->types_used) abort();
+                at->array.elem = ps->m_types[n->inner];
+                if (n->expr_id != SC_PARSE_NONE) {
+                    if (n->expr_id >= res->exprs_used) abort();
+                    at->array.len_expr = ps->m_exprs[n->expr_id];
+                }
+                break;
+            case PARSE_TY_SLICE:
+                if (n->inner >= res->types_used) abort();
+                at->slice.elem = ps->m_types[n->inner];
+                break;
+            case PARSE_TY_AUTO:
+                break;
+            case PARSE_TY_TYPEOF:
+                at->typeof_t.unqual = n->flag0;
+                if (n->inner != SC_PARSE_NONE) {
+                    if (n->inner >= res->types_used) abort();
+                    at->typeof_t.type = ps->m_types[n->inner];
+                }
+                if (n->expr_id != SC_PARSE_NONE) {
+                    if (n->expr_id >= res->exprs_used) abort();
+                    at->typeof_t.expr = ps->m_exprs[n->expr_id];
+                }
+                break;
+            case PARSE_TY_BITINT:
+                at->bitint.bits = n->bitint_bits;
+                at->bitint.is_unsigned = n->flag0;
+                break;
+            case PARSE_TY_FUNC_PTR:
+                if (n->inner >= res->types_used) abort();
+                at->func_ptr.ret = ps->m_types[n->inner];
+                at->func_ptr.param_count = n->list_count;
+                if (n->list_count > 0) {
+                    if (n->list_start > res->type_ids_used ||
+                        n->list_count > res->type_ids_used - n->list_start) abort();
+                    at->func_ptr.params = sc_arena_alloc_array(p->arena, ScAstType *, n->list_count);
+                    for (uint32_t k = 0; k < n->list_count; ++k) {
+                        uint32_t pid = ps->type_ids[n->list_start + k];
+                        if (pid >= res->params_used) abort();
+                        uint32_t pty = ps->params[pid].type_id;
+                        if (pty >= res->types_used) abort();
+                        at->func_ptr.params[k] = ps->m_types[pty];
+                    }
+                }
+                break;
+        }
+    }
+
+    /* Pass 2b: wire every ScExpr node in O(1) stack. */
+    for (uint32_t i = 0; i < res->exprs_used; ++i) {
+        const struct ParseExprNode *n = &ps->exprs[i];
+        ScExpr *e = ps->m_exprs[i];
+        e->kind = (ScExprKind)n->kind;
+        e->span = sc_span_from_parse(n->span);
+
+        switch (n->kind) {
+            case PARSE_EXPR_INT:
+                e->int_lit.val = n->int_val;
+                e->int_lit.is_unsigned = n->flag0;
+                e->int_lit.long_count = n->int_long_count;
+                e->int_lit.is_decimal = n->flag1;
+                break;
+            case PARSE_EXPR_FLOAT:
+                e->float_val = n->f64_val;
+                e->float_is_f32 = n->flag0;
+                break;
+            case PARSE_EXPR_BOOL:
+                e->bool_val = n->flag0;
+                break;
+            case PARSE_EXPR_CHAR:
+                e->char_val = n->int_val;
+                break;
+            case PARSE_EXPR_STR:
+                e->str_sym = n->sym;
+                e->str_inexact = n->flag0;
+                break;
+            case PARSE_EXPR_NULLPTR:
+                break;
+            case PARSE_EXPR_IDENT:
+                e->ident = n->sym;
+                break;
+            case PARSE_EXPR_UNARY:
+                if (n->lhs >= res->exprs_used) abort();
+                e->unary.op = (ScTokKind)n->op;
+                e->unary.is_postfix = n->flag0;
+                e->unary.operand = ps->m_exprs[n->lhs];
+                break;
+            case PARSE_EXPR_BINARY:
+                if (n->lhs >= res->exprs_used || n->rhs >= res->exprs_used) abort();
+                e->binary.op = (ScTokKind)n->op;
+                e->binary.lhs = ps->m_exprs[n->lhs];
+                e->binary.rhs = ps->m_exprs[n->rhs];
+                break;
+            case PARSE_EXPR_TERNARY:
+                if (n->lhs >= res->exprs_used || n->rhs >= res->exprs_used ||
+                    n->extra >= res->exprs_used) abort();
+                e->ternary.cond = ps->m_exprs[n->lhs];
+                e->ternary.then_expr = ps->m_exprs[n->rhs];
+                e->ternary.else_expr = ps->m_exprs[n->extra];
+                break;
+            case PARSE_EXPR_CALL:
+                if (n->lhs >= res->exprs_used) abort();
+                e->call.callee = ps->m_exprs[n->lhs];
+                e->call.arg_count = n->list_count;
+                if (n->list_count > 0) {
+                    if (n->list_start > res->expr_ids_used ||
+                        n->list_count > res->expr_ids_used - n->list_start) abort();
+                    e->call.args = sc_arena_alloc_array(p->arena, ScExpr *, n->list_count);
+                    for (uint32_t k = 0; k < n->list_count; ++k) {
+                        uint32_t aid = ps->expr_ids[n->list_start + k];
+                        if (aid >= res->exprs_used) abort();
+                        e->call.args[k] = ps->m_exprs[aid];
+                    }
+                }
+                break;
+            case PARSE_EXPR_MEMBER:
+                if (n->lhs >= res->exprs_used) abort();
+                e->member.base = ps->m_exprs[n->lhs];
+                e->member.field = n->sym;
+                e->member.is_arrow = n->flag0;
+                break;
+            case PARSE_EXPR_INDEX:
+                if (n->lhs >= res->exprs_used || n->rhs >= res->exprs_used) abort();
+                e->index.base = ps->m_exprs[n->lhs];
+                e->index.index = ps->m_exprs[n->rhs];
+                break;
+            case PARSE_EXPR_SUBSLICE:
+                if (n->lhs >= res->exprs_used || n->rhs >= res->exprs_used ||
+                    n->extra >= res->exprs_used) abort();
+                e->subslice.base = ps->m_exprs[n->lhs];
+                e->subslice.lo = ps->m_exprs[n->rhs];
+                e->subslice.hi = ps->m_exprs[n->extra];
+                break;
+            case PARSE_EXPR_TAKE:
+                if (n->lhs >= res->exprs_used) abort();
+                e->take.place = ps->m_exprs[n->lhs];
+                break;
+            case PARSE_EXPR_BIT_CAST:
+            case PARSE_EXPR_CAST:
+                if (n->type_id >= res->types_used || n->lhs >= res->exprs_used) abort();
+                e->cast.target_type = ps->m_types[n->type_id];
+                e->cast.expr = ps->m_exprs[n->lhs];
+                break;
+            case PARSE_EXPR_TYPE_QUERY:
+                if (n->type_id >= res->types_used) abort();
+                e->type_query.target_type = ps->m_types[n->type_id];
+                e->type_query.alignment = n->flag0;
+                break;
+            case PARSE_EXPR_SIZEOF_EXPR:
+                if (n->lhs != SC_PARSE_NONE) {
+                    if (n->lhs >= res->exprs_used) abort();
+                    e->sizeof_expr.expr = ps->m_exprs[n->lhs];
+                }
+                break;
+            case PARSE_EXPR_INIT_LIST:
+                if (n->type_id != SC_PARSE_NONE) {
+                    if (n->type_id >= res->types_used) abort();
+                    e->init_list.type = ps->m_types[n->type_id];
+                }
+                e->init_list.count = n->list_count;
+                if (n->list_count > 0) {
+                    if (n->list_start > res->expr_ids_used ||
+                        n->list_count > res->expr_ids_used - n->list_start) abort();
+                    e->init_list.items = sc_arena_alloc_array(p->arena, ScInitItem, n->list_count);
+                    for (uint32_t k = 0; k < n->list_count; ++k) {
+                        uint32_t iid = ps->expr_ids[n->list_start + k];
+                        if (iid >= res->init_items_used) abort();
+                        const struct ParseInitItemNode *it = &ps->init_items[iid];
+                        if (it->value_expr >= res->exprs_used) abort();
+                        e->init_list.items[k] = (ScInitItem){
+                            .field_name = it->field_name,
+                            .value = ps->m_exprs[it->value_expr],
+                            .span = sc_span_from_parse(it->span),
+                        };
+                    }
+                }
+                break;
+            case PARSE_EXPR_ARENA_ALLOC:
+                if (n->type_id >= res->types_used) abort();
+                e->arena_alloc.arena_name = n->sym;
+                e->arena_alloc.alloc_type = ps->m_types[n->type_id];
+                break;
+            case PARSE_EXPR_DROP_FREE:
+                if (n->lhs >= res->exprs_used) abort();
+                e->drop_free.place = ps->m_exprs[n->lhs];
+                break;
+            case PARSE_EXPR_GENERIC:
+                if (n->lhs >= res->exprs_used) abort();
+                e->generic.control = ps->m_exprs[n->lhs];
+                e->generic.count = n->list_count;
+                if (n->list_count > 0) {
+                    if (n->list_start > res->expr_ids_used ||
+                        n->list_count > res->expr_ids_used - n->list_start) abort();
+                    e->generic.associations = sc_arena_alloc_array(p->arena, ScGenericAssociation, n->list_count);
+                    for (uint32_t k = 0; k < n->list_count; ++k) {
+                        uint32_t aid = ps->expr_ids[n->list_start + k];
+                        if (aid >= res->generic_assocs_used) abort();
+                        const struct ParseGenericAssocNode *ga = &ps->generic_assocs[aid];
+                        if (ga->expr_id >= res->exprs_used) abort();
+                        ScAstType *gty = nullptr;
+                        if (ga->type_id != SC_PARSE_NONE) {
+                            if (ga->type_id >= res->types_used) abort();
+                            gty = ps->m_types[ga->type_id];
+                        }
+                        e->generic.associations[k] = (ScGenericAssociation){
+                            .type = gty,
+                            .expr = ps->m_exprs[ga->expr_id],
+                            .span = sc_span_from_parse(ga->span),
+                        };
+                    }
+                }
+                break;
+        }
+    }
+}
+
+static ScAstType *materialize_type(ScParser *p, const struct ParseResult *res) {
+    if (res->root_id >= res->types_used) abort();
+    sc_materialize_pools(p, res);
+    return p->pools.m_types[res->root_id];
+}
+
+static ScExpr *materialize_expr(ScParser *p, const struct ParseResult *res) {
+    if (res->root_id >= res->exprs_used) abort();
+    sc_materialize_pools(p, res);
+    return p->pools.m_exprs[res->root_id];
+}
+
+/* ---- Stage 15b host adapters (delegating to parse.sc) ---- */
+
+/* The message of a static_assert or an attribute: strings, which C joins. An
+ * encoding prefix changes nothing, because no program can read the message.
+ * Kept as a white-box hook for tests/parse_wf_test.c (which may construct
+ * ScParser directly without calling sc_parse). */
+static bool sc_parse_message(ScParser *p, ScSymId *out, const char *expected) {
+    struct ParseTok *temp_ptoks = nullptr;
+    const struct ParseTok *ptoks = p->ptoks;
+    if (ptoks == nullptr && p->len > 0 && p->toks != nullptr) {
+        temp_ptoks = sc_build_parse_toks(p->intern, p->toks, p->len);
+        ptoks = temp_ptoks;
+    }
+
+    uint32_t *temp_parts = nullptr;
+    size_t temp_parts_cap = 0;
+    const bool use_temp_parts = (temp_ptoks != nullptr);
+
+    struct ParseResult res = {};
+    while (true) {
+        struct ParsePools pools = sc_make_pools_view(p, ptoks, 0);
+        if (use_temp_parts) {
+            pools.msg_parts = (sc_slice_uint32_t){ .ptr = temp_parts, .len = temp_parts_cap };
+        }
+        struct ParseInput in = {
+            .pos = p->pos,
+            .half_closed = p->half_closed,
+            .recursion_depth = p->diag->recursion_depth,
+            .recursion_limit = p->diag->recursion_limit,
+            .preset_exceeded = p->diag->recursion_limit_exceeded,
+        };
+        res = parse_message_parts(&pools, in);
+        if (res.status == PARSE_GROW) {
+            if (use_temp_parts) {
+                sc_pool_ensure_cap((void **)&temp_parts, &temp_parts_cap, sizeof(*temp_parts), res.grow_need, 8);
+            } else {
+                sc_pools_grow(&p->pools, res.grow_pool, res.grow_need);
+            }
+            continue;
+        }
+        break;
+    }
+
+    if (!sc_handle_parse_status(p, &res, expected)) {
+        free(temp_parts);
+        free(temp_ptoks);
+        return false;
+    }
+
+    const uint32_t *parts = use_temp_parts ? temp_parts : p->pools.msg_parts;
+    size_t total_len = 0;
+    for (uint32_t i = 0; i < res.msg_parts_used; ++i) {
+        size_t part_len = sc_intern_len(p->intern, parts[i]);
+        if (part_len > SIZE_MAX - total_len) abort();
+        total_len += part_len;
+    }
+
+    if (res.msg_parts_used == 1) {
+        *out = parts[0];
+    } else {
+        char *text = malloc(total_len + 1);
+        if (text == nullptr) abort();
+        size_t off = 0;
+        for (uint32_t i = 0; i < res.msg_parts_used; ++i) {
+            size_t part_len = sc_intern_len(p->intern, parts[i]);
+            memcpy(text + off, sc_intern_str(p->intern, parts[i]), part_len);
+            off += part_len;
+        }
+        text[total_len] = '\0';
+        *out = sc_intern_n(p->intern, text, total_len);
+        free(text);
+    }
+
+    free(temp_parts);
+    free(temp_ptoks);
     return true;
 }
 
@@ -281,32 +1249,13 @@ static void sc_register_typedef(ScParser *p, ScSymId name) {
     p->typedefs[p->typedef_count++] = name;
 }
 
-static bool sc_is_typedef_name(const ScParser *p, ScSymId name) {
-    if (p->typedef_count > 0 &&
-        parse_typedef_list_contains((sc_slice_c_uint32_t){ .ptr = p->typedefs, .len = p->typedef_count },
-                                    p->typedef_count, name)) {
-        return true;
-    }
-    return parse_builtin_typedef_name(sc_parse_sym_slice(p->intern, name));
-}
-
-static bool sc_is_builtin_type_name(const ScParser *p, ScSymId sym, ScPrimKind *out_prim) {
-    struct ParsePrimResult r = parse_builtin_type_name(sc_parse_sym_slice(p->intern, sym));
-    if (!r.found) return false;
-    *out_prim = (ScPrimKind)r.prim;
-    return true;
-}
-
 static bool sc_starts_type(const ScParser *p) {
-    ScToken t = sc_peek(p);
-    if (parse_starts_type_tok((enum ParseTokKind)t.kind)) {
-        return true;
-    }
-    if (t.kind == SC_TOK_IDENT) {
-        ScPrimKind prim = SC_PRIM_VOID;
-        return sc_is_builtin_type_name(p, t.sym, &prim) || sc_is_typedef_name(p, t.sym);
-    }
-    return false;
+    if (p->ptoks == nullptr || p->len == 0) return false;
+    return parse_starts_type_at(
+        (sc_slice_c_struct_ParseTok){ .ptr = p->ptoks, .len = p->len },
+        p->pos,
+        (sc_slice_c_uint32_t){ .ptr = p->typedefs, .len = p->typedef_count },
+        p->typedef_count);
 }
 
 /* Forward declarations */
@@ -316,1134 +1265,154 @@ static ScStmt *sc_parse_stmt(ScParser *p);
 static ScStmt *sc_parse_block(ScParser *p);
 static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name);
 
-typedef struct ScAttrInfo {
-    ScSymId drop_fn;
-    ScSymId drop_ptr_fn;
-    ScSymId tagged_by;
-    ScSymId when_variant;
-    ScSymId counted_by;
-    ScSymId sized_by;
-    ScSymId guarded_by;
-    ScSymId requires_locks[SC_MAX_FUNC_LOCKS];
-    uint8_t requires_lock_count;
-    bool is_cell;
-    bool is_packed;
-    bool is_filc_extern;
-    ScSpan cell_span;
-    ScSpan guarded_by_span;
-    ScSpan requires_lock_span;
-    ScSpan filc_extern_span;
-} ScAttrInfo;
+typedef struct ParseAttrs ScAttrInfo;
+
+[[nodiscard]] static bool sc_validate_attrs(ScParser *p, const ScAttrInfo *attrs, ScSpan next_span,
+                                            bool allow_packed, bool allow_cell, bool allow_guarded_by,
+                                            bool allow_requires_lock, bool allow_filc_extern) {
+    struct ParseResult res = parse_validate_attrs(
+        attrs, sc_span_to_parse(next_span),
+        allow_packed, allow_cell, allow_guarded_by, allow_requires_lock, allow_filc_extern);
+    if (res.status == PARSE_OK) return true;
+    sc_report_parse_err(p->diag, res.err_kind, sc_span_from_parse(res.err_span), nullptr);
+    return false;
+}
 
 [[nodiscard]] static bool sc_reject_misplaced_attrs(ScParser *p, const ScAttrInfo *attrs,
                                                     bool allow_cell, bool allow_guarded_by,
                                                     bool allow_requires_lock, bool allow_filc_extern) {
-    enum ParseMisplacedAttr err = parse_check_misplaced_attrs(
-        attrs->is_cell, attrs->guarded_by != SC_SYM_NONE, attrs->requires_lock_count, attrs->is_filc_extern,
-        allow_cell, allow_guarded_by, allow_requires_lock, allow_filc_extern);
-    switch (err) {
-        case PARSE_ATTR_OK:
-            return true;
-        case PARSE_ATTR_BAD_CELL:
-            sc_diag_error(p->diag, "SC0110", attrs->cell_span,
-                          "[[sc::cell]] is only valid on a struct or union definition");
-            return false;
-        case PARSE_ATTR_BAD_GUARDED_BY:
-            sc_diag_error(p->diag, "SC0110", attrs->guarded_by_span,
-                          "[[sc::guarded_by]] is only valid on a global variable declaration");
-            return false;
-        case PARSE_ATTR_BAD_REQUIRES_LOCK:
-            sc_diag_error(p->diag, "SC0110", attrs->requires_lock_span,
-                          "[[sc::requires_lock]] is only valid on a function declaration");
-            return false;
-        case PARSE_ATTR_BAD_FILC_EXTERN:
-            sc_diag_error(p->diag, "SC0110", attrs->filc_extern_span,
-                          "[[sc::filc_extern]] is only valid on a bodyless function declaration");
-            return false;
-    }
-    return false;
+    return sc_validate_attrs(p, attrs, (ScSpan){}, true,
+                             allow_cell, allow_guarded_by, allow_requires_lock, allow_filc_extern);
 }
 
-/* Parse [[ ... ]] attributes; extract sc::* safety attributes.
- * Returns false and emits SC0110 if an attribute list or argument is malformed,
- * duplicated, or hits EOF. */
 [[nodiscard]] static bool sc_parse_attributes(ScParser *p, ScAttrInfo *out) {
-    while (sc_match(p, SC_TOK_LBRACKET2)) {
-        bool closed = false;
-        bool starts = true; /* The next token begins an attribute, and is not in the arguments of one. */
-        size_t depth = 0;
-        while (sc_peek(p).kind != SC_TOK_EOF) {
-            if (sc_match(p, SC_TOK_RBRACKET2)) {
-                closed = true;
-                break;
-            }
-            if (sc_peek(p).kind == SC_TOK_IDENT &&
-                strcmp(sc_intern_str(p->intern, sc_peek(p).sym), "sc") == 0 &&
-                sc_peek_at(p, 1).kind == SC_TOK_COLON2 &&
-                sc_peek_at(p, 2).kind == SC_TOK_IDENT) {
-                sc_advance(p); /* sc */
-                sc_advance(p); /* :: */
-                ScToken attr = sc_advance(p);
-                enum ParseScAttrKind akind = parse_sc_attr_kind(sc_parse_sym_slice(p->intern, attr.sym));
-
-                if (akind == PARSE_SC_ATTR_CELL || akind == PARSE_SC_ATTR_PACKED ||
-                    akind == PARSE_SC_ATTR_FILC_EXTERN) {
-                    if (sc_peek(p).kind == SC_TOK_LPAREN) {
-                        sc_diag_error(p->diag, "SC0110", sc_peek(p).span,
-                                      akind == PARSE_SC_ATTR_CELL ? "[[sc::cell]] takes no arguments"
-                                      : akind == PARSE_SC_ATTR_PACKED ? "[[sc::packed]] takes no arguments"
-                                                                      : "[[sc::filc_extern]] takes no arguments");
-                        return false;
-                    }
-                    if (out != nullptr) {
-                        if (akind == PARSE_SC_ATTR_CELL) {
-                            if (out->is_cell) {
-                                sc_diag_error(p->diag, "SC0110", attr.span, "duplicate [[sc::cell]] attribute");
-                                return false;
-                            }
-                            out->is_cell = true;
-                            out->cell_span = attr.span;
-                        } else if (akind == PARSE_SC_ATTR_FILC_EXTERN) {
-                            if (out->is_filc_extern) {
-                                sc_diag_error(p->diag, "SC0110", attr.span, "duplicate [[sc::filc_extern]] attribute");
-                                return false;
-                            }
-                            out->is_filc_extern = true;
-                            out->filc_extern_span = attr.span;
-                        } else {
-                            out->is_packed = true;
-                        }
-                    }
-                    continue;
-                }
-
-                if (akind == PARSE_SC_ATTR_GUARDED_BY || akind == PARSE_SC_ATTR_REQUIRES_LOCK) {
-                    if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' with mutex identifier in lock attribute")) {
-                        return false;
-                    }
-                    if (sc_peek(p).kind != SC_TOK_IDENT) {
-                        sc_diag_error(p->diag, "SC0110", sc_peek(p).span,
-                                      "expected mutex identifier in lock attribute");
-                        return false;
-                    }
-                    ScSymId arg = sc_advance(p).sym;
-                    if (sc_peek(p).kind != SC_TOK_RPAREN) {
-                        sc_diag_error(p->diag, "SC0110", sc_peek(p).span,
-                                      "expected ')' after single mutex identifier in lock attribute");
-                        return false;
-                    }
-                    sc_advance(p); /* ) */
-                    if (out != nullptr) {
-                        if (akind == PARSE_SC_ATTR_GUARDED_BY) {
-                            if (out->guarded_by != SC_SYM_NONE) {
-                                sc_diag_error(p->diag, "SC0110", attr.span,
-                                              "duplicate [[sc::guarded_by]] attribute on declaration");
-                                return false;
-                            }
-                            out->guarded_by = arg;
-                            out->guarded_by_span = attr.span;
-                        } else {
-                            if (parse_lock_list_contains(
-                                    (sc_slice_c_uint32_t){ .ptr = out->requires_locks, .len = SC_MAX_FUNC_LOCKS },
-                                    out->requires_lock_count, arg)) {
-                                sc_diag_error(p->diag, "SC0110", attr.span,
-                                              "duplicate [[sc::requires_lock]] attribute for the same mutex");
-                                return false;
-                            }
-                            if (!parse_check_lock_limit(out->requires_lock_count)) {
-                                sc_diag_error(p->diag, "SC0110", attr.span,
-                                              "too many [[sc::requires_lock]] attributes on function (limit 8)");
-                                return false;
-                            }
-                            if (out->requires_lock_count == 0) out->requires_lock_span = attr.span;
-                            out->requires_locks[out->requires_lock_count++] = arg;
-                        }
-                    }
-                    continue;
-                }
-
-                if (sc_match(p, SC_TOK_LPAREN)) {
-                    if (sc_peek(p).kind == SC_TOK_IDENT) {
-                        ScSymId arg = sc_advance(p).sym;
-                        if (out != nullptr) {
-                            if (akind == PARSE_SC_ATTR_DROP)            out->drop_fn = arg;
-                            else if (akind == PARSE_SC_ATTR_DROP_PTR)   out->drop_ptr_fn = arg;
-                            else if (akind == PARSE_SC_ATTR_TAGGED_BY)  out->tagged_by = arg;
-                            else if (akind == PARSE_SC_ATTR_WHEN)       out->when_variant = arg;
-                            else if (akind == PARSE_SC_ATTR_COUNTED_BY) out->counted_by = arg;
-                            else if (akind == PARSE_SC_ATTR_SIZED_BY)   out->sized_by = arg;
-                        }
-                    }
-                    while (sc_peek(p).kind != SC_TOK_EOF && sc_peek(p).kind != SC_TOK_RPAREN) {
-                        sc_advance(p);
-                    }
-                    if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' in attribute argument")) {
-                        return false;
-                    }
-                }
-                continue;
-            }
-            if (starts && sc_peek(p).kind == SC_TOK_IDENT && sc_peek_at(p, 1).kind == SC_TOK_LPAREN) {
-                const enum ParseAttrArgs arguments = parse_attr_arguments(sc_parse_sym_slice(p->intern, sc_peek(p).sym));
-                if (arguments == PARSE_ATTR_NOTHING) {
-                    sc_diag_error(p->diag, "SC0110", sc_peek_at(p, 1).span, "this attribute takes no arguments");
-                    return false;
-                }
-                if (arguments == PARSE_ATTR_MESSAGE) {
-                    sc_advance(p);
-                    sc_advance(p); /* ( */
-                    ScSymId message;
-                    if (!sc_parse_message(p, &message, "expected a string as the message of the attribute")) return false;
-                    if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after the message of the attribute")) return false;
-                    continue;
-                }
-            }
-            const ScTokKind kind = sc_advance(p).kind;
-            if (kind == SC_TOK_LPAREN) ++depth;
-            if (kind == SC_TOK_RPAREN && depth != 0) --depth;
-            starts = kind == SC_TOK_COMMA && depth == 0;
+    struct ParseResult res = {};
+    while (true) {
+        struct ParsePools pools = sc_make_pools_view(p, p->ptoks, 0);
+        struct ParseInput in = {
+            .pos = p->pos,
+            .half_closed = p->half_closed,
+            .recursion_depth = p->diag->recursion_depth,
+            .recursion_limit = p->diag->recursion_limit,
+            .preset_exceeded = p->diag->recursion_limit_exceeded,
+        };
+        struct ParseAttrs dummy = {};
+        res = parse_attributes_into(&pools, in, out != nullptr ? out : &dummy, out != nullptr);
+        if (res.status == PARSE_GROW) {
+            sc_pools_grow(&p->pools, res.grow_pool, res.grow_need);
+            continue;
         }
-        if (!closed) {
-            return sc_expect(p, SC_TOK_RBRACKET2, "expected ']]' to close attribute");
-        }
+        break;
     }
-    return true;
+    return sc_handle_parse_status(p, &res, nullptr);
 }
 
-/* Parse optional <'a, 'b> strictly in type/declaration positions (Q2).
- * Rejects >16 lifetimes or malformed lists cleanly without silent truncation. */
 [[nodiscard]] static bool sc_parse_lifetime_params(ScParser *p, ScSymId **out_list, size_t *out_count) {
-    if (sc_peek(p).kind != SC_TOK_LT || sc_peek_at(p, 1).kind != SC_TOK_LIFETIME) {
-        return true;
-    }
-    sc_advance(p); /* < */
-    ScSymId lts[16] = {};
-    size_t count = 0;
+    const bool record = (out_list != nullptr && out_count != nullptr);
+    struct ParseResult res = {};
     while (true) {
-        if (sc_peek(p).kind != SC_TOK_LIFETIME) {
-            sc_diag_error(p->diag, "SC0110", sc_peek(p).span, "expected lifetime parameter");
-            return false;
+        struct ParsePools pools = sc_make_pools_view(p, p->ptoks, 0);
+        struct ParseInput in = {
+            .pos = p->pos,
+            .half_closed = p->half_closed,
+            .recursion_depth = p->diag->recursion_depth,
+            .recursion_limit = p->diag->recursion_limit,
+            .preset_exceeded = p->diag->recursion_limit_exceeded,
+        };
+        res = parse_lifetime_params_into(&pools, in, record);
+        if (res.status == PARSE_GROW) {
+            sc_pools_grow(&p->pools, res.grow_pool, res.grow_need);
+            continue;
         }
-        if (!parse_check_lifetime_limit(count)) {
-            sc_diag_error(p->diag, "SC0110", sc_peek(p).span, "too many lifetime parameters (limit 16)");
-            return false;
-        }
-        lts[count++] = sc_advance(p).sym;
-        if (!sc_match(p, SC_TOK_COMMA)) break;
+        break;
     }
-    if (!sc_expect(p, SC_TOK_GT, "expected '>' after lifetime parameter list")) {
-        return false;
-    }
-    if (out_list != nullptr && out_count != nullptr && count > 0) {
-        *out_list = sc_arena_alloc_array(p->arena, ScSymId, count);
-        memcpy(*out_list, lts, count * sizeof(ScSymId));
-        *out_count = count;
+    if (!sc_handle_parse_status(p, &res, nullptr)) return false;
+    if (record && res.lifetimes_used > 0) {
+        *out_list = sc_arena_alloc_array(p->arena, ScSymId, res.lifetimes_used);
+        memcpy(*out_list, p->pools.lifetimes, res.lifetimes_used * sizeof(ScSymId));
+        *out_count = res.lifetimes_used;
     }
     return true;
 }
 
-/* Parse base type specifiers (const, unsigned, struct Foo, int32_t, etc.) */
 static ScAstType *sc_parse_base_type(ScParser *p) {
-    ScSpan start = sc_peek(p).span;
-    bool is_const = false;
-    bool is_constexpr = false;
-    bool is_volatile = false;
-    bool is_restrict = false;
-    struct ParsePrimFlags pflags = {};
-    ScAstType *named = nullptr;
-
+    size_t lt_count = sc_snapshot_local_tags(p);
+    struct ParseResult res = {};
     while (true) {
-        ScToken t = sc_peek(p);
-        if (t.kind == SC_TOK_KW_AUTO) {
-            sc_advance(p);
-            ScAstType *at = sc_arena_alloc(p->arena, ScAstType);
-            at->kind = SC_AST_TY_AUTO;
-            at->span = t.span;
-            at->is_const = is_const;
-            at->is_volatile = is_volatile;
-            at->is_restrict = is_restrict;
-            at->is_constexpr = is_constexpr;
-            return at;
-        } else if (t.kind == SC_TOK_KW_TYPEOF || t.kind == SC_TOK_KW_TYPEOF_UNQUAL) {
-            bool unqual = (t.kind == SC_TOK_KW_TYPEOF_UNQUAL);
-            sc_advance(p);
-            if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after typeof")) return nullptr;
-            ScAstType *at = sc_arena_alloc(p->arena, ScAstType);
-            at->kind = SC_AST_TY_TYPEOF;
-            at->span = t.span;
-            at->is_const = is_const && !unqual;
-            at->is_volatile = is_volatile;
-            at->is_restrict = is_restrict;
-            at->typeof_t.unqual = unqual;
-            if (sc_starts_type(p)) {
-                at->typeof_t.type = sc_parse_type_with_declarator(p, nullptr);
-                if (at->typeof_t.type == nullptr) return nullptr;
-            } else {
-                at->typeof_t.expr = sc_parse_expr(p);
-                if (at->typeof_t.expr == nullptr) return nullptr;
-            }
-            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after typeof")) return nullptr;
-            return at;
-        } else if (t.kind == SC_TOK_KW_BITINT) {
-            sc_advance(p);
-            if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after _BitInt")) return nullptr;
-            if (sc_peek(p).kind != SC_TOK_INT_LIT) {
-                sc_diag_error(p->diag, "SC0129", sc_peek(p).span, "expected bit width in _BitInt(N)");
-                return nullptr;
-            }
-            ScToken width = sc_advance(p);
-            if (!parse_bitint_valid(width.int_val, pflags.saw_unsigned)) {
-                sc_diag_error(p->diag, "SC0129", width.span, "invalid bit width in _BitInt(N)");
-                return nullptr;
-            }
-            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after _BitInt(N)")) return nullptr;
-            ScAstType *at = sc_arena_alloc(p->arena, ScAstType);
-            at->kind = SC_AST_TY_BITINT;
-            at->span = sc_span_merge(start, t.span);
-            at->is_const = is_const;
-            at->is_volatile = is_volatile;
-            at->is_restrict = is_restrict;
-            at->bitint.bits = (uint32_t)width.int_val;
-            at->bitint.is_unsigned = pflags.saw_unsigned;
-            return at;
-        } else if (t.kind == SC_TOK_KW_ALIGNAS) {
-            sc_diag_error(p->diag, "SC0112", t.span, "explicit object alignment is not supported in Safe C23");
-            return nullptr;
-        } else if (t.kind == SC_TOK_KW_CONST || t.kind == SC_TOK_KW_CONSTEXPR) {
-            is_const = true;
-            is_constexpr |= t.kind == SC_TOK_KW_CONSTEXPR;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_VOLATILE) {
-            is_volatile = true;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_RESTRICT) {
-            is_restrict = true;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_UNSIGNED) {
-            pflags.saw_unsigned = true;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_SIGNED) {
-            pflags.saw_signed = true;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_SHORT) {
-            pflags.saw_short = true;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_LONG) {
-            if (pflags.long_count < 2U) pflags.long_count++;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_INT) {
-            pflags.saw_int = true;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_CHAR) {
-            pflags.saw_char = true;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_BOOL) {
-            pflags.saw_bool = true;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_VOID) {
-            pflags.saw_void = true;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_FLOAT) {
-            pflags.saw_float = true;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_DOUBLE) {
-            pflags.saw_double = true;
-            sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_STRUCT || t.kind == SC_TOK_KW_UNION || t.kind == SC_TOK_KW_ENUM) {
-            sc_advance(p);
-            if (sc_peek(p).kind != SC_TOK_IDENT) {
-                sc_diag_error(p->diag, "SC0111", sc_peek(p).span, "expected tag name");
-                return nullptr;
-            }
-            ScToken tag = sc_advance(p);
-            named = sc_arena_alloc(p->arena, ScAstType);
-            named->kind = SC_AST_TY_NAMED;
-            named->span = sc_span_merge(start, tag.span);
-            named->named.name = tag.sym;
-            named->named.is_struct_tag = (t.kind == SC_TOK_KW_STRUCT);
-            named->named.is_union_tag = (t.kind == SC_TOK_KW_UNION);
-            named->named.is_enum_tag = (t.kind == SC_TOK_KW_ENUM);
-            const ScLocalTag *local = sc_find_local_tag(p, tag.sym, nullptr);
-            if (local != nullptr) {
-                if (named->named.is_enum_tag || local->decl->record.is_union != named->named.is_union_tag) {
-                    sc_diag_error(p->diag, "SC0227", tag.span, "record tag uses a different kind in this scope");
-                    return nullptr;
-                }
-                named->named.name = local->decl->name;
-            }
-            if (t.kind == SC_TOK_KW_STRUCT) {
-                if (!sc_parse_lifetime_params(p, nullptr, nullptr)) return nullptr;
-            }
-            break;
-        } else if (t.kind == SC_TOK_IDENT && named == nullptr &&
-                   !pflags.saw_int && !pflags.saw_char && !pflags.saw_bool && !pflags.saw_void &&
-                   !pflags.saw_float && !pflags.saw_double && !pflags.saw_unsigned && !pflags.saw_signed &&
-                   !pflags.saw_short && pflags.long_count == 0U) {
-            ScPrimKind prim = SC_PRIM_VOID;
-            if (sc_is_builtin_type_name(p, t.sym, &prim)) {
-                sc_advance(p);
-                named = sc_arena_alloc(p->arena, ScAstType);
-                named->kind = SC_AST_TY_PRIM;
-                named->span = sc_span_merge(start, t.span);
-                named->prim = prim;
-                break;
-            }
-            if (sc_is_typedef_name(p, t.sym)) {
-                sc_advance(p);
-                named = sc_arena_alloc(p->arena, ScAstType);
-                named->kind = SC_AST_TY_NAMED;
-                named->span = sc_span_merge(start, t.span);
-                named->named.name = t.sym;
-                break;
-            }
-            break;
-        } else {
-            break;
+        struct ParsePools pools = sc_make_pools_view(p, p->ptoks, lt_count);
+        struct ParseInput in = {
+            .pos = p->pos,
+            .half_closed = p->half_closed,
+            .recursion_depth = p->diag->recursion_depth,
+            .recursion_limit = p->diag->recursion_limit,
+            .preset_exceeded = p->diag->recursion_limit_exceeded,
+        };
+        res = parse_base_type_into(&pools, in);
+        if (res.status == PARSE_GROW) {
+            sc_pools_grow(&p->pools, res.grow_pool, res.grow_need);
+            continue;
         }
+        break;
     }
-
-    while (true) {
-        if (sc_match(p, SC_TOK_KW_CONST)) is_const = true;
-        else if (sc_match(p, SC_TOK_KW_VOLATILE)) is_volatile = true;
-        else if (sc_match(p, SC_TOK_KW_RESTRICT)) is_restrict = true;
-        else break;
-    }
-
-    if (named != nullptr) {
-        named->is_const = is_const;
-        named->is_constexpr = is_constexpr;
-        named->is_volatile = is_volatile;
-        named->is_restrict = is_restrict;
-        return named;
-    }
-
-    struct ParsePrimResult resolved = parse_resolve_prim(pflags);
-    if (!resolved.found) {
-        sc_diag_error(p->diag, "SC0112", start, "expected type specifier");
-        return nullptr;
-    }
-
-    ScAstType *ty = sc_arena_alloc(p->arena, ScAstType);
-    ty->kind = SC_AST_TY_PRIM;
-    ty->span = start;
-    ty->is_const = is_const;
-    ty->is_constexpr = is_constexpr;
-    ty->is_volatile = is_volatile;
-    ty->is_restrict = is_restrict;
-    ty->prim = (ScPrimKind)resolved.prim;
-    return ty;
+    if (!sc_handle_parse_status(p, &res, nullptr)) return nullptr;
+    return materialize_type(p, &res);
 }
-
-/* Parse pointer stars and slice/array suffixes around an optional declarator name */
-static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_name);
 
 static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name) {
-    if (!sc_recursion_enter(p->diag, sc_peek(p).span)) return nullptr;
-    ScAstType *result = sc_parse_type_with_declarator_impl(p, out_name);
-    sc_recursion_leave(p->diag);
-    return result;
-}
-
-static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_name) {
-    ScAstType *ty = sc_parse_base_type(p);
-    if (ty == nullptr) {
-        return nullptr;
-    }
-
-    /* Prefix slice syntax: `const T[_Slice]` or `T[_Slice] _Owned` before name */
-    if (sc_peek(p).kind == SC_TOK_LBRACKET && sc_peek_at(p, 1).kind == SC_TOK_KW_SLICE) {
-        ScToken lb = sc_advance(p);
-        sc_advance(p); /* _Slice */
-        if (!sc_expect_rbracket(p, &(ScSpan){}, "expected ']' after _Slice")) {
-            return nullptr;
-        }
-        ScAstType *sl = sc_arena_alloc(p->arena, ScAstType);
-        sl->kind = SC_AST_TY_SLICE;
-        sl->span = sc_span_merge(ty->span, lb.span);
-        sl->is_const = ty->is_const;
-        sl->is_volatile = ty->is_volatile;
-        sl->slice.elem = ty;
-        while (sc_peek(p).kind == SC_TOK_KW_OWNED || sc_peek(p).kind == SC_TOK_KW_CONST ||
-               sc_peek(p).kind == SC_TOK_KW_VOLATILE) {
-            if (sc_match(p, SC_TOK_KW_OWNED)) sl->is_owned = true;
-            if (sc_match(p, SC_TOK_KW_CONST)) sl->is_const = true;
-            if (sc_match(p, SC_TOK_KW_VOLATILE)) sl->is_volatile = true;
-        }
-        ty = sl;
-    }
-
-    /* Pointer chain with C qualifiers and MemSafeC ownership and lifetime qualifiers. */
-    while (sc_match(p, SC_TOK_STAR)) {
-        ScAstType *ptr = sc_arena_alloc(p->arena, ScAstType);
-        ptr->kind = SC_AST_TY_PTR;
-        ptr->span = ty->span;
-        ptr->ptr.inner = ty;
-        /* Pointee constness stays on inner; pointer-level qualifiers parsed here */
-        while (true) {
-            if (sc_match(p, SC_TOK_KW_CONST))          ptr->is_const = true;
-            else if (sc_match(p, SC_TOK_KW_VOLATILE))  ptr->is_volatile = true;
-            else if (sc_match(p, SC_TOK_KW_RESTRICT))  ptr->is_restrict = true;
-            else if (sc_match(p, SC_TOK_KW_OWNED))     ptr->is_owned = true;
-            else if (sc_match(p, SC_TOK_KW_NULLABLE))  ptr->is_nullable = true;
-            else if (sc_match(p, SC_TOK_KW_NOESCAPE))  ptr->is_noescape = true;
-            else if (sc_match(p, SC_TOK_KW_SC_STATIC)) ptr->is_static_lt = true;
-            else if (sc_peek(p).kind == SC_TOK_LIFETIME) {
-                ptr->lifetime = sc_advance(p).sym;
-            } else {
-                break;
-            }
-        }
-        ty = ptr;
-    }
-
-    /* Function pointer declarator: `Ret (*[quals] [name])(ParamTypes...)` */
-    if (sc_peek(p).kind == SC_TOK_LPAREN && sc_peek_at(p, 1).kind == SC_TOK_STAR) {
-        sc_advance(p); /* ( */
-        sc_advance(p); /* * */
-        bool fp_const = false;
-        bool fp_volatile = false;
-        bool fp_nullable = false;
-        bool fp_noescape = false;
-        while (true) {
-            if (sc_match(p, SC_TOK_KW_CONST))         fp_const = true;
-            else if (sc_match(p, SC_TOK_KW_VOLATILE)) fp_volatile = true;
-            else if (sc_match(p, SC_TOK_KW_NULLABLE)) fp_nullable = true;
-            else if (sc_match(p, SC_TOK_KW_NOESCAPE)) fp_noescape = true;
-            else break;
-        }
-        if (out_name != nullptr) {
-            *out_name = SC_SYM_NONE;
-            if (sc_peek(p).kind == SC_TOK_IDENT) {
-                *out_name = sc_advance(p).sym;
-            }
-        }
-        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' in function pointer declarator")) {
-            return nullptr;
-        }
-        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' for function pointer parameters")) {
-            return nullptr;
-        }
-        ScAstType **params = nullptr;
-        size_t pcount = 0;
-        size_t pcap = 0;
-        if (sc_peek(p).kind == SC_TOK_KW_VOID && sc_peek_at(p, 1).kind == SC_TOK_RPAREN) {
-            sc_advance(p);
-        } else if (sc_peek(p).kind != SC_TOK_RPAREN) {
-            while (sc_peek(p).kind != SC_TOK_RPAREN && sc_peek(p).kind != SC_TOK_EOF) {
-                ScSymId dummy_name = SC_SYM_NONE;
-                ScAstType *pt = sc_parse_type_with_declarator(p, &dummy_name);
-                if (pt == nullptr) { free(params); return nullptr; }
-                if (pcount >= pcap) {
-                    void *buf = params;
-                    sc_parser_grow(&buf, &pcap, sizeof(ScAstType *), 4);
-                    params = buf;
-                }
-                params[pcount++] = pt;
-                if (!sc_match(p, SC_TOK_COMMA)) break;
-                if (!sc_refuse_trailing_comma(p, false)) { free(params); return nullptr; }
-            }
-        }
-        ScToken rp = sc_peek(p);
-        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after function pointer parameters")) {
-            free(params);
-            return nullptr;
-        }
-        ScAstType *fp = sc_arena_alloc(p->arena, ScAstType);
-        fp->kind = SC_AST_TY_FUNC_PTR;
-        fp->span = sc_span_merge(ty->span, rp.span);
-        fp->is_const = fp_const;
-        fp->is_volatile = fp_volatile;
-        fp->is_nullable = fp_nullable;
-        fp->is_noescape = fp_noescape;
-        fp->func_ptr.ret = ty;
-        fp->func_ptr.param_count = pcount;
-        if (pcount > 0) {
-            fp->func_ptr.params = sc_arena_alloc_array(p->arena, ScAstType *, pcount);
-            memcpy(fp->func_ptr.params, params, pcount * sizeof(ScAstType *));
-        }
-        free(params);
-        return fp;
-    }
-
-    if (out_name != nullptr) {
-        *out_name = SC_SYM_NONE;
-        if (sc_peek(p).kind == SC_TOK_IDENT) {
-            *out_name = sc_advance(p).sym;
-        }
-    }
-
-    /* Trailing array or slice brackets: `int a[10]` or `int s[_Slice]` */
-    ScAstType **suffix = &ty;
-    while (sc_match(p, SC_TOK_LBRACKET)) {
-        if (sc_match(p, SC_TOK_KW_SLICE)) {
-            if (!sc_expect_rbracket(p, &(ScSpan){}, "expected ']' after _Slice")) {
-                return nullptr;
-            }
-            ScAstType *sl = sc_arena_alloc(p->arena, ScAstType);
-            sl->kind = SC_AST_TY_SLICE;
-            sl->span = (*suffix)->span;
-            sl->is_const = (*suffix)->is_const;
-            sl->is_volatile = (*suffix)->is_volatile;
-            sl->slice.elem = *suffix;
-            if (sc_match(p, SC_TOK_KW_OWNED)) {
-                sl->is_owned = true;
-            }
-            *suffix = sl;
-            suffix = &sl->slice.elem;
-        } else {
-            ScAstType *arr = sc_arena_alloc(p->arena, ScAstType);
-            arr->kind = SC_AST_TY_ARRAY;
-            arr->span = (*suffix)->span;
-            arr->is_const = (*suffix)->is_const;
-            arr->array.elem = *suffix;
-            if (sc_peek(p).kind != SC_TOK_RBRACKET) {
-                arr->array.len_expr = sc_parse_expr(p);
-                if (arr->array.len_expr == nullptr) return nullptr;
-            }
-            if (!sc_expect_rbracket(p, &(ScSpan){}, "expected ']' in array declarator")) {
-                return nullptr;
-            }
-            *suffix = arr;
-            suffix = &arr->array.elem;
-        }
-    }
-
-    return ty;
-}
-
-static ScExpr *sc_parse_init_list(ScParser *p, ScAstType *cast_type, ScSpan start) {
-    if (!sc_expect(p, SC_TOK_LBRACE, "expected '{'")) {
-        return nullptr;
-    }
-    ScInitItem *items = nullptr;
-    size_t count = 0;
-    size_t cap = 0;
-    while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
-        ScInitItem item = { .field_name = SC_SYM_NONE, .span = sc_peek(p).span };
-        if (sc_match(p, SC_TOK_DOT)) {
-            if (sc_peek(p).kind != SC_TOK_IDENT) {
-                sc_diag_error(p->diag, "SC0113", sc_peek(p).span, "expected field name after '.'");
-                free(items);
-                return nullptr;
-            }
-            item.field_name = sc_advance(p).sym;
-            if (!sc_expect(p, SC_TOK_EQ, "expected '=' in designated initializer")) {
-                free(items);
-                return nullptr;
-            }
-        }
-        item.value = sc_parse_assign(p);
-        if (item.value == nullptr) {
-            free(items);
-            return nullptr;
-        }
-        if (count >= cap) {
-            void *buf = items;
-            sc_parser_grow(&buf, &cap, sizeof(ScInitItem), 8);
-            items = buf;
-        }
-        items[count++] = item;
-        if (!sc_match(p, SC_TOK_COMMA)) {
-            break;
-        }
-    }
-    ScToken rb = sc_peek(p);
-    if (!sc_expect(p, SC_TOK_RBRACE, "expected '}'")) {
-        free(items);
-        return nullptr;
-    }
-
-    ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-    e->kind = SC_EXPR_INIT_LIST;
-    e->span = sc_span_merge(start, rb.span);
-    e->init_list.type = cast_type;
-    e->init_list.count = count;
-    if (count > 0) {
-        e->init_list.items = sc_arena_alloc_array(p->arena, ScInitItem, count);
-        memcpy(e->init_list.items, items, count * sizeof(ScInitItem));
-    }
-    free(items);
-    return e;
-}
-
-static ScExpr *sc_parse_primary(ScParser *p);
-
-static ScExpr *sc_parse_generic(ScParser *p) {
-    ScToken start = sc_advance(p);
-    if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after _Generic")) return nullptr;
-    ScExpr *control = sc_parse_assign(p);
-    if (control == nullptr ||
-        !sc_expect(p, SC_TOK_COMMA, "expected ',' after the _Generic controlling expression")) return nullptr;
-    if (parse_generic_bare_init_rejected(control->kind == SC_EXPR_INIT_LIST,
-                                         control->kind == SC_EXPR_INIT_LIST && control->init_list.type != nullptr)) {
-        sc_diag_error(p->diag, "SC0114", control->span, "_Generic requires a controlling expression");
-        return nullptr;
-    }
-
-    ScGenericAssociation *items = nullptr;
-    size_t count = 0, capacity = 0;
-    do {
-        ScSpan span = sc_peek(p).span;
-        ScAstType *type = nullptr;
-        if (!sc_match(p, SC_TOK_KW_DEFAULT)) {
-            type = sc_parse_type_with_declarator(p, nullptr);
-            if (type == nullptr) goto fail;
-        }
-        if (!sc_expect(p, SC_TOK_COLON, "expected ':' in _Generic association")) goto fail;
-        ScExpr *expr = sc_parse_assign(p);
-        if (expr == nullptr) goto fail;
-        if (parse_generic_bare_init_rejected(expr->kind == SC_EXPR_INIT_LIST,
-                                             expr->kind == SC_EXPR_INIT_LIST && expr->init_list.type != nullptr)) {
-            sc_diag_error(p->diag, "SC0114", expr->span, "_Generic association requires an expression");
-            goto fail;
-        }
-        if (count == capacity) {
-            void *buf = items;
-            sc_parser_grow(&buf, &capacity, sizeof(*items), 4);
-            items = buf;
-        }
-        items[count++] = (ScGenericAssociation){ .type = type, .expr = expr, .span = span };
-    } while (sc_match(p, SC_TOK_COMMA));
-
-    ScToken end = sc_peek(p);
-    if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after _Generic associations")) goto fail;
-    ScExpr *result = sc_arena_alloc(p->arena, ScExpr);
-    result->kind = SC_EXPR_GENERIC;
-    result->span = sc_span_merge(start.span, end.span);
-    result->generic.control = control;
-    result->generic.count = count;
-    result->generic.associations = sc_arena_alloc_array(p->arena, ScGenericAssociation, count);
-    memcpy(result->generic.associations, items, count * sizeof(*items));
-    free(items);
-    return result;
-
-fail:
-    free(items);
-    return nullptr;
-}
-
-static ScExpr *sc_parse_nested_primary(ScParser *p) {
-    if (!sc_recursion_enter(p->diag, sc_peek(p).span)) return nullptr;
-    ScExpr *expr = sc_parse_primary(p);
-    sc_recursion_leave(p->diag);
-    return expr;
-}
-
-static ScExpr *sc_parse_primary(ScParser *p) {
-    ScToken t = sc_peek(p);
-    switch (t.kind) {
-        case SC_TOK_KW_GENERIC:
-            return sc_parse_generic(p);
-        case SC_TOK_INT_LIT: {
-            sc_advance(p);
-            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-            e->kind = SC_EXPR_INT;
-            e->span = t.span;
-            e->int_lit.val = t.int_val;
-            e->int_lit.is_unsigned = t.int_is_unsigned;
-            e->int_lit.long_count = t.int_long_count;
-            e->int_lit.is_decimal = t.int_is_decimal;
-            return e;
-        }
-        case SC_TOK_FLOAT_LIT: {
-            sc_advance(p);
-            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-            e->kind = SC_EXPR_FLOAT;
-            e->span = t.span;
-            e->float_val = t.float_val;
-            e->float_is_f32 = t.float_is_f32;
-            return e;
-        }
-        case SC_TOK_KW_TRUE:
-        case SC_TOK_KW_FALSE: {
-            sc_advance(p);
-            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-            e->kind = SC_EXPR_BOOL;
-            e->span = t.span;
-            e->bool_val = (t.kind == SC_TOK_KW_TRUE);
-            return e;
-        }
-        case SC_TOK_CHAR_LIT: {
-            sc_advance(p);
-            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-            e->kind = SC_EXPR_CHAR;
-            e->span = t.span;
-            e->char_val = t.int_val;
-            return e;
-        }
-        case SC_TOK_STR_LIT: {
-            sc_advance(p);
-            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-            e->kind = SC_EXPR_STR;
-            e->span = t.span;
-            e->str_sym = t.sym;
-            e->str_inexact = t.str_inexact;
-            return e;
-        }
-        case SC_TOK_KW_NULLPTR: {
-            sc_advance(p);
-            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-            e->kind = SC_EXPR_NULLPTR;
-            e->span = t.span;
-            return e;
-        }
-        case SC_TOK_IDENT: {
-            if (strcmp(sc_intern_str(p->intern, t.sym), "arena_alloc") == 0 &&
-                sc_peek_at(p, 1).kind == SC_TOK_LPAREN) {
-                sc_advance(p); /* arena_alloc */
-                sc_advance(p); /* ( */
-                if (sc_peek(p).kind != SC_TOK_IDENT) {
-                    sc_diag_error(p->diag, "SC0122", sc_peek(p).span,
-                                  "expected arena name as first argument to arena_alloc(A, T)");
-                    return nullptr;
-                }
-                ScSymId aname = sc_advance(p).sym;
-                if (!sc_expect(p, SC_TOK_COMMA, "expected ',' in arena_alloc(A, T)")) return nullptr;
-                ScAstType *aty = sc_parse_type_with_declarator(p, nullptr);
-                if (aty == nullptr) return nullptr;
-                ScToken rp = sc_peek(p);
-                if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after arena_alloc")) return nullptr;
-                ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-                e->kind = SC_EXPR_ARENA_ALLOC;
-                e->span = sc_span_merge(t.span, rp.span);
-                e->arena_alloc.arena_name = aname;
-                e->arena_alloc.alloc_type = aty;
-                return e;
-            }
-            sc_advance(p);
-            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-            e->kind = SC_EXPR_IDENT;
-            e->span = t.span;
-            e->ident = t.sym;
-            return e;
-        }
-        case SC_TOK_KW_TAKE: {
-            sc_advance(p);
-            if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after _Take")) return nullptr;
-            ScExpr *place = sc_parse_expr(p);
-            if (place == nullptr) return nullptr;
-            ScToken rp = sc_peek(p);
-            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after _Take operand")) return nullptr;
-            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-            e->kind = SC_EXPR_TAKE;
-            e->span = sc_span_merge(t.span, rp.span);
-            e->take.place = place;
-            return e;
-        }
-        case SC_TOK_KW_BIT_CAST: {
-            sc_advance(p);
-            if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after sc_bit_cast")) return nullptr;
-            ScAstType *target = sc_parse_type_with_declarator(p, nullptr);
-            if (target == nullptr) return nullptr;
-            if (!sc_expect(p, SC_TOK_COMMA, "expected ',' in sc_bit_cast(To, expr)")) return nullptr;
-            ScExpr *val = sc_parse_assign(p);
-            if (val == nullptr) return nullptr;
-            ScToken rp = sc_peek(p);
-            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after sc_bit_cast")) return nullptr;
-            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-            e->kind = SC_EXPR_BIT_CAST;
-            e->span = sc_span_merge(t.span, rp.span);
-            e->cast.target_type = target;
-            e->cast.expr = val;
-            return e;
-        }
-        case SC_TOK_LBRACE:
-            return sc_parse_init_list(p, nullptr, t.span);
-        case SC_TOK_LPAREN: {
-            sc_advance(p);
-            if (sc_starts_type(p)) {
-                ScAstType *ty = sc_parse_type_with_declarator(p, nullptr);
-                if (ty == nullptr) return nullptr;
-                if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after type")) return nullptr;
-                if (sc_peek(p).kind == SC_TOK_LBRACE) {
-                    return sc_parse_init_list(p, ty, t.span);
-                }
-                ScExpr *operand = sc_parse_nested_primary(p);
-                if (operand == nullptr) return nullptr;
-                ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-                e->kind = SC_EXPR_CAST;
-                e->span = sc_span_merge(t.span, operand->span);
-                e->cast.target_type = ty;
-                e->cast.expr = operand;
-                return e;
-            }
-            ScExpr *inner = sc_parse_expr(p);
-            if (inner == nullptr) return nullptr;
-            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')'")) return nullptr;
-            return inner;
-        }
-        default:
-            sc_diag_error(p->diag, "SC0114", t.span, "expected expression");
-            return nullptr;
-    }
-}
-
-/* A bound left out of a sub-slice, placed at the token that follows it. */
-static ScExpr *sc_omitted_bound(ScParser *p, ScExprKind kind) {
-    ScExpr *bound = sc_arena_alloc(p->arena, ScExpr);
-    bound->kind = kind;
-    bound->span = sc_peek(p).span;
-    if (kind == SC_EXPR_INT) bound->int_lit.is_decimal = true;
-    return bound;
-}
-
-/* The calls, subscripts, members and ++/-- that follow a primary expression
- * or a compound literal. */
-static ScExpr *sc_parse_suffixes(ScParser *p, ScExpr *expr) {
-    if (expr == nullptr) return nullptr;
-
+    if (!sc_preflight_recursion(p)) return nullptr;
+    size_t lt_count = sc_snapshot_local_tags(p);
+    struct ParseResult res = {};
     while (true) {
-        ScToken t = sc_peek(p);
-        if (sc_match(p, SC_TOK_LPAREN)) {
-            ScExpr **args = nullptr;
-            size_t count = 0;
-            size_t cap = 0;
-            while (sc_peek(p).kind != SC_TOK_RPAREN && sc_peek(p).kind != SC_TOK_EOF) {
-                ScExpr *arg = sc_parse_assign(p);
-                if (arg == nullptr) { free(args); return nullptr; }
-                if (count >= cap) {
-                    void *buf = args;
-                    sc_parser_grow(&buf, &cap, sizeof(ScExpr *), 4);
-                    args = buf;
-                }
-                args[count++] = arg;
-                if (!sc_match(p, SC_TOK_COMMA)) break;
-                if (!sc_refuse_trailing_comma(p, true)) { free(args); return nullptr; }
-            }
-            ScToken rp = sc_peek(p);
-            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' in call")) { free(args); return nullptr; }
-            ScExpr *call = sc_arena_alloc(p->arena, ScExpr);
-            call->kind = SC_EXPR_CALL;
-            call->span = sc_span_merge(expr->span, rp.span);
-            call->call.callee = expr;
-            call->call.arg_count = count;
-            if (count > 0) {
-                call->call.args = sc_arena_alloc_array(p->arena, ScExpr *, count);
-                memcpy(call->call.args, args, count * sizeof(ScExpr *));
-            }
-            free(args);
-            expr = call;
-        } else if (sc_match(p, SC_TOK_LBRACKET)) {
-            /* `[..hi]` starts at 0 and `[lo..]` ends at the base's length. */
-            ScExpr *first = sc_peek(p).kind == SC_TOK_DOTDOT ? sc_omitted_bound(p, SC_EXPR_INT) : sc_parse_expr(p);
-            if (first == nullptr) return nullptr;
-            if (sc_match(p, SC_TOK_DOTDOT)) {
-                ScTokKind after = sc_peek(p).kind;
-                bool open = after == SC_TOK_RBRACKET || after == SC_TOK_RBRACKET2;
-                ScExpr *hi = open ? sc_omitted_bound(p, SC_EXPR_SIZEOF_EXPR) : sc_parse_expr(p);
-                if (hi == nullptr) return nullptr;
-                ScSpan rb;
-                if (!sc_expect_rbracket(p, &rb, "expected ']' after sub-slice")) return nullptr;
-                ScExpr *sub = sc_arena_alloc(p->arena, ScExpr);
-                sub->kind = SC_EXPR_SUBSLICE;
-                sub->span = sc_span_merge(expr->span, rb);
-                sub->subslice.base = expr;
-                sub->subslice.lo = first;
-                sub->subslice.hi = hi;
-                expr = sub;
-            } else {
-                ScSpan rb;
-                if (!sc_expect_rbracket(p, &rb, "expected ']' after index")) return nullptr;
-                ScExpr *idx = sc_arena_alloc(p->arena, ScExpr);
-                idx->kind = SC_EXPR_INDEX;
-                idx->span = sc_span_merge(expr->span, rb);
-                idx->index.base = expr;
-                idx->index.index = first;
-                expr = idx;
-            }
-        } else if (t.kind == SC_TOK_DOT || t.kind == SC_TOK_ARROW) {
-            sc_advance(p);
-            if (sc_peek(p).kind != SC_TOK_IDENT) {
-                sc_diag_error(p->diag, "SC0115", sc_peek(p).span, "expected field name");
-                return nullptr;
-            }
-            ScToken fld = sc_advance(p);
-            ScExpr *mem = sc_arena_alloc(p->arena, ScExpr);
-            mem->kind = SC_EXPR_MEMBER;
-            mem->span = sc_span_merge(expr->span, fld.span);
-            mem->member.base = expr;
-            mem->member.field = fld.sym;
-            mem->member.is_arrow = (t.kind == SC_TOK_ARROW);
-            expr = mem;
-        } else if (t.kind == SC_TOK_PLUSPLUS || t.kind == SC_TOK_MINUSMINUS) {
-            sc_advance(p);
-            ScExpr *un = sc_arena_alloc(p->arena, ScExpr);
-            un->kind = SC_EXPR_UNARY;
-            un->span = sc_span_merge(expr->span, t.span);
-            un->unary.op = t.kind;
-            un->unary.is_postfix = true;
-            un->unary.operand = expr;
-            expr = un;
-        } else {
-            break;
+        struct ParsePools pools = sc_make_pools_view(p, p->ptoks, lt_count);
+        struct ParseInput in = {
+            .pos = p->pos,
+            .half_closed = p->half_closed,
+            .recursion_depth = p->diag->recursion_depth,
+            .recursion_limit = p->diag->recursion_limit,
+            .preset_exceeded = p->diag->recursion_limit_exceeded,
+            .want_name = (out_name != nullptr),
+        };
+        res = parse_type_with_declarator_into(&pools, in);
+        if (res.status == PARSE_GROW) {
+            sc_pools_grow(&p->pools, res.grow_pool, res.grow_need);
+            continue;
         }
+        break;
     }
-    return expr;
+    if (!sc_handle_parse_status(p, &res, nullptr)) return nullptr;
+    if (out_name != nullptr) *out_name = res.decl_name;
+    return materialize_type(p, &res);
 }
-
-static ScExpr *sc_parse_unary(ScParser *p);
-
-static ScExpr *sc_parse_nested_unary(ScParser *p) {
-    if (!sc_recursion_enter(p->diag, sc_peek(p).span)) return nullptr;
-    ScExpr *expr = sc_parse_unary(p);
-    sc_recursion_leave(p->diag);
-    return expr;
-}
-
-static ScExpr *sc_parse_unary(ScParser *p) {
-    ScToken t = sc_peek(p);
-    if (t.kind == SC_TOK_KW_SIZEOF || t.kind == SC_TOK_KW_ALIGNOF) {
-        bool alignment = t.kind == SC_TOK_KW_ALIGNOF;
-        sc_advance(p);
-        if (sc_peek(p).kind == SC_TOK_LPAREN && sc_peek_at(p, 1).kind != SC_TOK_EOF) {
-            size_t saved = p->pos;
-            sc_advance(p);
-            if (sc_starts_type(p)) {
-                ScAstType *ty = sc_parse_type_with_declarator(p, nullptr);
-                ScToken rp = sc_peek(p);
-                if (ty != nullptr && sc_expect(p, SC_TOK_RPAREN, alignment
-                        ? "expected ')' after alignof type" : "expected ')' after sizeof type")) {
-                    if (!alignment && sc_peek(p).kind == SC_TOK_LBRACE) {
-                        /* sizeof applied to a compound literal, not to its type name. */
-                        ScExpr *literal = sc_parse_suffixes(p, sc_parse_init_list(p, ty, rp.span));
-                        if (literal == nullptr) return nullptr;
-                        ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-                        e->kind = SC_EXPR_SIZEOF_EXPR;
-                        e->span = sc_span_merge(t.span, literal->span);
-                        e->sizeof_expr.expr = literal;
-                        return e;
-                    }
-                    ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-                    e->kind = SC_EXPR_TYPE_QUERY;
-                    e->span = sc_span_merge(t.span, rp.span);
-                    e->type_query.target_type = ty;
-                    e->type_query.alignment = alignment;
-                    return e;
-                }
-                return nullptr;
-            }
-            p->pos = saved;
-        }
-        if (alignment) {
-            sc_diag_error(p->diag, "SC0110", sc_peek(p).span, "alignof requires a parenthesized type name");
-            return nullptr;
-        }
-        ScExpr *sub = sc_parse_nested_unary(p);
-        if (sub == nullptr) return nullptr;
-        ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-        e->kind = SC_EXPR_SIZEOF_EXPR;
-        e->span = sc_span_merge(t.span, sub->span);
-        e->sizeof_expr.expr = sub;
-        return e;
-    }
-
-    if (parse_is_unary_prefix_tok((enum ParseTokKind)t.kind)) {
-        sc_advance(p);
-        ScExpr *operand = sc_parse_nested_unary(p);
-        if (operand == nullptr) return nullptr;
-        ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-        e->kind = SC_EXPR_UNARY;
-        e->span = sc_span_merge(t.span, operand->span);
-        e->unary.op = t.kind;
-        e->unary.is_postfix = false;
-        e->unary.operand = operand;
-        return e;
-    }
-
-    /* Cast expression `(Type) unary` */
-    if (t.kind == SC_TOK_LPAREN) {
-        size_t saved = p->pos;
-        sc_advance(p);
-        if (sc_starts_type(p)) {
-            ScAstType *ty = sc_parse_type_with_declarator(p, nullptr);
-            if (ty == nullptr) return nullptr;
-            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after cast type")) return nullptr;
-            if (sc_peek(p).kind == SC_TOK_LBRACE) {
-                return sc_parse_suffixes(p, sc_parse_init_list(p, ty, t.span));
-            }
-            ScExpr *operand = sc_parse_nested_unary(p);
-            if (operand == nullptr) return nullptr;
-            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-            e->kind = SC_EXPR_CAST;
-            e->span = sc_span_merge(t.span, operand->span);
-            e->cast.target_type = ty;
-            e->cast.expr = operand;
-            return e;
-        }
-        p->pos = saved;
-    }
-
-    return sc_parse_suffixes(p, sc_parse_primary(p));
-}
-
-static ScExpr *sc_parse_binary(ScParser *p, int min_prec) {
-    ScExpr *lhs = sc_parse_unary(p);
-    if (lhs == nullptr) return nullptr;
-
-    while (true) {
-        ScToken op = sc_peek(p);
-        int prec = (int)parse_binop_prec((enum ParseTokKind)op.kind);
-        if (prec < min_prec || prec == 0) {
-            break;
-        }
-        sc_advance(p);
-        ScExpr *rhs = sc_parse_binary(p, prec + 1);
-        if (rhs == nullptr) return nullptr;
-        ScExpr *bin = sc_arena_alloc(p->arena, ScExpr);
-        bin->kind = SC_EXPR_BINARY;
-        bin->span = sc_span_merge(lhs->span, rhs->span);
-        bin->binary.op = op.kind;
-        bin->binary.lhs = lhs;
-        bin->binary.rhs = rhs;
-        lhs = bin;
-    }
-    return lhs;
-}
-
-static ScExpr *sc_parse_assign_impl(ScParser *p);
 
 static ScExpr *sc_parse_assign(ScParser *p) {
-    if (!sc_recursion_enter(p->diag, sc_peek(p).span)) return nullptr;
-    ScExpr *result = sc_parse_assign_impl(p);
-    sc_recursion_leave(p->diag);
-    return result;
-}
-
-static ScExpr *sc_parse_assign_impl(ScParser *p) {
-    ScExpr *lhs = sc_parse_binary(p, 1);
-    if (lhs == nullptr) return nullptr;
-    if (sc_match(p, SC_TOK_QUESTION)) {
-        ScExpr *then_e = sc_parse_expr(p);
-        if (then_e == nullptr) return nullptr;
-        if (!sc_expect(p, SC_TOK_COLON, "expected ':' in ternary expression")) return nullptr;
-        ScExpr *else_e = sc_parse_assign(p);
-        if (else_e == nullptr) return nullptr;
-        ScExpr *ter = sc_arena_alloc(p->arena, ScExpr);
-        ter->kind = SC_EXPR_TERNARY;
-        ter->span = sc_span_merge(lhs->span, else_e->span);
-        ter->ternary.cond = lhs;
-        ter->ternary.then_expr = then_e;
-        ter->ternary.else_expr = else_e;
-        return ter;
+    if (!sc_preflight_recursion(p)) return nullptr;
+    size_t lt_count = sc_snapshot_local_tags(p);
+    struct ParseResult res = {};
+    while (true) {
+        struct ParsePools pools = sc_make_pools_view(p, p->ptoks, lt_count);
+        struct ParseInput in = {
+            .pos = p->pos,
+            .half_closed = p->half_closed,
+            .recursion_depth = p->diag->recursion_depth,
+            .recursion_limit = p->diag->recursion_limit,
+            .preset_exceeded = p->diag->recursion_limit_exceeded,
+        };
+        res = parse_assign_into(&pools, in);
+        if (res.status == PARSE_GROW) {
+            sc_pools_grow(&p->pools, res.grow_pool, res.grow_need);
+            continue;
+        }
+        break;
     }
-    if (parse_is_assign_tok((enum ParseTokKind)sc_peek(p).kind)) {
-        ScToken op = sc_advance(p);
-        ScExpr *rhs = sc_parse_assign(p);
-        if (rhs == nullptr) return nullptr;
-        ScExpr *bin = sc_arena_alloc(p->arena, ScExpr);
-        bin->kind = SC_EXPR_BINARY;
-        bin->span = sc_span_merge(lhs->span, rhs->span);
-        bin->binary.op = op.kind;
-        bin->binary.lhs = lhs;
-        bin->binary.rhs = rhs;
-        return bin;
-    }
-    return lhs;
+    if (!sc_handle_parse_status(p, &res, nullptr)) return nullptr;
+    return materialize_expr(p, &res);
 }
 
 static ScExpr *sc_parse_expr(ScParser *p) {
     return sc_parse_assign(p);
 }
+
+/* ---- Statements, Blocks, Switches, Local-Tag hoisting & Top-Level Decls (Stage 15c) ---- */
 
 static ScStmt *sc_parse_var_decl(ScParser *p, bool require_semi) {
     ScSpan start = sc_peek(p).span;
@@ -1581,11 +1550,7 @@ static ScStmt *sc_parse_stmt(ScParser *p) {
 static ScStmt *sc_parse_stmt_impl(ScParser *p) {
     ScAttrInfo sattrs = {};
     if (!sc_parse_attributes(p, &sattrs)) return nullptr;
-    if (sattrs.is_packed) {
-        sc_diag_error(p->diag, "SC0245", sc_peek(p).span, "[[sc::packed]] belongs on a record definition");
-        return nullptr;
-    }
-    if (!sc_reject_misplaced_attrs(p, &sattrs, false, false, false, false)) return nullptr;
+    if (!sc_validate_attrs(p, &sattrs, sc_peek(p).span, false, false, false, false, false)) return nullptr;
     ScToken t = sc_peek(p);
 
     if (t.kind == SC_TOK_LBRACE) {
@@ -1954,12 +1919,10 @@ static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, co
     while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
         ScAttrInfo fattr = {};
         if (!sc_parse_attributes(p, &fattr)) { free(fields); return nullptr; }
-        if (fattr.is_packed) {
-            sc_diag_error(p->diag, "SC0245", sc_peek(p).span, "[[sc::packed]] belongs on a record definition");
+        if (!sc_validate_attrs(p, &fattr, sc_peek(p).span, false, false, false, false, false)) {
             free(fields);
             return nullptr;
         }
-        if (!sc_reject_misplaced_attrs(p, &fattr, false, false, false, false)) { free(fields); return nullptr; }
         /* Anonymous tagged union block inside a struct: `union { [[sc::when(A)]] int a; ... };` */
         if (!is_union && sc_peek(p).kind == SC_TOK_KW_UNION && sc_peek_at(p, 1).kind == SC_TOK_LBRACE) {
             sc_advance(p); /* union */
@@ -2005,7 +1968,7 @@ static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, co
             free(fields);
             return nullptr;
         }
-        ScToken semi = sc_peek(p);
+        ScToken fsemi = sc_peek(p);
         if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after struct field")) { free(fields); return nullptr; }
         if (count >= cap) {
             void *buf = fields;
@@ -2015,7 +1978,7 @@ static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, co
         fields[count++] = (ScFieldDecl){
             .name = fname,
             .type = fty,
-            .span = sc_span_merge(fstart, semi.span),
+            .span = sc_span_merge(fstart, fsemi.span),
             .counted_by = fattr.counted_by,
             .sized_by = fattr.sized_by,
             .bit_width = bw,
@@ -2157,8 +2120,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
     ScSpan start = sc_peek(p).span;
     if (attrs.is_packed && sc_peek(p).kind != SC_TOK_KW_STRUCT &&
         sc_peek(p).kind != SC_TOK_KW_UNION && sc_peek(p).kind != SC_TOK_KW_TYPEDEF) {
-        sc_diag_error(p->diag, "SC0245", start, "[[sc::packed]] belongs on a record definition");
-        return nullptr;
+        if (!sc_validate_attrs(p, &attrs, start, false, true, true, true, true)) return nullptr;
     }
 
     /* Top-level static_assert(...) */
@@ -2201,12 +2163,10 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
                 while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
                     ScAttrInfo fattr = {};
                     if (!sc_parse_attributes(p, &fattr)) { free(fields); return nullptr; }
-                    if (fattr.is_packed) {
-                        sc_diag_error(p->diag, "SC0245", sc_peek(p).span, "[[sc::packed]] belongs on a record definition");
+                    if (!sc_validate_attrs(p, &fattr, sc_peek(p).span, false, false, false, false, false)) {
                         free(fields);
                         return nullptr;
                     }
-                    if (!sc_reject_misplaced_attrs(p, &fattr, false, false, false, false)) { free(fields); return nullptr; }
                     ScSpan fstart = sc_peek(p).span;
                     ScSymId fname = SC_SYM_NONE;
                     ScAstType *fty = sc_parse_type_with_declarator(p, &fname);
@@ -2252,11 +2212,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
                 return d;
             }
         }
-        if (attrs.is_packed) {
-            sc_diag_error(p->diag, "SC0245", start, "[[sc::packed]] belongs on a record definition");
-            return nullptr;
-        }
-        if (!sc_reject_misplaced_attrs(p, &attrs, false, false, false, false)) return nullptr;
+        if (!sc_validate_attrs(p, &attrs, start, false, false, false, false, false)) return nullptr;
         ScSymId alias = SC_SYM_NONE;
         ScAstType *ty = sc_parse_type_with_declarator(p, &alias);
         if (ty == nullptr) return nullptr;
@@ -2285,8 +2241,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
     }
 
     if (attrs.is_packed) {
-        sc_diag_error(p->diag, "SC0245", start, "[[sc::packed]] belongs on a record definition");
-        return nullptr;
+        if (!sc_validate_attrs(p, &attrs, start, false, true, true, true, true)) return nullptr;
     }
     bool is_extern = false;
     bool is_static = false;
@@ -2374,13 +2329,13 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
 
         if (attrs.is_filc_extern) {
             if (body != nullptr) {
-                sc_diag_error(p->diag, "SC0110", attrs.filc_extern_span,
+                sc_diag_error(p->diag, "SC0110", sc_span_from_parse(attrs.filc_extern_span),
                               "[[sc::filc_extern]] is only valid on a bodyless function declaration");
                 free(params);
                 return nullptr;
             }
             if (is_static) {
-                sc_diag_error(p->diag, "SC0110", attrs.filc_extern_span,
+                sc_diag_error(p->diag, "SC0110", sc_span_from_parse(attrs.filc_extern_span),
                               "[[sc::filc_extern]] function declaration cannot be static");
                 free(params);
                 return nullptr;
@@ -2492,7 +2447,9 @@ bool sc_parse(ScArena *arena,
         .toks = tokens->data,
         .len = tokens->len,
         .pos = 0,
+        .ptoks = sc_build_parse_toks(intern, tokens->data, tokens->len),
     };
+    sc_pools_init(&p.pools);
 
     ScDecl **decls = nullptr;
     size_t count = 0;
@@ -2540,5 +2497,7 @@ bool sc_parse(ScArena *arena,
 
     free(decls);
     free(p.typedefs);
+    free(p.ptoks);
+    sc_pools_destroy(&p.pools);
     return ok && !sc_diag_has_errors(diag);
 }

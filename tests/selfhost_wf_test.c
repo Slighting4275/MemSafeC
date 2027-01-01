@@ -245,19 +245,23 @@ static const Module MODULES[] = {
       "}\n" },
     { "src/front/parse.sc", "parse_sc.c", "parse_sc.h",
       test_parse,
-      { "enum ParseTokKind : uint16_t {", "enum ParsePrimKind : uint8_t {",
-        "enum ParseAttrArgs : uint8_t {", "enum ParseScAttrKind : uint8_t {",
-        "enum ParseMisplacedAttr : uint8_t {", "enum ParseTrailingCommaKind : uint8_t {",
-        "struct ParseRBracketSplit {", "struct ParseGrowPlan {",
-        "struct ParsePrimResult {", "struct ParseEnumVal {", "struct ParseFormatResult {" },
-      { "PARSE_U32_MAX", "PARSE_I64_MIN_MAG", "parse_bytes_eq", "parse_u64_digits", "sync.h" },
-      "bool use_parse(sc_slice_c_uint8_t name, sc_slice_uint8_t buf, sc_slice_c_uint32_t locks) {\n"
+      { "enum ParseTokKind : uint16_t {", "enum ParseStatus : uint8_t {",
+        "enum ParsePoolId : uint8_t {", "enum ParseErrKind : uint8_t {",
+        "struct ParseTok {", "struct ParseTypeNode {",
+        "struct ParseExprNode {", "struct ParsePools {",
+        "struct ParseResult {", "} sc_slice_c_struct_ParseTok;", "} sc_slice_struct_ParseExprNode;" },
+      { "ParseCtx", "PARSE_U32_MAX", "parse_bytes_eq", "ctx_parse_assign", "sync.h" },
+      "bool use_parse(sc_slice_c_uint8_t name, sc_slice_uint8_t buf, sc_slice_c_uint32_t locks, struct ParsePools *pools) {\n"
       "    const struct ParseGrowPlan g = parse_plan_grow(0, 8, 4);\n"
       "    const struct ParseEnumVal e = parse_enum_literal_val(1, false);\n"
       "    const struct ParseFormatResult f = parse_format_local_tag(1, 0, buf);\n"
+      "    const struct ParseInput in = { .recursion_limit = 16 };\n"
+      "    const struct ParseResult r = parse_assign_into(pools, in);\n"
       "    return parse_stream_valid(true, 1, PARSE_TOK_EOF) && g.ok && e.ok && f.ok &&\n"
+      "           r.status != PARSE_RECURSION_LIMIT &&\n"
       "           parse_binop_prec(PARSE_TOK_STAR) == 10 && parse_is_assign_tok(PARSE_TOK_EQ) &&\n"
       "           parse_sc_attr_kind(name) != PARSE_SC_ATTR_UNKNOWN &&\n"
+      "           parse_special_ident_kind(name) != PARSE_IDENT_SC &&\n"
       "           parse_lock_list_contains(locks, 0, 0);\n"
       "}\n" },
 };
@@ -1599,7 +1603,10 @@ static void test_parse(const Setup *s) {
     REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
 
     static const char *const backends[] = { "--backend=filcc", "--backend=native" };
-    static const char *const PAST[] = { "tag_empty", "tag_short", "locks_oob", "tail_oob", "typedef_oob" };
+    static const char *const PAST[] = {
+        "tag_empty", "tag_short", "locks_oob", "tail_oob", "typedef_oob",
+        "type_pool_oob", "expr_pool_oob", "starts_type_oob",
+    };
     for (size_t i = 0; i < 2; ++i) {
         require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
                                                PARSE_HARNESS, nullptr });

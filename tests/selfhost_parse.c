@@ -8,12 +8,17 @@
 #include "parse_sc.h"
 #include "test_process.h"
 
+#include <glob.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Test hooks defined in src/front/parse_host.c (linked into selfhost_wf_test). */
+extern void sc_parse_set_test_pool_init_cap(size_t mode);
+extern uint32_t sc_parse_take_test_grow_mask(void);
 
 #define sc_parse stage0_parse
 #include "front/parse.c"
@@ -50,11 +55,13 @@ static void parse_outcome_free(ParseOutcome *o) {
 
 typedef struct ParseRunConfig {
     const char *src;
+    const char *file_path;        /* Optional disk file path (for 16/16 .sc corpus tests). */
     const ScTokenVec *raw_tokens; /* Optional prebuilt token stream (for malformed stream tests). */
     bool null_tokens;
     uint32_t recursion_limit;
     bool preset_exceeded;
     bool force_stack_floor;
+    size_t pool_cap_mode;         /* 0 = default, 1 = forced cap 0, 2 = forced cap 1. */
 } ParseRunConfig;
 
 static void run_parse(ParseRunFn fn, const ParseRunConfig *cfg, ParseOutcome *o) {
@@ -77,6 +84,12 @@ static void run_parse(ParseRunFn fn, const ParseRunConfig *cfg, ParseOutcome *o)
             sc_tokvec_push(&o->tokens, cfg->raw_tokens->data[i]);
         }
         input = &o->tokens;
+    } else if (cfg->file_path != nullptr) {
+        ScFileId fid = sc_srcmgr_load_file(&o->srcmgr, cfg->file_path);
+        REQUIRE(fid != SC_FILE_NONE);
+        bool pp_ok = sc_preprocess_file(&o->arena, &o->srcmgr, &o->intern, &diag, fid, nullptr, &o->tokens);
+        REQUIRE(pp_ok);
+        input = &o->tokens;
     } else {
         ScFileId fid = sc_srcmgr_add_buffer(&o->srcmgr, "<parse-qual>", cfg->src, strlen(cfg->src));
         REQUIRE(fid != SC_FILE_NONE);
@@ -91,8 +104,11 @@ static void run_parse(ParseRunFn fn, const ParseRunConfig *cfg, ParseOutcome *o)
     if (cfg->force_stack_floor) diag.recursion_stack_floor = (uintptr_t)__builtin_frame_address(0) + 64;
 #endif
 
+    sc_parse_set_test_pool_init_cap(cfg->pool_cap_mode);
     o->tu = (ScTranslationUnit){ .decls = (ScDecl **)0x1, .decl_count = 777 };
     o->ok = fn(&o->arena, &o->intern, &diag, input, &o->tu);
+    sc_parse_set_test_pool_init_cap(0);
+
     REQUIRE(fclose(fp) == 0);
     o->error_count = diag.error_count;
     o->warning_count = diag.warning_count;
@@ -113,6 +129,25 @@ static bool same_sym(const ScInterner *ia, ScSymId a, const ScInterner *ib, ScSy
     size_t lb = sc_intern_len(ib, b);
     if (la != lb) return false;
     return memcmp(sc_intern_str(ia, a), sc_intern_str(ib, b), la) == 0;
+}
+
+static bool same_token(const ScInterner *ia, const ScToken *a, const ScInterner *ib, const ScToken *b) {
+    if (a->kind != b->kind || !same_span(a->span, b->span)) return false;
+    if (!same_sym(ia, a->sym, ib, b->sym)) return false;
+    if (a->spelling_offset_hi != b->spelling_offset_hi ||
+        a->spelling_len_hi != b->spelling_len_hi ||
+        a->float_is_f32 != b->float_is_f32 ||
+        a->int_is_unsigned != b->int_is_unsigned ||
+        a->int_long_count != b->int_long_count ||
+        a->int_is_decimal != b->int_is_decimal ||
+        a->str_inexact != b->str_inexact ||
+        a->at_bol != b->at_bol ||
+        a->has_leading_space != b->has_leading_space) return false;
+    if (a->kind == SC_TOK_FLOAT_LIT) {
+        if (isnan(a->float_val) != isnan(b->float_val)) return false;
+        return isnan(a->float_val) || a->float_val == b->float_val;
+    }
+    return a->int_val == b->int_val;
 }
 
 static bool same_expr(const ScInterner *ia, const ScExpr *a, const ScInterner *ib, const ScExpr *b);
@@ -324,6 +359,9 @@ static bool same_decl(const ScInterner *ia, const ScDecl *a, const ScInterner *i
     if (a->kind != b->kind || !same_span(a->span, b->span)) return false;
     if (!same_sym(ia, a->name, ib, b->name)) return false;
     if (a->tag_token_count != b->tag_token_count || a->tag_input != b->tag_input) return false;
+    for (size_t i = 0; i < a->tag_token_count; ++i) {
+        if (!same_token(ia, &a->tag_tokens[i], ib, &b->tag_tokens[i])) return false;
+    }
     switch (a->kind) {
         case SC_DECL_FUNC:
             if (!same_ast_type(ia, a->func.ret_type, ib, b->func.ret_type)) return false;
@@ -489,7 +527,7 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
             { "int f(void) { return _Generic({}, int: 1, default: 2); }\n", false, "SC0114" },
             { "int f(int x) { return _Generic(x, int: {}, default: 2); }\n", false, "SC0114" },
             /* Joined ]] across nested subscripts, digraphs, line splices, open sub-slices */
-            { "int f(void) { return a[b[0]] + a[b[c[0]]] + a[b[0]..c[1]].len + a[b[0]..].len + a[..b[0]].len; }\n", true, nullptr },
+            { "int f(void) { return a[b[0]] + a[b[c[0]]] + a[b[0]..c[1]].len + a[b[0]..].len + a[..b[0]].len + a[..].len; }\n", true, nullptr },
             { "int f(void) { return a[b[0]:> + a[b[0:>] + a[b[0:>:> + a[b[0]\\\n]; }\n", true, nullptr },
             { "int f(void) { return a[0]]; }\n", false, "SC0110" },
             { "int f(void) { return a[b[0]]]; }\n", false, "SC0110" },
@@ -526,7 +564,7 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
             { "alignas(8) int bad_align;\n", false, "SC0112" },
             /* static_assert & standard attributes + __name__ forms */
             { "static_assert(1, u8\"a\" L\"b\" u\"c\" U\"d\");\n"
-              "[[deprecated(u8\"old\"), __nodiscard__(\"use\" \" it\"), maybe_unused, __maybe_unused__, noreturn, _Noreturn, __noreturn__, unsequenced, reproducible]] void f(void);\n", true, nullptr },
+              "[[deprecated(u8\"old\" L\"er\"), __nodiscard__(\"use\" u\" it\" U\"!\"), maybe_unused, __maybe_unused__, noreturn, _Noreturn, __noreturn__, unsequenced, reproducible]] void f(void);\n", true, nullptr },
             { "static_assert(1, u8 \"spaced\");\n", false, "SC0110" },
             { "[[__noreturn__(1)]] void f(void);\n", false, "SC0110" },
             { "[[deprecated()]] void f(void);\n", false, "SC0110" },
@@ -535,6 +573,8 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
               "int32_t f(const int32_t[_Slice] _Owned s) {\n"
               "  struct Fwd;\n"
               "  union UFwd;\n"
+              "  struct Fwd *fp = nullptr;\n"
+              "  union UFwd *up = nullptr;\n"
               "  arena A {\n"
               "    int32_t *p = arena_alloc(A, int32_t);\n"
               "    *p = sc_bit_cast(int32_t, s[0]);\n"
@@ -542,9 +582,10 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
               "    arena free A;\n"
               "  }\n"
               "  defer { (void)_Take(s); }\n"
-              "  return 0;\n"
+              "  return (fp != nullptr) + (up != nullptr);\n"
               "}\n", true, nullptr },
             { "int f(void) { struct T; union T; return 0; }\n", false, "SC0227" },
+            { "int f(void) { struct T; union T *p = nullptr; return p != nullptr; }\n", false, "SC0227" },
             /* [[sc::*]] attributes, lock limit 8/9, lifetime limit 16/17, misplaced attrs */
             { "[[sc::cell]] struct C { int x; };\n"
               "[[sc::packed]] struct P { int x; };\n"
@@ -591,6 +632,14 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
 
         ParseRunConfig lim_cfg = { .src = deep_parens, .recursion_limit = 8 };
         failed += check_one(a, b, &lim_cfg, false, "SC0011", total);
+
+        const char *deep_typeof = "typeof(typeof(typeof(typeof(typeof(typeof(typeof(typeof(typeof(int))))))))) g;\n";
+        ParseRunConfig ty_lim = { .src = deep_typeof, .recursion_limit = 5 };
+        failed += check_one(a, b, &ty_lim, false, "SC0011", total);
+
+        const char *deep_fp = "typedef int (*F)(int (*)(int (*)(int (*)(int (*)(int (*)(int))))));\n";
+        ParseRunConfig fp_lim = { .src = deep_fp, .recursion_limit = 5 };
+        failed += check_one(a, b, &fp_lim, false, "SC0011", total);
 
         ParseRunConfig pre_cfg = { .src = "int f(void) { return 1; }\n", .preset_exceeded = true };
         failed += check_one(a, b, &pre_cfg, false, nullptr, total);
@@ -643,7 +692,7 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
             for (size_t j = 0; j < k; ++j) sc_tokvec_push(&pref, full.data[j]);
             sc_tokvec_push(&pref, full.data[full.len - 1]);
             ParseOutcome oa, ob;
-            ParseRunConfig pcfg = { .raw_tokens = &pref };
+            ParseRunConfig pcfg = { .raw_tokens = &pref, .pool_cap_mode = (k % 2 == 0) ? 1 : 0 };
             run_parse(a, &pcfg, &oa);
             run_parse(b, &pcfg, &ob);
             bool match = same_outcome(&oa, &ob);
@@ -660,6 +709,142 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
         sc_intern_destroy(&lin);
         sc_srcmgr_destroy(&lsm);
         sc_arena_destroy(&la);
+    }
+
+    /* ==== Family 6: Backtracking purity, nested lists, multi-dim arrays, macro-origin ]] ==== */
+    {
+        static const struct { const char *src; bool ok; const char *code; } CASES[] = {
+            /* Backtracking purity on sizeof( and ( */
+            { "struct P { int x; int y; };\n"
+              "size_t f(int a[4], int b[4]) {\n"
+              "  size_t s1 = sizeof(a[b[0]] + 1);\n"
+              "  size_t s2 = sizeof((int)a[b[0]]);\n"
+              "  size_t s3 = sizeof(struct P){ .x = (a[0]), .y = (int)(b[0]) }.x;\n"
+              "  size_t s4 = sizeof(int[2][3]);\n"
+              "  int v = (a[0] + b[0]) + ((int)a[1]);\n"
+              "  return s1 + s2 + s3 + s4 + (size_t)v;\n"
+              "}\n", true, nullptr },
+            /* Joined ]] via macro expansion and inside array declarators */
+            { "#define CLOSE2 ]]\n"
+              "int g[sizeof(int[2])][3];\n"
+              "int f(int p[4][4], int idx[4]) { return p[idx[0 CLOSE2[0]; }\n", true, nullptr },
+            /* Nested init_list, nested _Generic, nested calls, nested func_ptr */
+            { "struct Inner { int a; int b; };\n"
+              "struct Outer { struct Inner lo; struct Inner hi; };\n"
+              "typedef int (*Higher)(int (*cb)(int, int (*)(int)), int x);\n"
+              "int f(Higher h, int x, int y) {\n"
+              "  struct Outer o = { .lo = { .a = 1, .b = 2 }, .hi = { .a = 3, .b = 4 } };\n"
+              "  int g = _Generic(_Generic(x, int: 1, default: 2),\n"
+              "                   int: _Generic(y, int: o.lo.a, default: o.lo.b),\n"
+              "                   default: o.hi.a);\n"
+              "  return h(nullptr, g + f(h, x, y));\n"
+              "}\n", true, nullptr },
+            /* Multi-dim array + trailing slice + prefix slice qualifiers */
+            { "int f(const int[_Slice] _Owned a, int b[2][3], int c[_Slice] _Owned) {\n"
+              "  return a[0] + b[1][2] + c[0];\n"
+              "}\n", true, nullptr },
+            /* Member arrow vs dot, pointer qualifiers, lifetimes */
+            { "struct Node<'a> { struct Node<'a> *'a _Nullable next; int val; };\n"
+              "int f(const struct Node<'a> *'a p) { return p->val + (*p).val; }\n", true, nullptr },
+            /* Float literal with f32 suffix and double literal */
+            { "double f(void) { float a = 1.5f; double b = 2.25; return (double)a + b; }\n", true, nullptr },
+        };
+        for (size_t i = 0; i < sizeof CASES / sizeof *CASES; ++i) {
+            failed += check_src(a, b, CASES[i].src, CASES[i].ok, CASES[i].code, total);
+        }
+    }
+
+    /* ==== Family 7: Forced tiny initial pool capacities (cap 0 & cap 1) exercising ALL 10 pools ==== */
+    {
+        const char *mega_src =
+            "static_assert(1, u8\"msg1\" L\"msg2\" u\"msg3\" U\"msg4\");\n"
+            "[[deprecated(u8\"old\" \"_fn\"), nodiscard(\"check\" \"_ret\")]]\n"
+            "int helper(int a, int b, int c);\n"
+            "struct Pair { int x; int y; };\n"
+            "struct Box<'a, 'b, 'c, 'd> {\n"
+            "  const int *'a p;\n"
+            "  int (*cb)(int, int (*)(int, int), const int[_Slice]);\n"
+            "  int grid[2][3];\n"
+            "};\n"
+            "int stress(int a, int b, int c, int s[4]) {\n"
+            "  struct Pair ps[2] = { { .x = a, .y = b }, { .x = c, .y = 4 } };\n"
+            "  int g = _Generic(a,\n"
+            "                   int: _Generic(b, int: helper(a, b, c), default: 2),\n"
+            "                   long: 3,\n"
+            "                   default: 4);\n"
+            "  typeof(ps[0].x + g) r = (int)(s[0..2].len + s[1..].len + s[..2].len);\n"
+            "  return g + r + ps[1].y;\n"
+            "}\n";
+
+        const uint32_t ALL_10_POOLS =
+            (1U << PARSE_POOL_TYPES) |
+            (1U << PARSE_POOL_EXPRS) |
+            (1U << PARSE_POOL_TYPE_IDS) |
+            (1U << PARSE_POOL_EXPR_IDS) |
+            (1U << PARSE_POOL_PARAMS) |
+            (1U << PARSE_POOL_INIT_ITEMS) |
+            (1U << PARSE_POOL_GENERIC_ASSOCS) |
+            (1U << PARSE_POOL_LIFETIMES) |
+            (1U << PARSE_POOL_MSG_PARTS) |
+            (1U << PARSE_POOL_SCRATCH_IDS);
+
+        for (size_t mode = 1; mode <= 2; ++mode) {
+            (void)sc_parse_take_test_grow_mask();
+            ParseRunConfig cfg = { .src = mega_src, .pool_cap_mode = mode };
+            failed += check_one(a, b, &cfg, true, nullptr, total);
+            if (a == stage0_parse && b == sc_parse) {
+                uint32_t mask = sc_parse_take_test_grow_mask();
+                if ((mask & ALL_10_POOLS) != ALL_10_POOLS) {
+                    fprintf(stderr, "cap_mode=%zu missed pool growth: got 0x%x want 0x%x\n",
+                            mode, mask, ALL_10_POOLS);
+                    ++failed;
+                }
+            }
+            /* Also compare generous vs forced tiny directly on sc_parse. */
+            ParseRunConfig gen_cfg = { .src = mega_src, .pool_cap_mode = 0 };
+            ParseOutcome o_gen, o_tiny;
+            run_parse(b, &gen_cfg, &o_gen);
+            run_parse(b, &cfg, &o_tiny);
+            if (!same_outcome(&o_gen, &o_tiny)) {
+                if (a == stage0_parse && b == sc_parse) {
+                    fprintf(stderr, "generous vs cap_mode=%zu mismatch\n", mode);
+                }
+                ++failed;
+            }
+            parse_outcome_free(&o_gen);
+            parse_outcome_free(&o_tiny);
+            ++*total;
+        }
+
+        /* Diagnostic parity under forced cap 0 on malformed inputs */
+        static const struct { const char *src; const char *code; } ERR_CAP0[] = {
+            { "int f(int a, int b,);\n", "SC0112" },
+            { "int f(void) { return g(1, 2,); }\n", "SC0114" },
+            { "int f(void) { return _Generic(1, int: {}, default: 2); }\n", "SC0114" },
+            { "[[deprecated(\"a\" 1)]] int f(void);\n", "SC0110" },
+            { "struct S<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q> { int x; };\n", "SC0110" },
+        };
+        for (size_t i = 0; i < sizeof ERR_CAP0 / sizeof *ERR_CAP0; ++i) {
+            ParseRunConfig ecfg = { .src = ERR_CAP0[i].src, .pool_cap_mode = 1 };
+            failed += check_one(a, b, &ecfg, false, ERR_CAP0[i].code, total);
+        }
+    }
+
+    /* ==== Family 8: Deep structural AST parity across ALL 16 self-host .sc modules ==== */
+    {
+        glob_t found = {};
+        REQUIRE(glob("src/*/*.sc", 0, nullptr, &found) == 0);
+        REQUIRE(found.gl_pathc == 16);
+        for (size_t i = 0; i < found.gl_pathc; ++i) {
+            ParseRunConfig fcfg = { .file_path = found.gl_pathv[i], .pool_cap_mode = 0 };
+            failed += check_one(a, b, &fcfg, true, nullptr, total);
+            /* Also run parse.sc itself under forced cap=0 to stress large real code. */
+            if (strcmp(found.gl_pathv[i], "src/front/parse.sc") == 0) {
+                ParseRunConfig tiny_cfg = { .file_path = found.gl_pathv[i], .pool_cap_mode = 1 };
+                failed += check_one(a, b, &tiny_cfg, true, nullptr, total);
+            }
+        }
+        globfree(&found);
     }
 
     return failed;
@@ -684,9 +869,17 @@ static void check_direct_parse_sc(void) {
     uint8_t exact[18] = {};
     struct ParseFormatResult r = parse_format_local_tag(1, 0, (sc_slice_uint8_t){ exact, 18 });
     REQUIRE(r.ok && r.len == 17 && strcmp((const char *)exact, "_sc_local_tag_1_0") == 0);
+
+    /* 5-word special identifier classifier */
+    REQUIRE(parse_special_ident_kind((sc_slice_c_uint8_t){ (const uint8_t *)"sc", 2 }) == PARSE_IDENT_SC);
+    REQUIRE(parse_special_ident_kind((sc_slice_c_uint8_t){ (const uint8_t *)"arena_alloc", 11 }) == PARSE_IDENT_ARENA_ALLOC);
+    REQUIRE(parse_special_ident_kind((sc_slice_c_uint8_t){ (const uint8_t *)"reset", 5 }) == PARSE_IDENT_RESET);
+    REQUIRE(parse_special_ident_kind((sc_slice_c_uint8_t){ (const uint8_t *)"free", 4 }) == PARSE_IDENT_FREE);
+    REQUIRE(parse_special_ident_kind((sc_slice_c_uint8_t){ (const uint8_t *)"fallthrough", 11 }) == PARSE_IDENT_FALLTHROUGH);
+    REQUIRE(parse_special_ident_kind((sc_slice_c_uint8_t){ (const uint8_t *)"other", 5 }) == PARSE_IDENT_NONE);
 }
 
-/* ---- Planted-fault detectors ---- */
+/* ---- Planted-fault detectors (including Stage 15b pool rollback & materialization) ---- */
 
 static bool fault_skip_empty_tu_clear(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
                                       const ScTokenVec *tokens, ScTranslationUnit *out_tu) {
@@ -743,6 +936,90 @@ static bool fault_flip_bitint_signed(ScArena *arena, ScInterner *intern, ScDiagE
     return ok;
 }
 
+static bool fault_corrupt_funcptr_params(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
+                                         const ScTokenVec *tokens, ScTranslationUnit *out_tu) {
+    bool ok = sc_parse(arena, intern, diag, tokens, out_tu);
+    if (ok) {
+        for (size_t i = 0; i < out_tu->decl_count; ++i) {
+            if (out_tu->decls[i]->kind == SC_DECL_TYPEDEF &&
+                out_tu->decls[i]->typedef_d.type != nullptr &&
+                out_tu->decls[i]->typedef_d.type->kind == SC_AST_TY_FUNC_PTR &&
+                out_tu->decls[i]->typedef_d.type->func_ptr.param_count > 0) {
+                out_tu->decls[i]->typedef_d.type->func_ptr.param_count--;
+                break;
+            }
+        }
+    }
+    return ok;
+}
+
+static bool fault_corrupt_init_designator(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
+                                          const ScTokenVec *tokens, ScTranslationUnit *out_tu) {
+    bool ok = sc_parse(arena, intern, diag, tokens, out_tu);
+    if (ok) {
+        for (size_t i = 0; i < out_tu->decl_count; ++i) {
+            if (out_tu->decls[i]->kind == SC_DECL_FUNC && out_tu->decls[i]->func.body != nullptr) {
+                ScStmt *blk = out_tu->decls[i]->func.body;
+                for (size_t j = 0; j < blk->block.count; ++j) {
+                    ScStmt *st = blk->block.stmts[j];
+                    if (st->kind == SC_STMT_VAR && st->var.init != nullptr &&
+                        st->var.init->kind == SC_EXPR_INIT_LIST && st->var.init->init_list.count > 0 &&
+                        st->var.init->init_list.items[0].field_name != SC_SYM_NONE) {
+                        st->var.init->init_list.items[0].field_name = SC_SYM_NONE;
+                        return ok;
+                    }
+                }
+            }
+        }
+    }
+    return ok;
+}
+
+static bool fault_corrupt_generic_assoc(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
+                                        const ScTokenVec *tokens, ScTranslationUnit *out_tu) {
+    bool ok = sc_parse(arena, intern, diag, tokens, out_tu);
+    if (ok) {
+        for (size_t i = 0; i < out_tu->decl_count; ++i) {
+            if (out_tu->decls[i]->kind == SC_DECL_FUNC && out_tu->decls[i]->func.body != nullptr) {
+                ScStmt *blk = out_tu->decls[i]->func.body;
+                for (size_t j = 0; j < blk->block.count; ++j) {
+                    ScStmt *st = blk->block.stmts[j];
+                    if (st->kind == SC_STMT_RETURN && st->ret.expr != nullptr &&
+                        st->ret.expr->kind == SC_EXPR_GENERIC && st->ret.expr->generic.count > 1) {
+                        st->ret.expr->generic.count--;
+                        return ok;
+                    }
+                }
+            }
+        }
+    }
+    return ok;
+}
+
+static bool fault_corrupt_member_arrow(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
+                                       const ScTokenVec *tokens, ScTranslationUnit *out_tu) {
+    bool ok = sc_parse(arena, intern, diag, tokens, out_tu);
+    if (ok) {
+        for (size_t i = 0; i < out_tu->decl_count; ++i) {
+            if (out_tu->decls[i]->kind == SC_DECL_FUNC && out_tu->decls[i]->func.body != nullptr) {
+                ScStmt *blk = out_tu->decls[i]->func.body;
+                for (size_t j = 0; j < blk->block.count; ++j) {
+                    ScStmt *st = blk->block.stmts[j];
+                    if (st->kind == SC_STMT_RETURN && st->ret.expr != nullptr &&
+                        st->ret.expr->kind == SC_EXPR_BINARY &&
+                        st->ret.expr->binary.lhs != nullptr &&
+                        st->ret.expr->binary.lhs->kind == SC_EXPR_MEMBER &&
+                        st->ret.expr->binary.lhs->member.is_arrow) {
+                        st->ret.expr->binary.lhs->member.is_arrow = false;
+                        return ok;
+                    }
+                }
+            }
+        }
+    }
+    return ok;
+}
+
 static size_t find_faults(void) {
     static const ParseRunFn FAULTS[] = {
         fault_skip_empty_tu_clear,
@@ -751,6 +1028,10 @@ static size_t find_faults(void) {
         fault_clear_stack_floor,
         fault_flip_enum_value,
         fault_flip_bitint_signed,
+        fault_corrupt_funcptr_params,
+        fault_corrupt_init_designator,
+        fault_corrupt_generic_assoc,
+        fault_corrupt_member_arrow,
     };
     for (size_t i = 0; i < sizeof FAULTS / sizeof *FAULTS; ++i) {
         size_t total = 0;
@@ -765,6 +1046,125 @@ static size_t find_faults(void) {
 
 static void write_hex(FILE *out, const uint8_t *data, size_t len) {
     for (size_t i = 0; i < len; ++i) fprintf(out, "%02x", (unsigned)data[i]);
+}
+
+static void write_res_summary(FILE *a, struct ParseResult r) {
+    fprintf(a, "%u %u %zu %u %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %zu %zu "
+               "%" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32,
+            (unsigned)r.status, (unsigned)r.grow_pool, r.grow_need, (unsigned)r.err_kind,
+            r.err_span.offset, r.err_span.len, r.root_id, r.decl_name,
+            r.end_pos, r.end_half_closed,
+            r.types_used, r.exprs_used, r.type_ids_used, r.expr_ids_used,
+            r.params_used, r.init_items_used, r.generic_assocs_used,
+            r.lifetimes_used, r.msg_parts_used, r.final_depth);
+}
+
+static void emit_x_query(FILE *q, FILE *a, uint32_t mode,
+                         size_t c_ty, size_t c_ex, size_t c_tid, size_t c_eid,
+                         size_t c_par, size_t c_ini, size_t c_gen, size_t c_lt,
+                         size_t c_msg, size_t c_scr,
+                         struct ParseInput in,
+                         const struct ParseTok *toks, size_t ntoks,
+                         const uint32_t *tdefs, size_t ntdefs,
+                         const struct ParseLocalTag *ltags, size_t nltags) {
+    fprintf(q, "X %" PRIu32 " %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %" PRIu32 " %" PRIu32 " %d %d %zu %zu %zu\n",
+            mode, c_ty, c_ex, c_tid, c_eid, c_par, c_ini, c_gen, c_lt, c_msg, c_scr,
+            in.pos, in.half_closed, in.recursion_depth, in.recursion_limit,
+            in.preset_exceeded ? 1 : 0, in.want_name ? 1 : 0,
+            ntoks, ntdefs, nltags);
+    for (size_t i = 0; i < ntoks; ++i) {
+        const struct ParseTok *t = &toks[i];
+        unsigned flags = (t->int_is_unsigned ? 1U : 0U) |
+                         (t->int_is_decimal ? 2U : 0U) |
+                         (t->has_leading_space ? 4U : 0U) |
+                         (t->is_builtin_type ? 8U : 0U) |
+                         (t->is_builtin_typedef ? 16U : 0U) |
+                         (t->is_string_prefix ? 32U : 0U);
+        fprintf(q, "%u %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu64 " %u %u %u %u %u\n",
+                (unsigned)t->kind, t->span.file_id, t->span.offset, t->span.len,
+                t->sym, t->int_val, flags, (unsigned)t->builtin_prim,
+                (unsigned)t->std_attr_args, (unsigned)t->sc_attr_kind,
+                (unsigned)t->special_ident);
+    }
+    for (size_t i = 0; i < ntdefs; ++i) fprintf(q, "%" PRIu32 "\n", tdefs[i]);
+    for (size_t i = 0; i < nltags; ++i) {
+        fprintf(q, "%" PRIu32 " %" PRIu32 " %d\n", ltags[i].name, ltags[i].decl_name, ltags[i].is_union ? 1 : 0);
+    }
+
+    struct ParseTypeNode type_pool[64] = {};
+    struct ParseExprNode expr_pool[64] = {};
+    uint32_t tid_pool[64] = {};
+    uint32_t eid_pool[64] = {};
+    struct ParseParamNode param_pool[64] = {};
+    struct ParseInitItemNode init_pool[64] = {};
+    struct ParseGenericAssocNode gen_pool[64] = {};
+    uint32_t lt_pool[64] = {};
+    uint32_t msg_pool[64] = {};
+    uint32_t scr_pool[64] = {};
+    struct ParsePools pools = {
+        .toks = { toks, ntoks },
+        .typedefs = { tdefs, ntdefs },
+        .local_tags = { ltags, nltags },
+        .types = { type_pool, c_ty },
+        .exprs = { expr_pool, c_ex },
+        .type_ids = { tid_pool, c_tid },
+        .expr_ids = { eid_pool, c_eid },
+        .params = { param_pool, c_par },
+        .init_items = { init_pool, c_ini },
+        .generic_assocs = { gen_pool, c_gen },
+        .lifetimes = { lt_pool, c_lt },
+        .msg_parts = { msg_pool, c_msg },
+        .scratch_ids = { scr_pool, c_scr },
+    };
+
+    fputs("X ", a);
+    if (mode == 0U) {
+        struct ParseResult r = parse_assign_into(&pools, in);
+        write_res_summary(a, r);
+        if (r.status == PARSE_OK && r.root_id < r.exprs_used) {
+            struct ParseExprNode root = parse_expr_node_at((sc_slice_c_struct_ParseExprNode){ expr_pool, r.exprs_used }, r.root_id);
+            fprintf(a, " %u %u %" PRIu32 " %" PRIu32 " %" PRIu32,
+                    (unsigned)root.kind, (unsigned)root.op, root.span.offset, root.span.len, root.list_count);
+        }
+    } else if (mode == 1U || mode == 2U) {
+        struct ParseResult r = mode == 1U
+            ? parse_type_with_declarator_into(&pools, in)
+            : parse_base_type_into(&pools, in);
+        write_res_summary(a, r);
+        if (r.status == PARSE_OK && r.root_id < r.types_used) {
+            struct ParseTypeNode root = parse_type_node_at((sc_slice_c_struct_ParseTypeNode){ type_pool, r.types_used }, r.root_id);
+            fprintf(a, " %u %u %" PRIu32 " %" PRIu32,
+                    (unsigned)root.kind, (unsigned)root.prim, root.sym, root.list_count);
+        }
+    } else if (mode == 3U) {
+        struct ParseAttrs attrs = {};
+        struct ParseResult r = parse_attributes_into(&pools, in, &attrs, true);
+        write_res_summary(a, r);
+        if (r.status == PARSE_OK) {
+            struct ParseResult v = parse_validate_attrs(&attrs, (struct ParseSpan){ .file_id = 1U, .offset = 7U, .len = 1U },
+                                                        false, true, true, true, true);
+            fprintf(a, " %d %d %" PRIu32 " %u %u",
+                    attrs.is_cell ? 1 : 0, attrs.is_packed ? 1 : 0,
+                    attrs.guarded_by, (unsigned)attrs.requires_lock_count, (unsigned)v.err_kind);
+        }
+    } else if (mode == 4U) {
+        struct ParseResult r = parse_lifetime_params_into(&pools, in, true);
+        write_res_summary(a, r);
+        for (uint32_t i = 0; r.status == PARSE_OK && i < r.lifetimes_used; ++i) {
+            fprintf(a, " %" PRIu32, lt_pool[i]);
+        }
+    } else if (mode == 5U) {
+        struct ParseResult r = parse_message_parts(&pools, in);
+        write_res_summary(a, r);
+        for (uint32_t i = 0; r.status == PARSE_OK && i < r.msg_parts_used; ++i) {
+            fprintf(a, " %" PRIu32, msg_pool[i]);
+        }
+    } else if (mode == 6U) {
+        bool st = parse_starts_type_at((sc_slice_c_struct_ParseTok){ toks, ntoks }, in.pos,
+                                       (sc_slice_c_uint32_t){ tdefs, ntdefs }, ntdefs);
+        fprintf(a, "%d", st ? 1 : 0);
+    }
+    fputc('\n', a);
 }
 
 static size_t emit_harness_cases(FILE *q, FILE *a) {
@@ -869,7 +1269,7 @@ static size_t emit_harness_cases(FILE *q, FILE *a) {
         }
     }
 
-    /* N: builtin type, builtin typedef, string prefix, std attr args, sc:: attr kind */
+    /* N: builtin type, builtin typedef, string prefix, std attr args, sc:: attr kind, special ident */
     {
         static const char *const NAMES[] = {
             "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t",
@@ -881,6 +1281,7 @@ static size_t emit_harness_cases(FILE *q, FILE *a) {
             "fallthrough", "unsequenced", "reproducible", "____", "custom",
             "cell", "packed", "filc_extern", "guarded_by", "requires_lock",
             "drop", "drop_ptr", "tagged_by", "when", "counted_by", "sized_by",
+            "sc", "arena_alloc", "reset", "free",
         };
         for (size_t i = 0; i < sizeof NAMES / sizeof *NAMES; ++i) {
             size_t len = strlen(NAMES[i]);
@@ -888,12 +1289,13 @@ static size_t emit_harness_cases(FILE *q, FILE *a) {
             struct ParsePrimResult bp = parse_builtin_type_name(s);
             fprintf(q, "N %zu\n", len);
             REQUIRE(fwrite(NAMES[i], 1, len, q) == len);
-            fprintf(a, "N %d %u %d %d %u %u\n",
+            fprintf(a, "N %d %u %d %d %u %u %u\n",
                     bp.found ? 1 : 0, (unsigned)bp.prim,
                     parse_builtin_typedef_name(s) ? 1 : 0,
                     parse_starts_string_prefix(s) ? 1 : 0,
                     (unsigned)parse_attr_arguments(s),
-                    (unsigned)parse_sc_attr_kind(s));
+                    (unsigned)parse_sc_attr_kind(s),
+                    (unsigned)parse_special_ident_kind(s));
             ++count;
         }
     }
@@ -1049,11 +1451,130 @@ static size_t emit_harness_cases(FILE *q, FILE *a) {
         }
     }
 
+    /* X: Stage 15b flat-pool expression, type, attribute, lifetime, message & starts-type queries */
+    {
+        const struct ParseInput def_in = { .recursion_limit = 64 };
+
+        /* X1 & X2: Expression `a[b[0]]` with joined `]]` — first with tiny expr pool (PARSE_GROW), then full */
+        const struct ParseTok expr_toks[] = {
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 0, 1, 0 }, .sym = 10 },
+            { .kind = PARSE_TOK_LBRACKET, .span = { 1, 1, 1, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 2, 1, 0 }, .sym = 11 },
+            { .kind = PARSE_TOK_LBRACKET, .span = { 1, 3, 1, 0 } },
+            { .kind = PARSE_TOK_INT_LIT, .span = { 1, 4, 1, 0 }, .int_val = 0, .int_is_decimal = true },
+            { .kind = PARSE_TOK_RBRACKET2, .span = { 1, 5, 2, 0 }, .int_val = 1 },
+            { .kind = PARSE_TOK_EOF, .span = { 1, 7, 0, 0 } },
+        };
+        emit_x_query(q, a, 0, 8, 2, 8, 8, 8, 8, 8, 8, 8, 8, def_in, expr_toks, 7, nullptr, 0, nullptr, 0);
+        ++count;
+        emit_x_query(q, a, 0, 8, 16, 8, 8, 8, 8, 8, 8, 8, 8, def_in, expr_toks, 7, nullptr, 0, nullptr, 0);
+        ++count;
+
+        /* X3: Recursion limit exceeded cleanly on `((0))` with limit = 1 */
+        const struct ParseTok rec_toks[] = {
+            { .kind = PARSE_TOK_LPAREN, .span = { 1, 0, 1, 0 } },
+            { .kind = PARSE_TOK_LPAREN, .span = { 1, 1, 1, 0 } },
+            { .kind = PARSE_TOK_INT_LIT, .span = { 1, 2, 1, 0 }, .int_val = 0, .int_is_decimal = true },
+            { .kind = PARSE_TOK_RPAREN, .span = { 1, 3, 1, 0 } },
+            { .kind = PARSE_TOK_RPAREN, .span = { 1, 4, 1, 0 } },
+            { .kind = PARSE_TOK_EOF, .span = { 1, 5, 0, 0 } },
+        };
+        const struct ParseInput lim_in = { .recursion_limit = 1 };
+        emit_x_query(q, a, 0, 8, 16, 8, 8, 8, 8, 8, 8, 8, 8, lim_in, rec_toks, 6, nullptr, 0, nullptr, 0);
+        ++count;
+
+        /* X4: Function pointer declarator `int (*cb)(int, MyT)` with typedef `MyT = 42` */
+        const struct ParseTok fp_toks[] = {
+            { .kind = PARSE_TOK_KW_INT, .span = { 1, 0, 3, 0 } },
+            { .kind = PARSE_TOK_LPAREN, .span = { 1, 4, 1, 0 } },
+            { .kind = PARSE_TOK_STAR, .span = { 1, 5, 1, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 6, 2, 0 }, .sym = 77 },
+            { .kind = PARSE_TOK_RPAREN, .span = { 1, 8, 1, 0 } },
+            { .kind = PARSE_TOK_LPAREN, .span = { 1, 9, 1, 0 } },
+            { .kind = PARSE_TOK_KW_INT, .span = { 1, 10, 3, 0 } },
+            { .kind = PARSE_TOK_COMMA, .span = { 1, 13, 1, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 15, 3, 0 }, .sym = 42 },
+            { .kind = PARSE_TOK_RPAREN, .span = { 1, 18, 1, 0 } },
+            { .kind = PARSE_TOK_EOF, .span = { 1, 19, 0, 0 } },
+        };
+        const uint32_t tdefs[1] = { 42U };
+        const struct ParseInput want_in = { .recursion_limit = 64, .want_name = true };
+        emit_x_query(q, a, 1, 16, 8, 8, 8, 8, 8, 8, 8, 8, 8, want_in, fp_toks, 11, tdefs, 1, nullptr, 0);
+        ++count;
+
+        /* X5 & X6: Base type `struct T` with local tag remapping vs kind conflict (`union T`) */
+        const struct ParseTok stag_toks[] = {
+            { .kind = PARSE_TOK_KW_STRUCT, .span = { 1, 0, 6, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 7, 1, 0 }, .sym = 50 },
+            { .kind = PARSE_TOK_EOF, .span = { 1, 8, 0, 0 } },
+        };
+        const struct ParseLocalTag ltags_ok[1] = { { .name = 50, .decl_name = 900, .is_union = false } };
+        const struct ParseLocalTag ltags_bad[1] = { { .name = 50, .decl_name = 900, .is_union = true } };
+        emit_x_query(q, a, 2, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, def_in, stag_toks, 3, nullptr, 0, ltags_ok, 1);
+        ++count;
+        emit_x_query(q, a, 2, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, def_in, stag_toks, 3, nullptr, 0, ltags_bad, 1);
+        ++count;
+
+        /* X7: Attributes `[[sc::packed, sc::guarded_by(mtx)]]` + `parse_validate_attrs` SC0245 check */
+        const struct ParseTok attr_toks[] = {
+            { .kind = PARSE_TOK_LBRACKET2, .span = { 1, 0, 2, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 2, 2, 0 }, .sym = 1, .special_ident = PARSE_IDENT_SC },
+            { .kind = PARSE_TOK_COLON2, .span = { 1, 4, 2, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 6, 6, 0 }, .sym = 2, .sc_attr_kind = PARSE_SC_ATTR_PACKED },
+            { .kind = PARSE_TOK_COMMA, .span = { 1, 12, 1, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 14, 2, 0 }, .sym = 1, .special_ident = PARSE_IDENT_SC },
+            { .kind = PARSE_TOK_COLON2, .span = { 1, 16, 2, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 18, 10, 0 }, .sym = 3, .sc_attr_kind = PARSE_SC_ATTR_GUARDED_BY },
+            { .kind = PARSE_TOK_LPAREN, .span = { 1, 28, 1, 0 } },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 29, 3, 0 }, .sym = 88 },
+            { .kind = PARSE_TOK_RPAREN, .span = { 1, 32, 1, 0 } },
+            { .kind = PARSE_TOK_RBRACKET2, .span = { 1, 33, 2, 0 } },
+            { .kind = PARSE_TOK_EOF, .span = { 1, 35, 0, 0 } },
+        };
+        emit_x_query(q, a, 3, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, def_in, attr_toks, 13, nullptr, 0, nullptr, 0);
+        ++count;
+
+        /* X8 & X9: Lifetime params `<'a, 'b>` — first with cap 1 (PARSE_GROW), then cap 4 (PARSE_OK) */
+        const struct ParseTok lt_toks[] = {
+            { .kind = PARSE_TOK_LT, .span = { 1, 0, 1, 0 } },
+            { .kind = PARSE_TOK_LIFETIME, .span = { 1, 1, 2, 0 }, .sym = 101 },
+            { .kind = PARSE_TOK_COMMA, .span = { 1, 3, 1, 0 } },
+            { .kind = PARSE_TOK_LIFETIME, .span = { 1, 5, 2, 0 }, .sym = 102 },
+            { .kind = PARSE_TOK_GT, .span = { 1, 7, 1, 0 } },
+            { .kind = PARSE_TOK_EOF, .span = { 1, 8, 0, 0 } },
+        };
+        emit_x_query(q, a, 4, 8, 8, 8, 8, 8, 8, 8, 1, 8, 8, def_in, lt_toks, 6, nullptr, 0, nullptr, 0);
+        ++count;
+        emit_x_query(q, a, 4, 8, 8, 8, 8, 8, 8, 8, 4, 8, 8, def_in, lt_toks, 6, nullptr, 0, nullptr, 0);
+        ++count;
+
+        /* X10 & X11: Concatenated encoded message `u8"a" L"b"` — cap 1 (PARSE_GROW), then cap 4 (PARSE_OK) */
+        const struct ParseTok msg_toks[] = {
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 0, 2, 0 }, .sym = 200, .is_string_prefix = true },
+            { .kind = PARSE_TOK_STR_LIT, .span = { 1, 2, 3, 0 }, .sym = 201 },
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 6, 1, 0 }, .sym = 202, .is_string_prefix = true, .has_leading_space = true },
+            { .kind = PARSE_TOK_STR_LIT, .span = { 1, 7, 3, 0 }, .sym = 203 },
+            { .kind = PARSE_TOK_EOF, .span = { 1, 10, 0, 0 } },
+        };
+        emit_x_query(q, a, 5, 8, 8, 8, 8, 8, 8, 8, 8, 1, 8, def_in, msg_toks, 5, nullptr, 0, nullptr, 0);
+        ++count;
+        emit_x_query(q, a, 5, 8, 8, 8, 8, 8, 8, 8, 8, 4, 8, def_in, msg_toks, 5, nullptr, 0, nullptr, 0);
+        ++count;
+
+        /* X12: `parse_starts_type_at` hitting user typedef `42` */
+        const struct ParseTok st_toks[] = {
+            { .kind = PARSE_TOK_IDENT, .span = { 1, 0, 3, 0 }, .sym = 42 },
+            { .kind = PARSE_TOK_EOF, .span = { 1, 3, 0, 0 } },
+        };
+        emit_x_query(q, a, 6, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, def_in, st_toks, 2, tdefs, 1, nullptr, 0);
+        ++count;
+    }
+
     return count;
 }
 
 ParseCounts selfhost_parse_cases(FILE *queries, FILE *answers) {
-    ParseCounts counts = { .families = 5 };
+    ParseCounts counts = { .families = 8 };
     REQUIRE(compare_parse(stage0_parse, sc_parse, &counts.comparisons) == 0);
     check_direct_parse_sc();
     counts.faults = find_faults();
