@@ -38,7 +38,7 @@ int main(void){
     static const struct{const char *dir,*name;}modules[]={
         {"pkg","semver"},{"backend","sha256"},{"pkg","toml"},{"pkg","index"},{"pkg","resolve"},
         {"common","target"},{"common","bitset"},{"front","lex"},{"front","pp_eval"},{"front","pp_expand"},
-        {"common","span"},{"common","diag"},{"front","pp"},{"front","parse"}};
+        {"common","span"},{"common","diag"},{"front","pp"},{"front","parse"},{"sema","layout"}};
     static constexpr unsigned UNITS=sizeof modules/sizeof *modules;
     static char emitted[UNITS][512];
     for(unsigned i=0;i<UNITS;i++){
@@ -58,7 +58,7 @@ int main(void){
         " -o build/obj-release/selfhost/bitset_sc.o ",
         " -o build/obj-release/common/bitset_host.o ",
         " -o build/obj-release/front/parse_host.o "};
-    unsigned compiled[3]={},linked=0,span_debug=0,diag_debug=0,pp_debug=0,parse_debug=0,preprocessors=0,parsers=0;
+    unsigned compiled[3]={},linked=0,span_debug=0,diag_debug=0,pp_debug=0,parse_debug=0,layout_debug=0,layout_tests=0,preprocessors=0,parsers=0;
     static const struct { const char *stem,*src; } storage[]={
         {"common/arena_host","src/common/arena_host.c"},
         {"common/intern_host","src/common/intern_host.c"},
@@ -102,7 +102,8 @@ int main(void){
                     strstr(p," build/obj-release/common/span.o ")&&
                     strstr(p," build/obj-release/common/diag.o ")&&
                     strstr(p," build/obj-release/front/pp.o ")&&
-                    strstr(p," build/obj-release/front/parse.o ")&&!strstr(p,"/selfhost/")&&!strstr(p,"_host.o "));
+                    strstr(p," build/obj-release/front/parse.o ")&&
+                    strstr(p," build/obj-release/sema/layout.o ")&&!strstr(p,"/selfhost/")&&!strstr(p,"_host.o "));
             stage0++;
         }else if(strstr(p,".new.$$ ")&&!strstr(p," emit-c ")){
             REQUIRE(!strstr(p,"/common/arena.o ")&&!strstr(p,"/common/intern.o ")&&
@@ -110,7 +111,8 @@ int main(void){
                     !strstr(p,"/common/span.o ")&&!strstr(p,"/common/span.c ")&&
                     !strstr(p,"/common/diag.o ")&&!strstr(p,"/common/diag.c ")&&
                     !strstr(p,"/front/pp.o ")&&!strstr(p,"/front/pp.c ")&&
-                    !strstr(p,"/front/parse.o ")&&!strstr(p,"/front/parse.c "));
+                    !strstr(p,"/front/parse.o ")&&!strstr(p,"/front/parse.c ")&&
+                    !strstr(p,"/sema/layout.o ")&&!strstr(p,"/sema/layout.c "));
         }
         if(production)links++;
         for(unsigned i=0;i<4;i++){
@@ -155,6 +157,8 @@ int main(void){
                     !strstr(p," build/obj-release/front/pp.o "));
             REQUIRE(strstr(p," build/obj-release/selfhost/parse_sc.o ")&&strstr(p," build/obj-release/front/parse_host.o ")&&
                     !strstr(p," build/obj-release/front/parse.o "));
+            REQUIRE(strstr(p," build/obj-release/selfhost/layout_sc.o ")&&strstr(p," build/obj-release/sema/layout_host.o ")&&
+                    !strstr(p," build/obj-release/sema/layout.o "));
             linked++;
         }
         if(debug_link){
@@ -170,6 +174,15 @@ int main(void){
             REQUIRE(strstr(p," build/obj-debug/selfhost/parse_sc.o ")&&strstr(p," build/obj-debug/front/parse_host.o ")&&
                     !strstr(p," build/obj-debug/front/parse.o ")&&!strstr(p," build/obj-release/front/parse.o "));
             parse_debug++;
+            REQUIRE(strstr(p," build/obj-debug/selfhost/layout_sc.o ")&&strstr(p," build/obj-debug/sema/layout_host.o ")&&
+                    !strstr(p," build/obj-debug/sema/layout.o ")&&!strstr(p," build/obj-release/sema/layout.o "));
+            layout_debug++;
+        }
+        /* Stage 0's layout engine is not linked into m1_5_target_layout_test either. */
+        if(strstr(p," -o build/tests/m1_5_target_layout_test.new.$$ ")){
+            REQUIRE(strstr(p," build/obj-release/selfhost/layout_sc.o ")&&strstr(p," build/obj-release/sema/layout_host.o ")&&
+                    !strstr(p," build/obj-release/sema/layout.o "));
+            layout_tests++;
         }
         /* Stage 0's preprocessor, #if evaluator and macro expander are in neither the compiler nor pp_wf_test. */
         if(strstr(p," -o build/safec23.new.$$ ")||strstr(p," -o build/tests/pp_wf_test.new.$$ ")){
@@ -215,7 +228,7 @@ int main(void){
     REQUIRE(split==1&&stage0==1&&links==6);
     for(unsigned i=0;i<4;i++)REQUIRE(prepared[i]==1&&objects[i]==1);
     for(unsigned i=0;i<UNITS;i++)REQUIRE(bootstraps[i]==1);
-    REQUIRE(compiled[0]==1&&compiled[1]==1&&compiled[2]==1&&linked==1&&span_debug==1&&diag_debug==1&&pp_debug==1&&parse_debug==1&&preprocessors==2&&parsers==2);
+    REQUIRE(compiled[0]==1&&compiled[1]==1&&compiled[2]==1&&linked==1&&span_debug==1&&diag_debug==1&&pp_debug==1&&parse_debug==1&&layout_debug==1&&layout_tests==1&&preprocessors==2&&parsers==2);
     Blob source=read_file("Makefile");
     REQUIRE(strstr(source.data,"override MAKEFLAGS += -rR")&&strstr(source.data,".SUFFIXES:"));
     for(char *p=strtok(source.data,"\n");p;p=strtok(nullptr,"\n")){
@@ -227,5 +240,5 @@ int main(void){
     }
     free(source.data);
     printf("PASS Fil-C policy: %u dry-run commands, %zu overrides and 2 implicit rules rejected\n",count,sizeof bad/sizeof *bad);
-    puts("PASS storage policy: 14 standalone, 1 split, 4 proof routes, Stage 0 twins and 6 production links");
+    puts("PASS storage policy: 15 standalone, 1 split, 4 proof routes, Stage 0 twins and 6 production links");
 }

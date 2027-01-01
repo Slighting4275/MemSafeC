@@ -30,6 +30,7 @@
 #include "selfhost_diag.h"
 #include "selfhost_index.h"
 #include "selfhost_intern.h"
+#include "selfhost_layout.h"
 #include "selfhost_lex.h"
 #include "selfhost_parse.h"
 #include "selfhost_pp.h"
@@ -65,6 +66,7 @@
 #define DIAG_HARNESS "tests/selfhost/diag_harness.sc"
 #define PP_HARNESS "tests/selfhost/pp_harness.sc"
 #define PARSE_HARNESS "tests/selfhost/parse_harness.sc"
+#define LAYOUT_HARNESS "tests/selfhost/layout_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -99,7 +101,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -263,6 +265,22 @@ static const Module MODULES[] = {
       "           parse_sc_attr_kind(name) != PARSE_SC_ATTR_UNKNOWN &&\n"
       "           parse_special_ident_kind(name) != PARSE_IDENT_SC &&\n"
       "           parse_lock_list_contains(locks, 0, 0);\n"
+      "}\n" },
+    { "src/sema/layout.sc", "layout_sc.c", "layout_sc.h",
+      test_layout,
+      { "enum LayArch : uint8_t {", "enum LayOs : uint8_t {", "enum LayPrimKind : uint8_t {",
+        "struct LayTarget {", "struct LayResult {", "struct LayFieldIn {",
+        "struct LayFieldOut {", "struct LayRecordFlags {",
+        "} sc_slice_c_struct_LayFieldIn;", "} sc_slice_struct_LayFieldOut;" },
+      { "lay_align_up_u64", "lay_record_bitfield", "ScLayout", "ScStructInfo", "sync.h" },
+      "bool use_layout(struct LayTarget target, struct LayRecordFlags flags, sc_slice_c_struct_LayFieldIn in, sc_slice_struct_LayFieldOut out) {\n"
+      "    const struct LayResult p = lay_prim(target, LAY_PRIM_LONG);\n"
+      "    const struct LayResult b = lay_bitint(65);\n"
+      "    const struct LayResult s = lay_slice(target);\n"
+      "    const struct LayResult a = lay_array(lay_ptr(target), 2);\n"
+      "    const struct LayResult r = lay_record(target, flags, in, out);\n"
+      "    return p.size > 0 && b.size == 16 && s.size == a.size &&\n"
+      "           lay_prim_bit_cast_valid(LAY_PRIM_U64) && lay_record_bit_cast_valid(flags, r, in);\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1627,6 +1645,43 @@ static void test_parse(const Setup *s) {
     printf("PASS self-host parse: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
            "alike in stage 0's parse.c and the shipped parse.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
            counts.families, counts.comparisons, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
+}
+
+static void test_layout(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "layouts");
+    path_in(binary, s->work, "layout");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    LayoutCounts counts;
+    selfhost_layout_cases(queries, answers, &counts);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = {
+        "rec_out_empty", "rec_out_short", "bf_out_empty", "bf_out_short", "ms_bf_out_short", "tagged_out_short",
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               LAYOUT_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong layout answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "layout");
+    }
+    free(expected.data);
+    remove_file(s, "layouts");
+    printf("PASS self-host layout: %zu targets x %zu edge-case families (%zu comparisons, %zu planted faults detected) "
+           "alike in stage 0's layout.c and the shipped layout.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.targets, counts.families, counts.comparisons, counts.faults, counts.queries,
            sizeof PAST / sizeof *PAST);
 }
 

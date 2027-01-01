@@ -916,11 +916,11 @@ static size_t compare_parse(ParseRunFn a, ParseRunFn b, size_t *total) {
         }
     }
 
-    /* ==== Family 8: Deep structural AST parity across ALL 16 self-host .sc modules ==== */
+    /* ==== Family 8: Deep structural AST parity across ALL 17 self-host .sc modules ==== */
     {
         glob_t found = {};
         REQUIRE(glob("src/*/*.sc", 0, nullptr, &found) == 0);
-        REQUIRE(found.gl_pathc == 16);
+        REQUIRE(found.gl_pathc == 17);
         for (size_t i = 0; i < found.gl_pathc; ++i) {
             ParseRunConfig fcfg = { .file_path = found.gl_pathv[i], .pool_cap_mode = 0 };
             failed += check_one(a, b, &fcfg, true, nullptr, total);

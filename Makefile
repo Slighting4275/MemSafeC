@@ -89,7 +89,7 @@ FRONT_SRCS := \
 	src/front/parse_host.c
 
 SEMA_SRCS := \
-	src/sema/layout.c \
+	src/sema/layout_host.c \
 	src/sema/builtins.c \
 	src/sema/ast_query.c \
 	src/sema/checks.c \
@@ -172,7 +172,7 @@ COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_S
 # as NAME_sc.c and NAME_sc.h. A NAME_host.c is not in stage 0, which has src/DIR/NAME.c. The
 # list that must also have a new module is MODULES in tests/selfhost_wf_test.c, and
 # verification/filc_policy.c keeps its own to check this one.
-SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host common/span_host common/diag_host front/pp_host front/parse_host
+SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host common/span_host common/diag_host front/pp_host front/parse_host sema/layout_host
 SELFHOST_UNITS := $(patsubst %,%_sc,$(notdir $(SELFHOST_HOSTS:_host=)))
 SELFHOST_HEADERS = $(SELFHOST_UNITS:%=$(SELFHOST_DIR)/%.h)
 
@@ -199,7 +199,7 @@ SHA256_OBJS := $(OBJ_REL_DIR)/backend/sha256.o $(OBJ_REL_DIR)/selfhost/sha256_sc
 # src/backend. It cannot link the modules it is about to emit, so each NAME_host.c is
 # replaced by the C23 module NAME.c, which build/safec23 does not link.
 STAGE0_TWINS := $(patsubst %_host,src/%.c,$(filter %_host,$(SELFHOST_HOSTS))) src/common/arena.c src/common/intern.c
-STAGE0_SRCS := $(patsubst %_host.c,%.c,$(COMMON_SRCS) $(FRONT_SRCS)) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
+STAGE0_SRCS := $(patsubst %_host.c,%.c,$(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS)) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
 	src/driver/frontend.c src/driver/options.c src/driver/output.c src/driver/library.c src/stage0.c
 STAGE0_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(STAGE0_SRCS))
 DEPS := $(sort $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d) $(STAGE0_OBJS:.o=.d))
@@ -303,6 +303,9 @@ $(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/common/%.sc $(BIN_STAGE0)
 	$(EMIT_SELFHOST)
 
 $(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/front/%.sc $(BIN_STAGE0)
+	$(EMIT_SELFHOST)
+
+$(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/sema/%.sc $(BIN_STAGE0)
 	$(EMIT_SELFHOST)
 
 # One writer, including on a partial deletion. Re-stat each output after
@@ -439,7 +442,7 @@ $(TEST_DIR)/m0_common_test: tests/m0_common_test.c $(COMMON_REL_OBJS) $(OBJ_REL_
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
-$(TEST_DIR)/m1_5_target_layout_test: tests/m1_5_target_layout_test.c $(TARGET_OBJS) $(OBJ_REL_DIR)/sema/layout.o $(OBJ_REL_DIR)/backend/abi.o $(OBJ_REL_DIR)/backend/native_storage.o $(STORAGE_UNITS:.i=.o) Makefile
+$(TEST_DIR)/m1_5_target_layout_test: tests/m1_5_target_layout_test.c $(TARGET_OBJS) $(OBJ_REL_DIR)/sema/layout_host.o $(OBJ_REL_DIR)/selfhost/layout_sc.o $(OBJ_REL_DIR)/backend/abi.o $(OBJ_REL_DIR)/backend/native_storage.o $(STORAGE_UNITS:.i=.o) Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -605,7 +608,7 @@ $(TEST_DIR)/pkg_wf_test: tests/pkg_wf_test.c tests/test_process.c tests/test_pro
 pkg-wf-test: $(BIN_RELEASE) $(TEST_DIR)/pkg_wf_test
 	./$(TEST_DIR)/pkg_wf_test ./$(BIN_RELEASE)
 
-$(TEST_DIR)/selfhost_wf_test: $(wildcard tests/selfhost_*.c tests/selfhost_*.h src/common/*.h src/front/*.h) $(STAGE0_TWINS) src/front/pp.c tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
+$(TEST_DIR)/selfhost_wf_test: $(wildcard tests/selfhost_*.c tests/selfhost_*.h src/common/*.h src/front/*.h src/sema/*.h) $(STAGE0_TWINS) src/front/pp.c tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -Itests -o $@.new.$$$$ $(filter tests/%.c %.o,$^) && mv -f $@.new.$$$$ $@
 
