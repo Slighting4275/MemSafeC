@@ -38,7 +38,7 @@ int main(void){
     static const struct{const char *dir,*name;}modules[]={
         {"pkg","semver"},{"backend","sha256"},{"pkg","toml"},{"pkg","index"},{"pkg","resolve"},
         {"common","target"},{"common","bitset"},{"front","lex"},{"front","pp_eval"},{"front","pp_expand"},
-        {"common","span"},{"common","diag"},{"front","pp"}};
+        {"common","span"},{"common","diag"},{"front","pp"},{"front","parse"}};
     static constexpr unsigned UNITS=sizeof modules/sizeof *modules;
     static char emitted[UNITS][512];
     for(unsigned i=0;i<UNITS;i++){
@@ -48,12 +48,17 @@ int main(void){
             " && mv -f $new/%s_sc.h $new/%s_sc.c build/selfhost/ && rmdir $new",m,m,modules[i].dir,m,m,m);
         REQUIRE(n>0&&(size_t)n<sizeof emitted[i]);
     }
-    /* The bit set proofs read these .i files, so the objects come from them, and only
+    /* The bit set and ownership proofs read these .i files, so the objects come from them, and only
      * these objects are linked. */
     static const char *const proved[]={
         " -c -o build/obj-release/selfhost/bitset_sc.o build/obj-release/selfhost/bitset_sc.i",
-        " -c -o build/obj-release/common/bitset_host.o build/obj-release/common/bitset_host.i"};
-    unsigned compiled[2]={},linked=0,span_debug=0,diag_debug=0,pp_debug=0,preprocessors=0;
+        " -c -o build/obj-release/common/bitset_host.o build/obj-release/common/bitset_host.i",
+        " -c -o build/obj-release/front/parse_host.o build/obj-release/front/parse_host.i"};
+    static const char *const proved_obj[]={
+        " -o build/obj-release/selfhost/bitset_sc.o ",
+        " -o build/obj-release/common/bitset_host.o ",
+        " -o build/obj-release/front/parse_host.o "};
+    unsigned compiled[3]={},linked=0,span_debug=0,diag_debug=0,pp_debug=0,parse_debug=0,preprocessors=0,parsers=0;
     static const struct { const char *stem,*src; } storage[]={
         {"common/arena_host","src/common/arena_host.c"},
         {"common/intern_host","src/common/intern_host.c"},
@@ -96,14 +101,16 @@ int main(void){
                     strstr(p," build/obj-release/common/intern.o ")&&
                     strstr(p," build/obj-release/common/span.o ")&&
                     strstr(p," build/obj-release/common/diag.o ")&&
-                    strstr(p," build/obj-release/front/pp.o ")&&!strstr(p,"/selfhost/")&&!strstr(p,"_host.o "));
+                    strstr(p," build/obj-release/front/pp.o ")&&
+                    strstr(p," build/obj-release/front/parse.o ")&&!strstr(p,"/selfhost/")&&!strstr(p,"_host.o "));
             stage0++;
         }else if(strstr(p,".new.$$ ")&&!strstr(p," emit-c ")){
             REQUIRE(!strstr(p,"/common/arena.o ")&&!strstr(p,"/common/intern.o ")&&
                     !strstr(p,"/common/arena.c ")&&!strstr(p,"/common/intern.c ")&&
                     !strstr(p,"/common/span.o ")&&!strstr(p,"/common/span.c ")&&
                     !strstr(p,"/common/diag.o ")&&!strstr(p,"/common/diag.c ")&&
-                    !strstr(p,"/front/pp.o ")&&!strstr(p,"/front/pp.c "));
+                    !strstr(p,"/front/pp.o ")&&!strstr(p,"/front/pp.c ")&&
+                    !strstr(p,"/front/parse.o ")&&!strstr(p,"/front/parse.c "));
         }
         if(production)links++;
         for(unsigned i=0;i<4;i++){
@@ -129,10 +136,10 @@ int main(void){
                 REQUIRE(found&&!strstr(found+1,path));
             }
         }
-        for(unsigned i=0;i<2;i++){
+        for(unsigned i=0;i<3;i++){
             const size_t all=strlen(p),tail=strlen(proved[i]);
             if(all>tail&&!strcmp(p+all-tail,proved[i]))compiled[i]++;
-            else REQUIRE(!strstr(p,i?" -o build/obj-release/common/bitset_host.o ":" -o build/obj-release/selfhost/bitset_sc.o "));
+            else REQUIRE(!strstr(p,proved_obj[i]));
         }
         if(strstr(p," -o build/safec23.new.$$ ")){
             REQUIRE(strstr(p," build/obj-release/selfhost/bitset_sc.o ")&&strstr(p," build/obj-release/common/bitset_host.o ")&&
@@ -146,6 +153,8 @@ int main(void){
                     !strstr(p," build/obj-release/common/diag.o "));
             REQUIRE(strstr(p," build/obj-release/selfhost/pp_sc.o ")&&strstr(p," build/obj-release/front/pp_host.o ")&&
                     !strstr(p," build/obj-release/front/pp.o "));
+            REQUIRE(strstr(p," build/obj-release/selfhost/parse_sc.o ")&&strstr(p," build/obj-release/front/parse_host.o ")&&
+                    !strstr(p," build/obj-release/front/parse.o "));
             linked++;
         }
         if(debug_link){
@@ -158,6 +167,9 @@ int main(void){
             REQUIRE(strstr(p," build/obj-debug/selfhost/pp_sc.o ")&&strstr(p," build/obj-debug/front/pp_host.o ")&&
                     !strstr(p," build/obj-debug/front/pp.o ")&&!strstr(p," build/obj-release/front/pp.o "));
             pp_debug++;
+            REQUIRE(strstr(p," build/obj-debug/selfhost/parse_sc.o ")&&strstr(p," build/obj-debug/front/parse_host.o ")&&
+                    !strstr(p," build/obj-debug/front/parse.o ")&&!strstr(p," build/obj-release/front/parse.o "));
+            parse_debug++;
         }
         /* Stage 0's preprocessor, #if evaluator and macro expander are in neither the compiler nor pp_wf_test. */
         if(strstr(p," -o build/safec23.new.$$ ")||strstr(p," -o build/tests/pp_wf_test.new.$$ ")){
@@ -168,6 +180,12 @@ int main(void){
             REQUIRE(strstr(p," build/obj-release/selfhost/pp_expand_sc.o ")&&strstr(p," build/obj-release/front/pp_expand_host.o ")&&
                     !strstr(p," build/obj-release/front/pp_expand.o "));
             preprocessors++;
+        }
+        /* Stage 0's parser is in neither the compiler nor parse_wf_test. */
+        if(strstr(p," -o build/safec23.new.$$ ")||strstr(p," -o build/tests/parse_wf_test.new.$$ ")){
+            REQUIRE(strstr(p," build/obj-release/selfhost/parse_sc.o ")&&
+                    !strstr(p," build/obj-release/front/parse.o "));
+            parsers++;
         }
         /* The compiler modules written in Safe C23, each emitted once by stage 0. */
         unsigned unit=0;
@@ -197,7 +215,7 @@ int main(void){
     REQUIRE(split==1&&stage0==1&&links==6);
     for(unsigned i=0;i<4;i++)REQUIRE(prepared[i]==1&&objects[i]==1);
     for(unsigned i=0;i<UNITS;i++)REQUIRE(bootstraps[i]==1);
-    REQUIRE(compiled[0]==1&&compiled[1]==1&&linked==1&&span_debug==1&&diag_debug==1&&pp_debug==1&&preprocessors==2);
+    REQUIRE(compiled[0]==1&&compiled[1]==1&&compiled[2]==1&&linked==1&&span_debug==1&&diag_debug==1&&pp_debug==1&&parse_debug==1&&preprocessors==2&&parsers==2);
     Blob source=read_file("Makefile");
     REQUIRE(strstr(source.data,"override MAKEFLAGS += -rR")&&strstr(source.data,".SUFFIXES:"));
     for(char *p=strtok(source.data,"\n");p;p=strtok(nullptr,"\n")){
@@ -209,5 +227,5 @@ int main(void){
     }
     free(source.data);
     printf("PASS Fil-C policy: %u dry-run commands, %zu overrides and 2 implicit rules rejected\n",count,sizeof bad/sizeof *bad);
-    puts("PASS storage policy: 13 standalone, 1 split, 4 proof routes, Stage 0 twins and 6 production links");
+    puts("PASS storage policy: 14 standalone, 1 split, 4 proof routes, Stage 0 twins and 6 production links");
 }

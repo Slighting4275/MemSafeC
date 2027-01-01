@@ -502,7 +502,7 @@ static void record_refinement_inputs(const char *dir) {
         "build/tests/arena_lifecycle.c", "build/tests/arena_lifecycle.o",
         "build/tests/arena_lifecycle.repeat.i", "build/tests/arena_lifecycle.repeat.o",
         "build/tests/arena_lifecycle.repeat", "build/tests/ownership_test",
-        "build/obj-release/front/parse.i", "build/obj-release/front/parse.o",
+        "build/obj-release/front/parse_host.i", "build/obj-release/front/parse_host.o",
         "src/common/arena.h", "src/common/intern.h", "src/common/arena.c", "src/common/intern.c",
         "src/common/arena.sc", "src/common/intern.sc", "src/common/storage.exports", "src/common/storage_api.h",
         "src/common/arena_host.c", "src/common/intern_host.c", "verification/storage_units.h",

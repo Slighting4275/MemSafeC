@@ -6,7 +6,7 @@
  *  - Unterminated attributes, lifetime lists, half-initialized node prevention, tag scopes
  *  - Full parser round-trip covering all major Safe C23 grammar productions
  */
-#include "../src/front/parse.c"
+#include "../src/front/parse_host.c"
 #include "front/pp.h"
 
 #include <stdio.h>

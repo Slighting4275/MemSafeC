@@ -31,6 +31,7 @@
 #include "selfhost_index.h"
 #include "selfhost_intern.h"
 #include "selfhost_lex.h"
+#include "selfhost_parse.h"
 #include "selfhost_pp.h"
 #include "selfhost_pp_eval.h"
 #include "selfhost_pp_expand.h"
@@ -63,6 +64,7 @@
 #define SPAN_HARNESS "tests/selfhost/span_harness.sc"
 #define DIAG_HARNESS "tests/selfhost/diag_harness.sc"
 #define PP_HARNESS "tests/selfhost/pp_harness.sc"
+#define PARSE_HARNESS "tests/selfhost/parse_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -97,7 +99,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -240,6 +242,23 @@ static const Module MODULES[] = {
       "    const struct PpPathResult pr = pp_join_path(buf, name, name);\n"
       "    return dk != PP_DIR_UNKNOWN && def.err == PP_MACRO_OK && pr.ok &&\n"
       "           pp_cond_push(&st, true, true) == PP_COND_OK && pp_include_depth_ok(0);\n"
+      "}\n" },
+    { "src/front/parse.sc", "parse_sc.c", "parse_sc.h",
+      test_parse,
+      { "enum ParseTokKind : uint16_t {", "enum ParsePrimKind : uint8_t {",
+        "enum ParseAttrArgs : uint8_t {", "enum ParseScAttrKind : uint8_t {",
+        "enum ParseMisplacedAttr : uint8_t {", "enum ParseTrailingCommaKind : uint8_t {",
+        "struct ParseRBracketSplit {", "struct ParseGrowPlan {",
+        "struct ParsePrimResult {", "struct ParseEnumVal {", "struct ParseFormatResult {" },
+      { "PARSE_U32_MAX", "PARSE_I64_MIN_MAG", "parse_bytes_eq", "parse_u64_digits", "sync.h" },
+      "bool use_parse(sc_slice_c_uint8_t name, sc_slice_uint8_t buf, sc_slice_c_uint32_t locks) {\n"
+      "    const struct ParseGrowPlan g = parse_plan_grow(0, 8, 4);\n"
+      "    const struct ParseEnumVal e = parse_enum_literal_val(1, false);\n"
+      "    const struct ParseFormatResult f = parse_format_local_tag(1, 0, buf);\n"
+      "    return parse_stream_valid(true, 1, PARSE_TOK_EOF) && g.ok && e.ok && f.ok &&\n"
+      "           parse_binop_prec(PARSE_TOK_STAR) == 10 && parse_is_assign_tok(PARSE_TOK_EQ) &&\n"
+      "           parse_sc_attr_kind(name) != PARSE_SC_ATTR_UNKNOWN &&\n"
+      "           parse_lock_list_contains(locks, 0, 0);\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1565,6 +1584,40 @@ static void test_pp(const Setup *s) {
     remove_file(s, "pps");
     printf("PASS self-host pp: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
            "alike in stage 0's pp.c and the shipped pp.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.families, counts.comparisons, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
+}
+
+static void test_parse(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "parses");
+    path_in(binary, s->work, "parse");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    const ParseCounts counts = selfhost_parse_cases(queries, answers);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = { "tag_empty", "tag_short", "locks_oob", "tail_oob", "typedef_oob" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               PARSE_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong parse answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "parse");
+    }
+    free(expected.data);
+    remove_file(s, "parses");
+    printf("PASS self-host parse: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
+           "alike in stage 0's parse.c and the shipped parse.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
            counts.families, counts.comparisons, counts.faults, counts.queries,
            sizeof PAST / sizeof *PAST);
 }
