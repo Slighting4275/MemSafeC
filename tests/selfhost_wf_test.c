@@ -37,6 +37,7 @@
 #include "selfhost_intern.h"
 #include "selfhost_layout.h"
 #include "selfhost_lex.h"
+#include "selfhost_lockck.h"
 #include "selfhost_lower.h"
 #include "selfhost_parse.h"
 #include "selfhost_pp.h"
@@ -83,6 +84,7 @@
 #define TYPECK_HARNESS "tests/selfhost/typeck_harness.sc"
 #define LOWER_HARNESS "tests/selfhost/lower_harness.sc"
 #define FLOWCK_HARNESS "tests/selfhost/flowck_harness.sc"
+#define LOCKCK_HARNESS "tests/selfhost/lockck_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -117,7 +119,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query, test_checks, test_exits, test_typeck, test_lower, test_flowck;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query, test_checks, test_exits, test_typeck, test_lower, test_flowck, test_lockck;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -468,6 +470,26 @@ static const Module MODULES[] = {
       "        ? flow_solve_func(locals, blocks, preds, stmts, in_st, out_st, tmp, false, diags)\n"
       "        : (stmts.len == 0U ? flow_transfer_block(locals, stmts, 0U, 0U, 0U, tmp, false, diags, 0U) : 0U);\n"
       "    return b.null_st == flow_initial_null_state(d) && flow_whole_local(1U, p) && flow_local_forgets_tag(d) ? n : 1U;\n"
+      "}\n" },
+    { "src/check/lockck.sc", "lockck_sc.c", "lockck_sc.h",
+      test_lockck,
+      { "enum LockSetKind : uint8_t {", "enum LockStmtKind : uint8_t {",
+        "enum LockRefKind : uint8_t {", "enum LockDropPhase : uint8_t {",
+        "enum LockTermKind : uint8_t {", "enum LockStepKind : uint8_t {",
+        "enum LockDiagKind : uint8_t {", "struct LockLocalDesc {",
+        "struct LockFuncDesc {", "struct LockScratch {",
+        "} sc_slice_struct_LockDiagEvent;" },
+      { "LOCK_UNTRACKED", "lock_fn_off", "lock_release_lent", "ScLockCheck", "sync.h" },
+      "size_t use_lockck(const struct LockFuncDesc *fn, struct LockScratch *sc, sc_slice_uint64_t set,\n"
+      "                  sc_slice_c_struct_LockLocalDesc locals, sc_slice_c_struct_LockStmtDesc stmts,\n"
+      "                  sc_slice_uint32_t tracked, sc_slice_uint8_t exposed) {\n"
+      "    const struct LockLocalDesc l = { .has_type = true, .type_kind = LOCK_TY_STRUCT, .is_guard = true };\n"
+      "    const struct LockPlaceDesc p = { .local = 0U };\n"
+      "    if (set.len > 0U) { lock_set_add(set, 0U); lock_set_remove(set, 0U); }\n"
+      "    const uint32_t tc = (locals.len <= tracked.len && locals.len <= exposed.len)\n"
+      "        ? lock_prepare_locals(locals, stmts, tracked, exposed) : 0U;\n"
+      "    const size_t n = (fn->blocks.len == 0U || fn->words == 0U) ? lock_solve_func(fn, sc, false) : (size_t)tc;\n"
+      "    return lock_place_is_whole(p) && lock_may_hold(l, false, l) && (set.len == 0U || !lock_set_has((sc_slice_c_uint64_t){ set.ptr, set.len }, 0U)) ? n : 1U;\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -2313,6 +2335,44 @@ static void test_flowck(const Setup *s) {
            sizeof PAST / sizeof *PAST);
 }
 
+static void test_lockck(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "lockck_queries");
+    path_in(binary, s->work, "lockck");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    LockckCounts counts;
+    selfhost_lockck_cases(queries, answers, &counts);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = {
+        "set_has_oob", "set_add_oob", "compute_held_short_held", "join_short_from",
+        "prepare_short_exposed", "step_short_reported", "step_short_diags", "solve_short_block_in",
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               LOCKCK_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong lockck answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "lockck");
+    }
+    free(expected.data);
+    remove_file(s, "lockck_queries");
+    printf("PASS self-host lockck: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
+           "alike in stage 0's lockck.c and the shipped lockck.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.families, counts.comparisons, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
+}
+
 /* ------------------------------------------------------------------------- */
 
 static void emit_library(const Setup *s, const char *source_text, const char *name) {
@@ -2582,18 +2642,20 @@ static size_t shared_header_workers(void) {
     return workers > DEFAULT_MAX ? DEFAULT_MAX : workers;
 }
 
-static void format_header_order(char text[static 16384], const HeaderOrderJob *job) {
+static constexpr size_t HEADER_ORDER_BUF = 32768;
+
+static void format_header_order(char text[static HEADER_ORDER_BUF], const HeaderOrderJob *job) {
     size_t n = 0;
     for (size_t i = 0; i < job->count; ++i) {
-        n += (size_t)snprintf(text + n, 16384 - n, "#include \"%s\"\n", MODULES[job->indices[i]].header);
-        REQUIRE(n < 16384);
+        n += (size_t)snprintf(text + n, HEADER_ORDER_BUF - n, "#include \"%s\"\n", MODULES[job->indices[i]].header);
+        REQUIRE(n < HEADER_ORDER_BUF);
     }
     for (size_t i = 0; i < job->count; ++i) {
-        n += (size_t)snprintf(text + n, 16384 - n, "%s", MODULES[job->indices[i]].use);
-        REQUIRE(n < 16384);
+        n += (size_t)snprintf(text + n, HEADER_ORDER_BUF - n, "%s", MODULES[job->indices[i]].use);
+        REQUIRE(n < HEADER_ORDER_BUF);
     }
-    n += (size_t)snprintf(text + n, 16384 - n, "%s", job->more);
-    REQUIRE(n < 16384);
+    n += (size_t)snprintf(text + n, HEADER_ORDER_BUF - n, "%s", job->more);
+    REQUIRE(n < HEADER_ORDER_BUF);
 }
 
 static void print_header_order(FILE *out, const HeaderOrderJob *job) {
@@ -2665,7 +2727,7 @@ static void run_header_orders(const Setup *s, const HeaderOrderJob *jobs, size_t
             }
             REQUIRE(slot < worker_count);
             HeaderWorker *w = &workers[slot];
-            char src_name[64], err_name[64], text[16384];
+            char src_name[64], err_name[64], text[HEADER_ORDER_BUF];
             snprintf(src_name, sizeof src_name, "hdr_%ld_%zu.c", parent_pid, slot);
             snprintf(err_name, sizeof err_name, "hdr_%ld_%zu.err", parent_pid, slot);
             path_in(w->src_path, s->work, src_name);

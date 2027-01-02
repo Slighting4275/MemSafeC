@@ -107,7 +107,7 @@ CHECK_SRCS := \
 	src/check/flowck_host.c \
 	src/check/vrp.c \
 	src/check/threadck.c \
-	src/check/lockck.c
+	src/check/lockck_host.c
 
 CODEGEN_SRCS := \
 	src/codegen/emit_c23.c
@@ -172,7 +172,7 @@ COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_S
 # as NAME_sc.c and NAME_sc.h. A NAME_host.c is not in stage 0, which has src/DIR/NAME.c. The
 # list that must also have a new module is MODULES in tests/selfhost_wf_test.c, and
 # verification/filc_policy.c keeps its own to check this one.
-SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host common/span_host common/diag_host front/pp_host front/parse_host sema/layout_host sema/ctype_host sema/ast_query_host sema/checks_host sema/exits_host sema/typeck_host mir/lower_host check/flowck_host
+SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host common/span_host common/diag_host front/pp_host front/parse_host sema/layout_host sema/ctype_host sema/ast_query_host sema/checks_host sema/exits_host sema/typeck_host mir/lower_host check/flowck_host check/lockck_host
 SELFHOST_UNITS := $(patsubst %,%_sc,$(notdir $(SELFHOST_HOSTS:_host=)))
 SELFHOST_HEADERS = $(SELFHOST_UNITS:%=$(SELFHOST_DIR)/%.h)
 
