@@ -49,6 +49,135 @@ static_assert((unsigned)SC_TY_NULLPTR == (unsigned)TC_TY_NULLPTR);
 static_assert((unsigned)SC_TY_FUNC == (unsigned)TC_TY_FUNC);
 
 static_assert(sizeof(size_t) == 8U);
+static_assert(SC_SYM_NONE == 0U);
+static_assert((uint8_t)TC_TMF_KEEP == 0U && (uint8_t)TC_TMF_DROP_REPEATED == 1U &&
+              (uint8_t)TC_TMF_SET_HAS_FORWARD == 2U && (uint8_t)TC_TMF_DROP_AND_FORWARD == 3U);
+static_assert((unsigned)SC_TOK_EOF <= UINT16_MAX);
+
+static struct TcQuals tc_quals_from_sc(ScQuals q) {
+    return (struct TcQuals){
+        .is_const = q.is_const,
+        .is_volatile = q.is_volatile,
+        .is_restrict = q.is_restrict,
+    };
+}
+
+static struct TcTypeDesc tc_type_desc(const ScType *t) {
+    struct TcTypeDesc d = {};
+    if (t == nullptr) {
+        d.kind = TC_TY_ERROR;
+        return d;
+    }
+    d.kind = (enum TcTypeKind)t->kind;
+    d.prim = t->kind == SC_TY_PRIM ? (enum TcPrimKind)t->prim : TC_PRIM_VOID;
+    d.quals = tc_quals_from_sc(sc_type_quals(t));
+    if (t->kind == SC_TY_PTR) {
+        d.is_owned = t->ptr.is_owned;
+        d.is_nullable = t->ptr.is_nullable;
+        d.is_noescape = t->ptr.is_noescape;
+        d.is_static_lt = t->ptr.is_static_lt;
+        if (t->ptr.inner != nullptr) {
+            d.has_inner = true;
+            d.inner_kind = (enum TcTypeKind)t->ptr.inner->kind;
+            d.inner_prim = t->ptr.inner->kind == SC_TY_PRIM ? (enum TcPrimKind)t->ptr.inner->prim : TC_PRIM_VOID;
+            d.inner_quals = tc_quals_from_sc(sc_type_quals(t->ptr.inner));
+        }
+    } else if (t->kind == SC_TY_SLICE) {
+        d.is_owned = t->slice.is_owned;
+        if (t->slice.elem != nullptr) {
+            d.has_inner = true;
+            d.inner_kind = (enum TcTypeKind)t->slice.elem->kind;
+            d.inner_prim = t->slice.elem->kind == SC_TY_PRIM ? (enum TcPrimKind)t->slice.elem->prim : TC_PRIM_VOID;
+            d.inner_quals = tc_quals_from_sc(sc_slice_elem_quals(t));
+        }
+    } else if (t->kind == SC_TY_ARRAY && t->array.elem != nullptr) {
+        ScType elem = *t->array.elem;
+        elem.is_const |= t->is_const;
+        elem.is_volatile |= t->is_volatile;
+        d.has_inner = true;
+        d.inner_kind = (enum TcTypeKind)elem.kind;
+        d.inner_prim = elem.kind == SC_TY_PRIM ? (enum TcPrimKind)elem.prim : TC_PRIM_VOID;
+        d.inner_quals = tc_quals_from_sc(sc_type_quals(&elem));
+    }
+    return d;
+}
+
+static struct TcAssignIn tc_assign_in(const ScType *dst, const ScType *src,
+                                      bool ignore_null, bool allow_array_decay) {
+    bool inner_eq = false;
+    if (allow_array_decay && dst->kind == SC_TY_PTR && src->kind == SC_TY_ARRAY && src->array.elem != nullptr) {
+        ScType elem = *src->array.elem;
+        elem.is_const |= src->is_const;
+        elem.is_volatile |= src->is_volatile;
+        inner_eq = dst->ptr.inner != nullptr && sc_types_equal(dst->ptr.inner, &elem);
+    } else if (dst->kind == SC_TY_PTR && dst->ptr.inner != nullptr &&
+               dst->ptr.inner->kind == SC_TY_FUNC && src->kind == SC_TY_FUNC) {
+        inner_eq = sc_types_equal(dst->ptr.inner, src);
+    } else if (dst->kind == SC_TY_PTR && src->kind == SC_TY_PTR) {
+        inner_eq = sc_types_equal(dst->ptr.inner, src->ptr.inner);
+    } else if (dst->kind == SC_TY_SLICE && src->kind == SC_TY_SLICE) {
+        inner_eq = sc_types_equal(dst->slice.elem, src->slice.elem);
+    }
+    bool types_eq = (dst->kind == src->kind) && sc_types_equal(dst, src);
+    return (struct TcAssignIn){
+        .dst = tc_type_desc(dst),
+        .src = tc_type_desc(src),
+        .types_equal = types_eq,
+        .inner_equal = inner_eq,
+        .ignore_null = ignore_null,
+        .allow_array_decay = allow_array_decay,
+    };
+}
+
+static struct TcLvalueNode tc_lvalue_node(const ScExpr *e) {
+    struct TcLvalueNode n = {};
+    switch (e->kind) {
+        case SC_EXPR_IDENT:
+            n.kind = TC_LVK_IDENT;
+            break;
+        case SC_EXPR_MEMBER:
+            n.kind = TC_LVK_MEMBER;
+            n.member_is_arrow = e->member.is_arrow;
+            break;
+        case SC_EXPR_INDEX:
+            n.kind = TC_LVK_INDEX;
+            n.index_base_is_array = e->index.base->ty != nullptr && e->index.base->ty->kind == SC_TY_ARRAY;
+            n.index_has_crt_argc = e->index.crt_argc != nullptr;
+            n.index_is_cstr_bytes = e->index.cstr_bytes;
+            break;
+        case SC_EXPR_INIT_LIST:
+            n.kind = TC_LVK_INIT_LIST;
+            n.init_has_type = e->init_list.type != nullptr;
+            break;
+        case SC_EXPR_UNARY:
+            n.kind = e->unary.op == SC_TOK_STAR ? TC_LVK_DEREF : TC_LVK_OTHER;
+            break;
+        case SC_EXPR_TERNARY:
+            n.kind = TC_LVK_TERNARY;
+            break;
+        default:
+            n.kind = TC_LVK_OTHER;
+            break;
+    }
+    return n;
+}
+
+static struct TcTagTok tc_tag_tok_from_sc(const ScToken *x) {
+    bool is_float = x->kind == SC_TOK_FLOAT_LIT;
+    bool is_int_or_char = x->kind == SC_TOK_INT_LIT || x->kind == SC_TOK_CHAR_LIT;
+    return (struct TcTagTok){
+        .kind = (uint16_t)x->kind,
+        .sym = x->sym,
+        .int_val = is_int_or_char ? x->int_val : 0ULL,
+        .float_val = is_float ? x->float_val : 0.0,
+        .is_float_lit = is_float,
+        .is_int_or_char_lit = is_int_or_char,
+        .int_is_unsigned = x->int_is_unsigned,
+        .int_long_count = x->int_long_count,
+        .int_is_decimal = x->int_is_decimal,
+        .float_is_f32 = x->float_is_f32,
+    };
+}
 
 static struct TcScalar tc_scalar_from_ctype(ScCType t) {
     return (struct TcScalar){
@@ -453,27 +582,27 @@ static bool sc_tu_allows_filc_extern(const ScTranslationUnit *tu, uint32_t tu_id
  * TU, which in turn shadow non-static external/builtin symbols. A static symbol
  * from another TU is never visible. */
 static const ScSymEntry *sc_lookup_sym_scoped(const ScTypeChecker *tc, ScSymId name) {
-    for (size_t i = tc->sym_count; i > 0; --i) {
-        const ScSymEntry *e = &tc->syms[i - 1];
-        if (e->scope_depth == 0) break;
-        if (e->name == name || (e->local_decl != nullptr && e->local_decl->var.name == name)) {
-            return e;
-        }
+    size_t n = tc->sym_count;
+    if (n == 0U) return nullptr;
+    struct TcSymKey stack[128];
+    struct TcSymKey *keys = n <= 128U ? stack : malloc(n * sizeof(*keys));
+    if (keys == nullptr) abort();
+    for (size_t i = 0U; i < n; ++i) {
+        const ScSymEntry *e = &tc->syms[i];
+        keys[i] = (struct TcSymKey){
+            .name = e->name,
+            .orig_name = e->orig_name,
+            .local_decl_name = e->local_decl != nullptr ? e->local_decl->var.name : 0U,
+            .scope_depth = e->scope_depth,
+            .tu_id = e->tu_id,
+            .is_tu_private = e->is_tu_private,
+            .has_local_decl = e->local_decl != nullptr,
+        };
     }
-    for (size_t i = tc->sym_count; i > 0; --i) {
-        const ScSymEntry *e = &tc->syms[i - 1];
-        if (e->scope_depth > 0) continue;
-        if (e->is_tu_private && e->tu_id == tc->current_tu_id &&
-            (e->orig_name == name || e->name == name)) {
-            return e;
-        }
-    }
-    for (size_t i = tc->sym_count; i > 0; --i) {
-        const ScSymEntry *e = &tc->syms[i - 1];
-        if (e->scope_depth > 0 || e->is_tu_private) continue;
-        if (e->name == name) return e;
-    }
-    return nullptr;
+    size_t idx = tc_lookup_sym_scoped((sc_slice_c_struct_TcSymKey){ .ptr = keys, .len = n },
+                                      name, tc->current_tu_id);
+    if (keys != stack) free(keys);
+    return idx == SIZE_MAX ? nullptr : &tc->syms[idx];
 }
 
 static ScSymId sc_mangle_tu_sym(ScSemaContext *ctx, const ScTranslationUnit *tu, const ScDecl *d) {
@@ -1211,25 +1340,31 @@ static bool sc_place_behind_pointer(const ScExpr *e) {
 }
 
 static void sc_check_array_storage(ScTypeChecker *tc, const ScType *ty, ScSpan span) {
-    if (sc_type_contains_owning_array(ty)) {
+    if (tc_check_array_storage(sc_type_contains_owning_array(ty))) {
         sc_diag_error(tc->ctx->diag, "SC0207", span,
                       "an owning array requires automatic storage, including when held by a struct");
     }
 }
 
 static void sc_check_const_array_owner(ScTypeChecker *tc, const ScType *ty, bool qualified, ScSpan span) {
-    if (!sc_type_contains_owning_array(ty)) return;
+    bool contains = sc_type_contains_owning_array(ty);
+    if (!contains) return;
     while (ty != nullptr && ty->kind == SC_TY_ARRAY) {
         qualified |= ty->is_const;
         ty = ty->array.elem;
     }
-    if (ty != nullptr && ty->kind == SC_TY_STRUCT && (qualified || ty->is_const) && sc_type_needs_drop(ty)) {
+    if (tc_check_const_array_owner(contains,
+                                   ty != nullptr ? (enum TcTypeKind)ty->kind : TC_TY_ERROR,
+                                   qualified, ty != nullptr && ty->is_const,
+                                   ty != nullptr && sc_type_needs_drop(ty))) {
         sc_diag_error(tc->ctx->diag, "SC0229", span, "a droppable value with array storage must be mutable for its destructor");
     }
 }
 
 static void sc_check_array_indirection(ScTypeChecker *tc, const ScType *elem, bool owned, ScSpan span) {
-    if (owned && elem != nullptr && elem->kind == SC_TY_ARRAY && sc_type_needs_drop(elem)) {
+    if (tc_check_array_indirection(owned,
+                                   elem != nullptr ? (enum TcTypeKind)elem->kind : TC_TY_ERROR,
+                                   elem != nullptr && sc_type_needs_drop(elem))) {
         sc_diag_error(tc->ctx->diag, "SC0214", span,
                       "an owned pointer or slice cannot own fixed arrays of droppable elements");
     }
@@ -1373,45 +1508,80 @@ static ScExitPlan sc_exit_plan_here(ScTypeChecker *tc, uint32_t target, bool jum
 }
 
 static ScStructInfo *sc_lookup_struct(const ScSemaContext *ctx, ScSymId name) {
-    for (size_t i = 0; i < ctx->struct_count; ++i) {
-        if (ctx->structs[i]->name == name) {
-            return ctx->structs[i];
-        }
+    size_t n = ctx->struct_count;
+    uint32_t stack[128];
+    uint32_t *names = n <= 128U ? stack : malloc(n * sizeof(*names));
+    if (n > 0U && names == nullptr) abort();
+    for (size_t i = 0U; i < n; ++i) {
+        names[i] = ctx->structs[i]->name;
     }
-    if (ctx->mutex_record != nullptr && ctx->mutex_record->name == name) return ctx->mutex_record;
-    if (ctx->lock_guard_record != nullptr && ctx->lock_guard_record->name == name) return ctx->lock_guard_record;
+    size_t idx = tc_lookup_struct_idx(
+        (sc_slice_c_uint32_t){ .ptr = names, .len = n },
+        ctx->mutex_record != nullptr,
+        ctx->mutex_record != nullptr ? ctx->mutex_record->name : 0U,
+        ctx->lock_guard_record != nullptr,
+        ctx->lock_guard_record != nullptr ? ctx->lock_guard_record->name : 0U,
+        name);
+    if (names != stack) free(names);
+    if (idx < n) return ctx->structs[idx];
+    if (idx == n) return ctx->mutex_record;
+    if (idx == n + 1U) return ctx->lock_guard_record;
     return nullptr;
 }
 
 static ScEnumInfo *sc_lookup_enum(const ScSemaContext *ctx, ScSymId name) {
-    for (size_t i = 0; i < ctx->enum_count; ++i) {
-        if (ctx->enums[i]->name == name) {
-            return ctx->enums[i];
-        }
+    size_t n = ctx->enum_count;
+    if (n == 0U) return nullptr;
+    uint32_t stack[128];
+    uint32_t *names = n <= 128U ? stack : malloc(n * sizeof(*names));
+    if (names == nullptr) abort();
+    for (size_t i = 0U; i < n; ++i) {
+        names[i] = ctx->enums[i]->name;
     }
-    return nullptr;
+    size_t idx = tc_lookup_name_first((sc_slice_c_uint32_t){ .ptr = names, .len = n }, name);
+    if (names != stack) free(names);
+    return idx == SIZE_MAX ? nullptr : ctx->enums[idx];
 }
 
 static bool sc_lookup_enum_val(const ScSemaContext *ctx, ScSymId name, int64_t *out_val) {
-    for (size_t i = 0; i < ctx->enum_count; ++i) {
+    size_t total = 0U;
+    for (size_t i = 0U; i < ctx->enum_count; ++i) {
+        total += ctx->enums[i]->variant_count;
+    }
+    if (total == 0U) return false;
+    struct TcEnumVarKey stack[128];
+    struct TcEnumVarKey *vars = total <= 128U ? stack : malloc(total * sizeof(*vars));
+    if (vars == nullptr) abort();
+    size_t pos = 0U;
+    for (size_t i = 0U; i < ctx->enum_count; ++i) {
         const ScEnumInfo *ei = ctx->enums[i];
-        for (size_t v = 0; v < ei->variant_count; ++v) {
-            if (ei->variants[v].name == name) {
-                *out_val = ei->variants[v].value;
-                return true;
-            }
+        for (size_t v = 0U; v < ei->variant_count; ++v) {
+            vars[pos++] = (struct TcEnumVarKey){
+                .name = ei->variants[v].name,
+                .value = ei->variants[v].value,
+            };
         }
     }
-    return false;
+    struct TcEnumValOut res = tc_lookup_enum_val(
+        (sc_slice_c_struct_TcEnumVarKey){ .ptr = vars, .len = total }, name);
+    if (vars != stack) free(vars);
+    if (!res.found) return false;
+    *out_val = res.value;
+    return true;
 }
 
 static ScType *sc_lookup_typedef(const ScTypeChecker *tc, ScSymId name) {
-    for (size_t i = 0; i < tc->td_count; ++i) {
-        if (tc->typedefs[i].name == name) {
-            return tc->typedefs[i].type;
-        }
+    size_t n = tc->td_count;
+    if (n == 0U) return nullptr;
+    uint32_t stack[128];
+    uint32_t *names = n <= 128U ? stack : malloc(n * sizeof(*names));
+    if (names == nullptr) abort();
+    for (size_t i = 0U; i < n; ++i) {
+        names[i] = tc->typedefs[i].name;
     }
-    return nullptr;
+    size_t idx = tc_lookup_name_first((sc_slice_c_uint32_t){ .ptr = names, .len = n }, name);
+    if (names != stack) free(names);
+    return idx == SIZE_MAX ? nullptr : tc->typedefs[idx].type;
 }
 
 static bool sc_is_banned_unsafe_libc(const char *name) {
@@ -1688,76 +1858,14 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
 }
 
 static bool sc_type_is_atomic_scalar(const ScType *t) {
-    if (t == nullptr || t->kind != SC_TY_PRIM) return false;
-    return t->prim == SC_PRIM_BOOL || sc_type_is_integer(t);
+    if (t == nullptr) return false;
+    return tc_is_atomic_scalar((enum TcTypeKind)t->kind,
+                               t->kind == SC_TY_PRIM ? (enum TcPrimKind)t->prim : TC_PRIM_VOID);
 }
 
 static bool sc_is_assignable(const ScType *dst, const ScType *src) {
     if (dst == nullptr || src == nullptr) return false;
-    if (dst->kind == SC_TY_ERROR || src->kind == SC_TY_ERROR) return true;
-    if (dst->kind == SC_TY_PTR && src->kind == SC_TY_NULLPTR) {
-        return dst->ptr.is_nullable;
-    }
-    if (dst->kind == SC_TY_PTR && dst->ptr.inner->kind == SC_TY_FUNC && src->kind == SC_TY_FUNC) {
-        return sc_types_equal(dst->ptr.inner, src);
-    }
-    if (dst->kind == SC_TY_PTR && src->kind == SC_TY_PTR) {
-        /* Cannot assign nullable pointer into non-null pointer without narrowing */
-        if (src->ptr.is_nullable && !dst->ptr.is_nullable) {
-            return false;
-        }
-        /* A borrow never becomes an owner: dropping it would free memory
-         * this pointer does not own, a stack slot or another owner's. */
-        if (dst->ptr.is_owned && !src->ptr.is_owned) {
-            return false;
-        }
-        /* Nor does an owner become a borrow: the borrow would take the only
-         * reference, which nothing drops. Lend it with &*p instead. */
-        if (!dst->ptr.is_owned && src->ptr.is_owned) {
-            return false;
-        }
-        /* Cannot assign const T* to mutable T*, nor drop volatile or restrict */
-        if (sc_quals_dropped(sc_type_quals(dst->ptr.inner), sc_type_quals(src->ptr.inner))) {
-            return false;
-        }
-        /* A typed object can be viewed as opaque. Its type may only be
-         * recovered by a checked operation that preserves its provenance. */
-        if (dst->ptr.inner->kind == SC_TY_PRIM && dst->ptr.inner->prim == SC_PRIM_VOID &&
-            src->ptr.inner->kind != SC_TY_FUNC && !dst->ptr.is_owned) {
-            return true;
-        }
-        return sc_types_equal(dst->ptr.inner, src->ptr.inner);
-    }
-    if (dst->kind == SC_TY_SLICE && src->kind == SC_TY_SLICE) {
-        if (sc_quals_dropped(sc_slice_elem_quals(dst), sc_slice_elem_quals(src))) {
-            return false;
-        }
-        if (dst->slice.is_owned != src->slice.is_owned) {
-            return false;
-        }
-        return sc_types_equal(dst->slice.elem, src->slice.elem);
-    }
-    /* An array parameter is a view of the caller's array: T[N] may be read as
-     * const T[N], at any number of dimensions, and const T[N] stays const. */
-    if (dst->kind == SC_TY_ARRAY && src->kind == SC_TY_ARRAY &&
-        sc_quals_dropped(sc_type_quals(dst), sc_type_quals(src))) {
-        return false;
-    }
-    if (src->kind == SC_TY_PRIM && src->prim == SC_PRIM_BOOL && sc_type_is_integer(dst)) {
-        return true;
-    }
-    if (sc_type_is_numeric(dst) && sc_type_is_numeric(src)) {
-        return true;
-    }
-    if ((dst->kind == SC_TY_ENUM && sc_type_is_integer(src)) ||
-        (sc_type_is_integer(dst) && src->kind == SC_TY_ENUM)) {
-        return true;
-    }
-    if (dst->kind == SC_TY_PRIM && dst->prim == SC_PRIM_BOOL &&
-        src->kind == SC_TY_PRIM && src->prim == SC_PRIM_BOOL) {
-        return true;
-    }
-    return sc_types_equal(dst, src);
+    return tc_is_assignable(tc_assign_in(dst, src, false, false));
 }
 
 static const ScStmt *sc_lookup_arena(const ScTypeChecker *tc, ScSymId name) {
@@ -1772,24 +1880,24 @@ static bool sc_is_lvalue(const ScExpr *e);
 /* The array is an object, or `?:` selects one: its elements outlive the
  * expression. The array in a call's result, for example, does not. */
 static bool sc_is_stored_array(const ScExpr *e) {
-    if (e->kind == SC_EXPR_TERNARY) {
+    if (tc_classify_stored_array_node(tc_lvalue_node(e)) == TC_LV_SPLIT_TERNARY) {
         return sc_is_stored_array(e->ternary.then_expr) && sc_is_stored_array(e->ternary.else_expr);
     }
     return sc_is_lvalue(e);
 }
 
 static bool sc_is_lvalue(const ScExpr *e) {
-    while (e->kind == SC_EXPR_MEMBER) {
-        if (e->member.is_arrow) return true;
-        e = e->member.base;
+    for (;;) {
+        enum TcLvalueStep step = tc_classify_lvalue_node(tc_lvalue_node(e));
+        if (step == TC_LV_FOLLOW_MEMBER) {
+            e = e->member.base;
+            continue;
+        }
+        if (step == TC_LV_CHECK_STORED_INDEX) {
+            return sc_is_stored_array(e->index.base);
+        }
+        return step == TC_LV_TRUE;
     }
-    if (e->kind == SC_EXPR_INDEX) {
-        const ScType *base = e->index.base->ty;
-        if (base != nullptr && base->kind == SC_TY_ARRAY) return sc_is_stored_array(e->index.base);
-        return e->index.crt_argc == nullptr && !e->index.cstr_bytes;
-    }
-    return e->kind == SC_EXPR_IDENT || (e->kind == SC_EXPR_INIT_LIST && e->init_list.type != nullptr) ||
-           (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR);
 }
 
 static bool sc_is_char_pointer(const ScType *ty) {
@@ -1844,10 +1952,12 @@ static void sc_mutex_moves(ScTypeChecker *tc, const ScType *type, ScSpan span) {
  * so it must be clear here which mutex that is. A field is never the global
  * mutex that a contract names. */
 static bool sc_names_mutex(const ScTypeChecker *tc, const ScExpr *arg) {
-    if (arg->kind != SC_EXPR_UNARY || arg->unary.op != SC_TOK_AMP) return false;
-    const ScExpr *mutex = arg->unary.operand;
-    if (mutex->kind == SC_EXPR_MEMBER) return true;
-    return mutex->kind == SC_EXPR_IDENT && sc_lookup_sym_scoped(tc, mutex->ident) != nullptr;
+    bool is_amp = arg->kind == SC_EXPR_UNARY && arg->unary.op == SC_TOK_AMP;
+    const ScExpr *mutex = is_amp ? arg->unary.operand : nullptr;
+    bool is_member = mutex != nullptr && mutex->kind == SC_EXPR_MEMBER;
+    bool is_ident = mutex != nullptr && mutex->kind == SC_EXPR_IDENT;
+    bool ident_found = is_ident && sc_lookup_sym_scoped(tc, mutex->ident) != nullptr;
+    return tc_names_mutex(is_amp, is_member, is_ident, ident_found);
 }
 
 static void sc_check_manual_lock(ScTypeChecker *tc, const ScExpr *call, const ScBuiltin *row) {
@@ -1876,73 +1986,103 @@ static void sc_check_manual_lock(ScTypeChecker *tc, const ScExpr *call, const Sc
 static void sc_check_write_target(ScTypeChecker *tc, const ScExpr *t, ScSpan span) {
     if (t == nullptr || t->ty == nullptr || t->ty == tc->ctx->ty_error) return;
     sc_mutex_moves(tc, t->ty, span);
-    bool lvalue = sc_is_lvalue(t);
+    struct TcWriteIn in = {
+        .target_kind = (enum TcTypeKind)t->ty->kind,
+        .target_is_const = sc_type_quals(t->ty).is_const,
+        .target_has_const_member = t->ty->kind == SC_TY_STRUCT && t->ty->record->has_const_member,
+        .is_lvalue = sc_is_lvalue(t),
+        .is_ident = t->kind == SC_EXPR_IDENT,
+        .is_index = t->kind == SC_EXPR_INDEX,
+        .index_base_is_const_slice = t->kind == SC_EXPR_INDEX &&
+                                     t->index.base->ty != nullptr &&
+                                     t->index.base->ty->kind == SC_TY_SLICE &&
+                                     t->index.base->ty->slice.is_const_elem,
+        .is_member = t->kind == SC_EXPR_MEMBER,
+        .member_base_kind = TC_TY_ERROR,
+    };
     if (t->kind == SC_EXPR_IDENT) {
         const ScSymEntry *sym = sc_lookup_sym_scoped(tc, t->ident);
-        lvalue = sym != nullptr && sym->type != nullptr && sym->type->kind != SC_TY_FUNC;
-        /* `const T[_Slice] s` declares const elements (Q10): a local `s` may be re-sliced,
-         * but global/static const slices live in shared static storage and cannot be reassigned. */
-        if (lvalue && sym->is_const && (sym->type->kind != SC_TY_SLICE || sym->is_static_storage)) {
+        in.ident_found = sym != nullptr;
+        in.ident_has_type = sym != nullptr && sym->type != nullptr;
+        in.ident_type_kind = in.ident_has_type ? (enum TcTypeKind)sym->type->kind : TC_TY_ERROR;
+        in.ident_is_const = sym != nullptr && sym->is_const;
+        in.ident_is_static_storage = sym != nullptr && sym->is_static_storage;
+    }
+    if (t->kind == SC_EXPR_MEMBER) {
+        const ScType *bt = t->member.base->ty;
+        if (bt != nullptr && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
+        if (bt != nullptr) {
+            in.member_base_kind = (enum TcTypeKind)bt->kind;
+            if (bt->kind == SC_TY_STRUCT) {
+                const ScStructInfo *si = bt->record;
+                ScSymId fname = t->member.field;
+                in.member_is_tagged_tag = si->is_tagged_union && fname == si->tagged_by;
+                for (size_t fi = 0; fi < si->field_count; ++fi) {
+                    if (si->fields[fi].name == fname && si->fields[fi].is_count_locked) {
+                        in.member_is_count_locked = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    enum TcWriteErr err = tc_check_write_target(in);
+    switch (err) {
+        case TC_WRITE_OK:
+            return;
+        case TC_WRITE_CONST_OBJECT:
             sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign to a const object");
             return;
-        }
-    }
-    if (!lvalue || t->ty->kind == SC_TY_FUNC || t->ty->kind == SC_TY_ARRAY) {
-        sc_diag_error(tc->ctx->diag, "SC0229", span, "assignment target is not a modifiable lvalue");
-        return;
-    }
-    if (sc_type_quals(t->ty).is_const) {
-        sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign to a const object");
-        return;
-    }
-    if (t->ty->kind == SC_TY_STRUCT && t->ty->record->has_const_member) {
-        sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign to a record that has a const member");
-        return;
-    }
-    if (t->kind == SC_EXPR_INDEX && t->index.base->ty != nullptr && t->index.base->ty->kind == SC_TY_SLICE &&
-        t->index.base->ty->slice.is_const_elem) {
-        sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign through a slice of const elements");
-        return;
-    }
-    if (t->kind != SC_EXPR_MEMBER) return;
-    const ScType *bt = t->member.base->ty;
-    if (bt != nullptr && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
-    if (bt == nullptr) return;
-    if (bt->kind == SC_TY_SLICE) {
-        sc_diag_error(tc->ctx->diag, "SC0230", span,
-                      "a slice's length and pointer are read-only; re-slice (`s = s[lo..hi]`) instead");
-        return;
-    }
-    if (bt->kind != SC_TY_STRUCT) return;
-    const ScStructInfo *si = bt->record;
-    ScSymId fname = t->member.field;
-    if (si->is_tagged_union && fname == si->tagged_by) {
-        sc_diag_error(tc->ctx->diag, "SC0502", span,
-                      "cannot directly mutate tagged-union tag field; assign the whole struct atomically");
-    }
-    for (size_t fi = 0; fi < si->field_count; ++fi) {
-        if (si->fields[fi].name == fname && si->fields[fi].is_count_locked) {
+        case TC_WRITE_NOT_LVALUE:
+            sc_diag_error(tc->ctx->diag, "SC0229", span, "assignment target is not a modifiable lvalue");
+            return;
+        case TC_WRITE_CONST_MEMBER:
+            sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign to a record that has a const member");
+            return;
+        case TC_WRITE_CONST_SLICE_ELEM:
+            sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign through a slice of const elements");
+            return;
+        case TC_WRITE_SLICE_META:
+            sc_diag_error(tc->ctx->diag, "SC0230", span,
+                          "a slice's length and pointer are read-only; re-slice (`s = s[lo..hi]`) instead");
+            return;
+        case TC_WRITE_TAGGED_LOCK:
+            sc_diag_error(tc->ctx->diag, "SC0502", span,
+                          "cannot directly mutate tagged-union tag field; assign the whole struct atomically");
+            return;
+        case TC_WRITE_COUNT_LOCK:
             sc_diag_error(tc->ctx->diag, "SC0503", span,
                           "cannot independently mutate counted_by/sized_by pointer or length field in Safe C23");
-        }
+            return;
+        case TC_WRITE_TAGGED_AND_COUNT_LOCK:
+            sc_diag_error(tc->ctx->diag, "SC0502", span,
+                          "cannot directly mutate tagged-union tag field; assign the whole struct atomically");
+            sc_diag_error(tc->ctx->diag, "SC0503", span,
+                          "cannot independently mutate counted_by/sized_by pointer or length field in Safe C23");
+            return;
     }
 }
 
 /* A field designator sets the position for the next positional initializer. */
 static size_t sc_init_field(const ScStructInfo *record, ScSymId name, size_t *next) {
-    size_t field = *next;
-    if (name != SC_SYM_NONE) {
-        for (field = 0; field < record->field_count; ++field) {
-            if (record->fields[field].name == name) break;
-        }
-    } else {
-        while (field < record->field_count && record->fields[field].is_bitfield &&
-               record->fields[field].name == SC_SYM_NONE) {
-            ++field;
-        }
+    size_t n = record->field_count;
+    struct TcFieldMeta stack[64];
+    struct TcFieldMeta *meta = n <= 64U ? stack : malloc(n * sizeof(*meta));
+    if (n > 0U && meta == nullptr) abort();
+    for (size_t i = 0U; i < n; ++i) {
+        meta[i] = (struct TcFieldMeta){
+            .name = record->fields[i].name,
+            .is_bitfield = record->fields[i].is_bitfield,
+            .is_union_variant = record->fields[i].is_union_variant,
+            .zero_invalid = false,
+            .when_val = record->fields[i].when_val,
+        };
     }
-    if (field < record->field_count) *next = field + 1;
-    return field;
+    struct TcInitFieldOut res = tc_init_field(
+        (sc_slice_c_struct_TcFieldMeta){ .ptr = meta, .len = n }, name, *next);
+    if (meta != stack) free(meta);
+    *next = res.next;
+    return res.field;
 }
 
 /* Materialize implicit braces for subarrays so the checker and native
@@ -2011,20 +2151,7 @@ static void sc_static_bitfield(const ScTypeChecker *tc, const ScStructField *fie
  * first element, whose constness it keeps. */
 static bool sc_assignable_but_null(const ScType *dst, const ScType *src, bool decay) {
     if (dst == nullptr || src == nullptr) return false;
-    if (dst->kind == SC_TY_PTR && src->kind == SC_TY_PTR && src->ptr.is_nullable && !dst->ptr.is_nullable) {
-        ScType narrowed = *src;
-        narrowed.ptr.is_nullable = false;
-        return sc_is_assignable(dst, &narrowed);
-    }
-    if (decay && dst->kind == SC_TY_PTR && src->kind == SC_TY_ARRAY && src->array.elem != nullptr) {
-        ScType elem = *src->array.elem;
-        elem.is_const |= src->is_const;
-        elem.is_volatile |= src->is_volatile;
-        ScType first = { .kind = SC_TY_PTR };
-        first.ptr.inner = &elem;
-        return sc_is_assignable(dst, &first);
-    }
-    return sc_is_assignable(dst, src);
+    return tc_is_assignable(tc_assign_in(dst, src, true, decay));
 }
 
 /* A value initializing a slot of type `dst` (a variable, a
@@ -2034,9 +2161,7 @@ static bool sc_assignable_but_null(const ScType *dst, const ScType *src, bool de
 /* An _Owned pointer or slice going into a borrowed slot of the same kind. */
 static bool sc_owner_into_borrow(const ScType *dst, const ScType *src) {
     if (dst == nullptr || src == nullptr) return false;
-    if (dst->kind == SC_TY_PTR && src->kind == SC_TY_PTR) return src->ptr.is_owned && !dst->ptr.is_owned;
-    if (dst->kind == SC_TY_SLICE && src->kind == SC_TY_SLICE) return src->slice.is_owned && !dst->slice.is_owned;
-    return false;
+    return tc_owner_into_borrow(tc_type_desc(dst), tc_type_desc(src));
 }
 
 static const char SC_OWNER_INTO_BORROW[] =
@@ -2072,13 +2197,6 @@ static bool sc_place_projects_into_cell(const ScExpr *e) {
     return false;
 }
 
-/* C23 <stdckdint.h> §7.20.1: standard signed or unsigned integer types
- * (excludes plain char, bool, _BitInt(N), and enumerated types). */
-static bool sc_is_stdckdint_type(const ScType *ty) {
-    if (ty == nullptr || ty->kind != SC_TY_PRIM) return false;
-    return tc_is_stdckdint_prim((enum TcPrimKind)ty->prim);
-}
-
 static bool sc_type_holds_pointer(const ScType *t) {
     if (t == nullptr) return false;
     if (t->kind == SC_TY_ARRAY) return sc_type_holds_pointer(t->array.elem);
@@ -2105,9 +2223,12 @@ static bool sc_call_may_keep_pointer(const ScType *fty) {
 }
 
 static void sc_check_call_args(ScTypeChecker *tc, const ScExpr *call, const ScType *fty) {
-    if (!fty->func.is_variadic && call->call.arg_count != fty->func.param_count) {
+    enum TcCallArityErr arity = tc_check_call_arity(fty->func.is_variadic,
+                                                    call->call.arg_count,
+                                                    fty->func.param_count);
+    if (arity != TC_ARITY_OK) {
         sc_diag_error(tc->ctx->diag, "SC0214", call->span,
-                      call->call.arg_count < fty->func.param_count
+                      arity == TC_ARITY_TOO_FEW
                           ? "too few arguments in function call"
                           : "too many arguments in function call");
     }
@@ -2115,35 +2236,47 @@ static void sc_check_call_args(ScTypeChecker *tc, const ScExpr *call, const ScTy
         const ScType *type = call->call.args[i]->ty;
         if (type != nullptr && type->kind == SC_TY_STRUCT) sc_mutex_moves(tc, type, call->call.args[i]->span);
     }
+    bool may_keep = sc_call_may_keep_pointer(fty);
     for (size_t i = 0; i < call->call.arg_count && i < fty->func.param_count; ++i) {
         const ScExpr *arg = call->call.args[i];
         const ScType *param = fty->func.params[i];
         if (arg->ty == nullptr || arg->ty->kind == SC_TY_ERROR || param == nullptr) continue;
-        bool to_pointer = arg->ty->kind == SC_TY_ARRAY && (param->kind == SC_TY_PTR || param->kind == SC_TY_ARRAY);
-        if (to_pointer &&
-            sc_place_projects_into_cell(arg)) {
-            sc_diag_error(tc->ctx->diag, "SC0704", arg->span,
-                          "cannot form a pointer into a [[sc::cell]]'s inner array storage");
-            continue;
-        }
-        if (to_pointer && !sc_is_stored_array(arg) &&
-            sc_call_may_keep_pointer(fty)) {
-            sc_diag_error(tc->ctx->diag, "SC0229", arg->span,
-                          "this array is an rvalue, and the function could keep a pointer to it");
-            continue;
-        }
-        if (sc_assignable_but_null(param, arg->ty, true)) continue;
+        bool stdout_ok = false;
         if (i == 0 && (fty == tc->stdout_type || fty == tc->stderr_type) &&
             call->call.extent_check != nullptr) {
             ScType byte = { .kind = SC_TY_PRIM, .prim = SC_PRIM_U8, .is_const = true };
             ScType bytes = { .kind = SC_TY_PTR, .ptr.inner = &byte };
-            if (sc_assignable_but_null(&bytes, arg->ty, true)) {
-                call->call.extent_check->stdout_byte_arg = true;
-                continue;
-            }
+            stdout_ok = sc_assignable_but_null(&bytes, arg->ty, true);
         }
-        sc_diag_error(tc->ctx->diag, "SC0214", arg->span,
-                      sc_owner_into_borrow(param, arg->ty) ? SC_OWNER_INTO_BORROW : "incompatible argument type");
+        bool is_arr = arg->ty->kind == SC_TY_ARRAY;
+        enum TcCallArgErr err = tc_check_call_arg((struct TcCallArgIn){
+            .assign = tc_assign_in(param, arg->ty, true, true),
+            .projects_into_cell = is_arr && sc_place_projects_into_cell(arg),
+            .is_stored_array = !is_arr || sc_is_stored_array(arg),
+            .call_may_keep_pointer = may_keep,
+            .stdout_byte_fallback_ok = stdout_ok,
+        });
+        switch (err) {
+            case TC_CARG_OK:
+                break;
+            case TC_CARG_CELL_ARRAY_PTR:
+                sc_diag_error(tc->ctx->diag, "SC0704", arg->span,
+                              "cannot form a pointer into a [[sc::cell]]'s inner array storage");
+                break;
+            case TC_CARG_RVALUE_ARRAY_ESCAPE:
+                sc_diag_error(tc->ctx->diag, "SC0229", arg->span,
+                              "this array is an rvalue, and the function could keep a pointer to it");
+                break;
+            case TC_CARG_STDOUT_BYTE_ARG:
+                call->call.extent_check->stdout_byte_arg = true;
+                break;
+            case TC_CARG_OWNER_INTO_BORROW:
+                sc_diag_error(tc->ctx->diag, "SC0214", arg->span, SC_OWNER_INTO_BORROW);
+                break;
+            case TC_CARG_INCOMPATIBLE:
+                sc_diag_error(tc->ctx->diag, "SC0214", arg->span, "incompatible argument type");
+                break;
+        }
     }
 }
 
@@ -2179,21 +2312,60 @@ static void sc_reject_zeroed(ScTypeChecker *tc, const ScType *t, ScSpan span, co
 static void sc_check_init_omissions(ScTypeChecker *tc, const ScExpr *list, const ScType *type, const bool *covered) {
     if (type == nullptr) return;
     size_t count = list->init_list.count;
-    if (type->kind == SC_TY_ARRAY) {
-        if (type->array.elem != nullptr && count < type->array.len) {
-            sc_reject_zeroed(tc, type->array.elem, list->span, "an array element past the last one given");
-        }
-    } else if (type->kind == SC_TY_STRUCT && !type->record->is_union) {
-        const ScStructInfo *r = type->record;
-        for (size_t f = 0; f < r->field_count; ++f) {
-            if (covered[f] || r->fields[f].is_union_variant || !sc_zero_is_invalid(r->fields[f].type)) continue;
+    bool zero_inv = type->kind == SC_TY_ARRAY
+                        ? (type->array.elem != nullptr && sc_zero_is_invalid(type->array.elem))
+                        : (type->kind == SC_TY_STRUCT ? false : sc_zero_is_invalid(type));
+    enum TcInitOmitKind kind = tc_check_init_omission_kind(
+        (enum TcTypeKind)type->kind,
+        type->kind == SC_TY_STRUCT && type->record->is_union,
+        type->kind == SC_TY_ARRAY && type->array.elem != nullptr,
+        type->kind == SC_TY_ARRAY ? type->array.len : 0ULL,
+        count, zero_inv);
+    if (kind == TC_OMIT_ARRAY_TAIL) {
+        sc_reject_zeroed(tc, type->array.elem, list->span, "an array element past the last one given");
+        return;
+    }
+    if (kind == TC_OMIT_EMPTY_SCALAR) {
+        sc_reject_zeroed(tc, type, list->span, "the initialized value");
+        return;
+    }
+    if (kind != TC_OMIT_STRUCT_FIELDS) return;
+
+    const ScStructInfo *r = type->record;
+    size_t n = r->field_count;
+    if (n == 0U) return;
+    struct TcFieldMeta meta_stack[64];
+    uint8_t cov_stack[64];
+    uint8_t rej_stack[64];
+    struct TcFieldMeta *meta = n <= 64U ? meta_stack : malloc(n * sizeof(*meta));
+    uint8_t *cov = n <= 64U ? cov_stack : malloc(n * sizeof(*cov));
+    uint8_t *rej = n <= 64U ? rej_stack : malloc(n * sizeof(*rej));
+    if (meta == nullptr || cov == nullptr || rej == nullptr) abort();
+    for (size_t f = 0U; f < n; ++f) {
+        meta[f] = (struct TcFieldMeta){
+            .name = r->fields[f].name,
+            .is_bitfield = r->fields[f].is_bitfield,
+            .is_union_variant = r->fields[f].is_union_variant,
+            .zero_invalid = sc_zero_is_invalid(r->fields[f].type),
+            .when_val = r->fields[f].when_val,
+        };
+        cov[f] = covered[f] ? 1U : 0U;
+    }
+    size_t rejected = tc_find_omitted_fields(
+        (sc_slice_c_struct_TcFieldMeta){ .ptr = meta, .len = n },
+        (sc_slice_c_uint8_t){ .ptr = cov, .len = n },
+        (sc_slice_uint8_t){ .ptr = rej, .len = n });
+    if (rejected > 0U) {
+        for (size_t f = 0U; f < n; ++f) {
+            if (rej[f] == 0U) continue;
             char what[128];
             snprintf(what, sizeof what, "field `%s`", sc_intern_str(tc->ctx->intern, r->fields[f].name));
             sc_reject_zeroed(tc, r->fields[f].type, list->span, what);
         }
-    } else if (count == 0) {
-        sc_reject_zeroed(tc, type, list->span, "the initialized value");
     }
+    if (meta != meta_stack) free(meta);
+    if (cov != cov_stack) free(cov);
+    if (rej != rej_stack) free(rej);
 }
 
 /* A tagged union built in Safe C23 names its active variant with a
@@ -2202,41 +2374,52 @@ static void sc_check_init_omissions(ScTypeChecker *tc, const ScExpr *list, const
  * zeroed must be able to hold zero: not a non-nullable owned pointer. */
 static void sc_check_tagged_init(ScTypeChecker *tc, const ScExpr *list, const ScStructInfo *r) {
     ScDiagEngine *diag = tc->ctx->diag;
-    const ScInitItem *tag_item = nullptr;
-    const ScInitItem *variant_item = nullptr;
-    const ScStructField *variant = nullptr;
-    for (size_t i = 0; i < list->init_list.count; ++i) {
-        const ScInitItem *item = &list->init_list.items[i];
-        if (item->destination >= r->field_count) continue;
-        const ScStructField *fd = &r->fields[item->destination];
-        if (fd->name == r->tagged_by) {
-            tag_item = item;
-        } else if (fd->is_union_variant) {
-            if (variant != nullptr) {
-                sc_diag_error(diag, "SC0504", item->span,
-                              "a tagged-union initializer may set only one variant");
-                return;
-            }
-            variant_item = item;
-            variant = fd;
-        }
+    size_t nf = r->field_count;
+    size_t ni = list->init_list.count;
+    struct TcFieldMeta meta_stack[64];
+    struct TcInitItemDesc item_stack[64];
+    struct TcFieldMeta *meta = nf <= 64U ? meta_stack : malloc(nf * sizeof(*meta));
+    struct TcInitItemDesc *items = ni <= 64U ? item_stack : malloc(ni * sizeof(*items));
+    if ((nf > 0U && meta == nullptr) || (ni > 0U && items == nullptr)) abort();
+    for (size_t f = 0U; f < nf; ++f) {
+        meta[f] = (struct TcFieldMeta){
+            .name = r->fields[f].name,
+            .is_bitfield = r->fields[f].is_bitfield,
+            .is_union_variant = r->fields[f].is_union_variant,
+            .zero_invalid = sc_zero_is_invalid(r->fields[f].type),
+            .when_val = r->fields[f].when_val,
+        };
+    }
+    for (size_t i = 0U; i < ni; ++i) {
+        items[i] = (struct TcInitItemDesc){ .destination = list->init_list.items[i].destination };
+    }
+    struct TcTaggedScanOut scan = tc_tagged_init_scan(
+        (sc_slice_c_struct_TcFieldMeta){ .ptr = meta, .len = nf },
+        r->tagged_by,
+        (sc_slice_c_struct_TcInitItemDesc){ .ptr = items, .len = ni });
+    if (scan.err == TC_TINIT_MULTI_VARIANT) {
+        sc_diag_error(diag, "SC0504", list->init_list.items[scan.bad_item_idx].span,
+                      "a tagged-union initializer may set only one variant");
+        if (meta != meta_stack) free(meta);
+        if (items != item_stack) free(items);
+        return;
     }
     int64_t tag = 0;
-    if (tag_item != nullptr && !sc_fold_tag(tc, tag_item->value, &tag)) {
-        sc_diag_error(diag, "SC0504", tag_item->span,
+    bool tag_ok = !scan.has_tag_item || sc_fold_tag(tc, list->init_list.items[scan.tag_item_idx].value, &tag);
+    struct TcTaggedVerifyOut ver = tc_tagged_init_verify(
+        (sc_slice_c_struct_TcFieldMeta){ .ptr = meta, .len = nf },
+        scan.has_tag_item, tag_ok, tag, scan.has_variant, scan.variant_field_idx);
+    if (meta != meta_stack) free(meta);
+    if (items != item_stack) free(items);
+
+    if (ver.err == TC_TINIT_NON_CONST_TAG) {
+        sc_diag_error(diag, "SC0504", list->init_list.items[scan.tag_item_idx].span,
                       "a tagged union's tag must be a constant in Safe C23; assign a whole value per tag instead");
-        return;
-    }
-    if (variant != nullptr) {
-        if (variant->when_val != tag) {
-            sc_diag_error(diag, "SC0504", variant_item->span,
-                          "this variant is not the one the initializer's tag selects");
-        }
-        return;
-    }
-    for (size_t f = 0; f < r->field_count; ++f) {
-        const ScStructField *fd = &r->fields[f];
-        if (fd->is_union_variant && fd->when_val == tag && sc_zero_is_invalid(fd->type)) {
+    } else if (ver.err == TC_TINIT_VARIANT_MISMATCH) {
+        sc_diag_error(diag, "SC0504", list->init_list.items[scan.variant_item_idx].span,
+                      "this variant is not the one the initializer's tag selects");
+    } else if (ver.err == TC_TINIT_ZERO_INVALID_VARIANT) {
+        for (size_t k = 0U; k < ver.zero_invalid_count; ++k) {
             sc_diag_error(diag, "SC0504", list->span,
                           "the active variant holds a non-nullable pointer and would be left zeroed; initialize it");
         }
@@ -2298,49 +2481,82 @@ static bool sc_select_generic(ScTypeChecker *tc, ScExpr *e) {
 
     size_t count = e->generic.count;
     ScType **types = sc_arena_alloc_array(tc->ctx->arena, ScType *, count);
-    ScExpr *selected = nullptr, *fallback = nullptr;
-    bool valid = true;
-    for (size_t i = 0; i < count; ++i) {
+    struct TcGenericAssoc assoc_stack[8];
+    enum TcGenericAssocErr err_stack[8];
+    uint8_t bad_incomp_stack[8];
+    uint8_t mat_stack[64];
+    if (count > 8U && count > SIZE_MAX / count) abort();
+    size_t mat_len = count * count;
+    struct TcGenericAssoc *assocs = count <= 8U ? assoc_stack : malloc(count * sizeof(*assocs));
+    enum TcGenericAssocErr *assoc_errs = count <= 8U ? err_stack : malloc(count * sizeof(*assoc_errs));
+    uint8_t *bad_incomp = count <= 8U ? bad_incomp_stack : malloc(count * sizeof(*bad_incomp));
+    uint8_t *mat = count <= 8U ? mat_stack : malloc(mat_len * sizeof(*mat));
+    if ((count > 0U && (assocs == nullptr || assoc_errs == nullptr || bad_incomp == nullptr)) ||
+        (mat_len > 0U && mat == nullptr)) abort();
+    if (mat_len > 0U) memset(mat, 0, mat_len);
+
+    for (size_t i = 0U; i < count; ++i) {
         const ScGenericAssociation *item = &e->generic.associations[i];
+        bad_incomp[i] = 0U;
         if (item->type == nullptr) {
-            if (fallback != nullptr) {
-                sc_diag_error(diag, "SC0242", item->span, "duplicate default in _Generic");
-                valid = false;
-            }
-            fallback = item->expr;
+            types[i] = nullptr;
+            assocs[i] = (struct TcGenericAssoc){
+                .is_default = true, .type_valid = false, .matches_control = false,
+            };
             continue;
         }
         ScType *type = sc_resolve_type(tc, item->type);
         if (!sc_complete_object_type(tc, type) || !sc_generic_type_known(type)) {
-            if (type != tc->ctx->ty_error) {
-                sc_diag_error(diag, "SC0244", item->span, "_Generic association requires a complete object type");
-            }
-            valid = false;
+            types[i] = nullptr;
+            bad_incomp[i] = type != tc->ctx->ty_error ? 1U : 0U;
+            assocs[i] = (struct TcGenericAssoc){
+                .is_default = false, .type_valid = false, .matches_control = false,
+            };
             continue;
         }
         types[i] = type;
-        for (size_t j = 0; j < i; ++j) {
+        for (size_t j = 0U; j < i; ++j) {
             if (types[j] != nullptr && sc_ctype_generic_compatible(target, type, types[j])) {
-                sc_diag_error(diag, "SC0242", item->span, "duplicate compatible type in _Generic");
-                valid = false;
-                break;
+                mat[i * count + j] = 1U;
             }
         }
-        if (sc_ctype_generic_compatible(target, &converted, type)) {
-            if (selected != nullptr && valid) {
-                sc_diag_error(diag, "SC0242", item->span, "multiple _Generic associations match the controlling type");
-                valid = false;
-            }
-            selected = item->expr;
-        }
+        assocs[i] = (struct TcGenericAssoc){
+            .is_default = false,
+            .type_valid = true,
+            .matches_control = sc_ctype_generic_compatible(target, &converted, type),
+        };
     }
 
-    if (!valid) return false;
-    if (selected == nullptr) selected = fallback;
-    if (selected == nullptr) {
-        sc_diag_error(diag, "SC0243", e->span, "_Generic has no matching association or default");
+    struct TcGenericPlan plan = tc_select_generic_plan(
+        (sc_slice_c_struct_TcGenericAssoc){ .ptr = assocs, .len = count },
+        (sc_slice_c_uint8_t){ .ptr = mat, .len = mat_len },
+        (sc_slice_enum_TcGenericAssocErr){ .ptr = assoc_errs, .len = count });
+
+    for (size_t i = 0U; i < count; ++i) {
+        const ScGenericAssociation *item = &e->generic.associations[i];
+        if (bad_incomp[i] != 0U) {
+            sc_diag_error(diag, "SC0244", item->span, "_Generic association requires a complete object type");
+        } else if (assoc_errs[i] == TC_GEN_AERR_DUP_DEFAULT) {
+            sc_diag_error(diag, "SC0242", item->span, "duplicate default in _Generic");
+        } else if (assoc_errs[i] == TC_GEN_AERR_DUP_TYPE) {
+            sc_diag_error(diag, "SC0242", item->span, "duplicate compatible type in _Generic");
+        } else if (assoc_errs[i] == TC_GEN_AERR_MULTI_MATCH) {
+            sc_diag_error(diag, "SC0242", item->span, "multiple _Generic associations match the controlling type");
+        }
+    }
+    if (assocs != assoc_stack) free(assocs);
+    if (assoc_errs != err_stack) free(assoc_errs);
+    if (bad_incomp != bad_incomp_stack) free(bad_incomp);
+    if (mat != mat_stack) free(mat);
+
+    if (!plan.ok) {
+        if (plan.no_match) {
+            sc_diag_error(diag, "SC0243", e->span, "_Generic has no matching association or default");
+        }
         return false;
     }
+    ScExpr *selected = e->generic.associations[plan.selected_idx].expr;
+    bool valid = true;
     for (size_t i = 0; i < count; ++i) {
         ScExpr *arm = e->generic.associations[i].expr;
         if (arm != selected && sc_check_unevaluated(tc, arm) == tc->ctx->ty_error) valid = false;
@@ -2439,9 +2655,12 @@ static ScType *sc_adopt_text(ScTypeChecker *tc, ScExpr *e, const ScType *want) {
  * asks for one. A declaration of that name in the program hides it. */
 static bool sc_is_bytes_call(const ScTypeChecker *tc, const ScExpr *e) {
     const ScExpr *callee = e->call.callee;
-    return callee->kind == SC_EXPR_IDENT &&
-           strcmp(sc_intern_str(tc->ctx->intern, callee->ident), "sc_bytes") == 0 &&
-           sc_lookup_sym_scoped(tc, callee->ident) == nullptr;
+    if (callee->kind != SC_EXPR_IDENT) return false;
+    const char *s = sc_intern_str(tc->ctx->intern, callee->ident);
+    size_t len = sc_intern_len(tc->ctx->intern, callee->ident);
+    return tc_is_bytes_call_name(
+        (sc_slice_c_uint8_t){ .ptr = (const uint8_t *)s, .len = len },
+        true, sc_lookup_sym_scoped(tc, callee->ident) != nullptr);
 }
 
 static ScType *sc_check_bytes_call(ScTypeChecker *tc, ScExpr *e) {
@@ -2450,7 +2669,9 @@ static ScType *sc_check_bytes_call(ScTypeChecker *tc, ScExpr *e) {
     if (text != nullptr && text->kind == SC_EXPR_INDEX && sc_check_expr(tc, text) == tc->ctx->ty_error) {
         return tc->ctx->ty_error;
     }
-    if (text == nullptr || (text->kind != SC_EXPR_STR && !sc_crt_string(text))) {
+    if (!tc_check_bytes_call_arg(e->call.arg_count,
+                                 text != nullptr && text->kind == SC_EXPR_STR,
+                                 text != nullptr && sc_crt_string(text))) {
         sc_diag_error(tc->ctx->diag, "SC0225", e->span,
                       "sc_bytes requires exactly one string literal or program argument, argv[i]");
         return tc->ctx->ty_error;
@@ -2519,12 +2740,25 @@ static ScType *sc_global_type(ScTypeChecker *tc, const ScDecl *d) {
 /* Typedefs and record fields are checked before global initializers. An earlier
  * object can still supply its type to sizeof or its constexpr value to a bound. */
 static size_t sc_earlier_global(const ScTypeChecker *tc, ScSymId name) {
-    for (size_t i = tc->earlier_decl_count; i > 0; --i) {
-        const ScDecl *decl = tc->earlier_decls[i - 1];
-        if (decl->kind == SC_DECL_GLOBAL && decl->name == name &&
-            (!decl->global.is_static || decl->tu_id == tc->current_tu_id)) return i - 1;
+    size_t n = tc->earlier_decl_count;
+    if (n == 0U) return SIZE_MAX;
+    struct TcGlobalKey stack[128];
+    struct TcGlobalKey *keys = n <= 128U ? stack : malloc(n * sizeof(*keys));
+    if (keys == nullptr) abort();
+    for (size_t i = 0U; i < n; ++i) {
+        const ScDecl *decl = tc->earlier_decls[i];
+        keys[i] = (struct TcGlobalKey){
+            .name = decl->name,
+            .tu_id = decl->tu_id,
+            .is_global = decl->kind == SC_DECL_GLOBAL,
+            .is_static = decl->kind == SC_DECL_GLOBAL && decl->global.is_static,
+        };
     }
-    return SIZE_MAX;
+    size_t idx = tc_lookup_earlier_global(
+        (sc_slice_c_struct_TcGlobalKey){ .ptr = keys, .len = n },
+        name, tc->current_tu_id);
+    if (keys != stack) free(keys);
+    return idx;
 }
 
 /* Integers, enums, bool, _BitInt and floating types: what casts convert
@@ -2559,76 +2793,93 @@ static void sc_check_cast(ScTypeChecker *tc, const ScType *dst, const ScType *sr
  * nullptr refers to nothing, so it leaves `_Static` alone. */
 static ScType *sc_join_pointers(ScTypeChecker *tc, const ScType *a, const ScType *b) {
     ScArena *arena = tc->ctx->arena;
-    if (a->kind != SC_TY_PTR) {
-        const ScType *swap = a;
-        a = b;
-        b = swap;
-    }
+    bool inners_eq = (a->kind == SC_TY_PTR && b->kind == SC_TY_PTR) &&
+                     sc_types_equal(a->ptr.inner, b->ptr.inner);
+    struct TcJoinPtrPlan plan = tc_join_pointers_plan((struct TcJoinPtrIn){
+        .a = tc_type_desc(a),
+        .b = tc_type_desc(b),
+        .inners_equal = inners_eq,
+    });
+    if (!plan.ok) return nullptr;
+    const ScType *base = plan.swapped ? b : a;
+    const ScType *other = plan.swapped ? a : b;
     ScType *joined = sc_arena_alloc(arena, ScType);
-    *joined = *a;
-    if (b->kind == SC_TY_NULLPTR) {
+    *joined = *base;
+    if (plan.is_nullptr_arm) {
         joined->ptr.is_nullable = true;
         return joined;
     }
-    if (b->kind != SC_TY_PTR) return nullptr;
-    joined->ptr.is_nullable |= b->ptr.is_nullable;
-    joined->ptr.is_noescape |= b->ptr.is_noescape;
-    joined->ptr.is_static_lt &= b->ptr.is_static_lt;
-
-    /* The arm that is `void *` or has more qualifiers names the pointee. */
-    ScType *x = a->ptr.inner, *y = b->ptr.inner;
-    ScQuals xq = sc_type_quals(x), yq = sc_type_quals(y);
-    bool from_b = sc_is_void(y) || (!sc_is_void(x) && sc_quals_dropped(xq, yq));
-    ScType *inner = from_b ? y : x;
-    /* It names the lifetime too, unless it is `_Static`: the other may not be. */
-    const ScType *lender = from_b ? b : a;
-    if (lender->ptr.is_static_lt) lender = from_b ? a : b;
+    joined->ptr.is_nullable = plan.is_nullable;
+    joined->ptr.is_noescape = plan.is_noescape;
+    joined->ptr.is_static_lt = plan.is_static_lt;
+    ScType *inner = plan.inner_from_other ? other->ptr.inner : base->ptr.inner;
+    const ScType *lender = plan.lifetime_from_other ? other : base;
     joined->ptr.lifetime = lender->ptr.lifetime;
-    ScQuals quals = { xq.is_const || yq.is_const, xq.is_volatile || yq.is_volatile, xq.is_restrict || yq.is_restrict };
-    /* Neither arm has them all. A row or slice keeps its qualifiers on its elements. */
-    if (!sc_quals_equal(sc_type_quals(inner), quals) && inner->kind != SC_TY_ARRAY && inner->kind != SC_TY_SLICE) {
+    if (plan.clone_inner_quals) {
         ScType *qualified = sc_arena_alloc(arena, ScType);
         *qualified = *inner;
-        qualified->is_const = quals.is_const;
-        qualified->is_volatile = quals.is_volatile;
-        qualified->is_restrict = quals.is_restrict;
+        qualified->is_const = plan.new_inner_quals.is_const;
+        qualified->is_volatile = plan.new_inner_quals.is_volatile;
+        qualified->is_restrict = plan.new_inner_quals.is_restrict;
         inner = qualified;
     }
     joined->ptr.inner = inner;
-    return sc_is_assignable(joined, a) && sc_is_assignable(joined, b) ? joined : nullptr;
+    return joined;
 }
 
 /* The type of `c ? a : b`, or nullptr with *why set if the arms do not mix. */
 static ScType *sc_join_arms(ScTypeChecker *tc, ScExpr *e, ScType *a, ScType *b, const char **why) {
-    if (a->kind == SC_TY_FUNC) a = sc_make_ptr(tc->ctx->arena, a, false, false);
-    if (b->kind == SC_TY_FUNC) b = sc_make_ptr(tc->ctx->arena, b, false, false);
-    if (a->kind == SC_TY_PTR || b->kind == SC_TY_PTR) {
-        *why = "conditional branches have incompatible pointer types";
-        return sc_join_pointers(tc, a, b);
+    bool a_arith = sc_is_arithmetic(tc, a);
+    bool b_arith = sc_is_arithmetic(tc, b);
+    struct TcJoinArmsPlan plan = tc_join_arms_plan((struct TcJoinArmsIn){
+        .a_kind = (enum TcTypeKind)a->kind,
+        .a_prim = a->kind == SC_TY_PRIM ? (enum TcPrimKind)a->prim : TC_PRIM_VOID,
+        .a_quals = tc_quals_from_sc(sc_type_quals(a)),
+        .a_array_len = a->kind == SC_TY_ARRAY ? a->array.len : 0ULL,
+        .a_arith = a_arith,
+        .a_is_float = a_arith && sc_ctype_of_type(tc->ctx->target, a).kind == SC_C_FLOAT,
+        .b_kind = (enum TcTypeKind)b->kind,
+        .b_prim = b->kind == SC_TY_PRIM ? (enum TcPrimKind)b->prim : TC_PRIM_VOID,
+        .b_quals = tc_quals_from_sc(sc_type_quals(b)),
+        .b_array_len = b->kind == SC_TY_ARRAY ? b->array.len : 0ULL,
+        .b_arith = b_arith,
+        .b_is_float = b_arith && sc_ctype_of_type(tc->ctx->target, b).kind == SC_C_FLOAT,
+        .array_elems_equal = a->kind == SC_TY_ARRAY && b->kind == SC_TY_ARRAY &&
+                             sc_types_equal(a->array.elem, b->array.elem),
+    });
+    if (plan.decay_a_func) a = sc_make_ptr(tc->ctx->arena, a, false, false);
+    if (plan.decay_b_func) b = sc_make_ptr(tc->ctx->arena, b, false, false);
+    switch (plan.action) {
+        case TC_JOIN_PTRS:
+            *why = "conditional branches have incompatible pointer types";
+            return sc_join_pointers(tc, a, b);
+        case TC_JOIN_ERR_PTRS:
+            *why = "conditional branches have incompatible pointer types";
+            return nullptr;
+        case TC_JOIN_ERR_ARRAY:
+            *why = "conditional branches have incompatible array types";
+            return nullptr;
+        case TC_JOIN_ARRAY: {
+            *why = "conditional branches have incompatible array types";
+            ScType *joined = sc_arena_alloc(tc->ctx->arena, ScType);
+            *joined = plan.array_from_b ? *b : *a;
+            joined->array.len = plan.array_len;
+            return joined;
+        }
+        case TC_JOIN_USE_A:
+            *why = "conditional branches have incompatible types";
+            return a;
+        case TC_JOIN_COMMON_FLOAT: {
+            e->ty = a;
+            ScType *common = sc_arena_alloc(tc->ctx->arena, ScType);
+            *common = sc_ctype_value_type(tc->ctx->target, tc->ctx->diag, e);
+            return common;
+        }
+        case TC_JOIN_ERR_TYPES:
+            *why = "conditional branches have incompatible types";
+            return nullptr;
     }
-    if (a->kind == SC_TY_ARRAY && b->kind == SC_TY_ARRAY) {
-        /* Either arm may be indexed, so the result has the shorter length, and
-         * is `const` or `volatile` if either arm is. */
-        *why = "conditional branches have incompatible array types";
-        ScQuals aq = sc_type_quals(a), bq = sc_type_quals(b);
-        bool from_b = sc_quals_dropped(aq, bq);
-        if (!sc_types_equal(a->array.elem, b->array.elem) || (from_b && sc_quals_dropped(bq, aq))) return nullptr;
-        ScType *joined = sc_arena_alloc(tc->ctx->arena, ScType);
-        *joined = from_b ? *b : *a;
-        joined->array.len = a->array.len < b->array.len ? a->array.len : b->array.len;
-        return joined;
-    }
-    if (sc_is_arithmetic(tc, a) && sc_is_arithmetic(tc, b)) {
-        if ((sc_ctype_of_type(tc->ctx->target, a).kind == SC_C_FLOAT) ==
-            (sc_ctype_of_type(tc->ctx->target, b).kind == SC_C_FLOAT)) return a;
-        /* A floating arm makes the result floating, even as an index or enum. */
-        e->ty = a;
-        ScType *common = sc_arena_alloc(tc->ctx->arena, ScType);
-        *common = sc_ctype_value_type(tc->ctx->target, tc->ctx->diag, e);
-        return common;
-    }
-    *why = "conditional branches have incompatible types";
-    return (a->kind == SC_TY_NULLPTR && b->kind == SC_TY_NULLPTR) || (sc_is_void(a) && sc_is_void(b)) ? a : nullptr;
+    return nullptr;
 }
 
 static bool sc_is_function(const ScType *t) {
@@ -4071,66 +4322,102 @@ static ScType *sc_check_spawn_call(ScTypeChecker *tc, ScExpr *e, const ScBuiltin
     ScArena *a = tc->ctx->arena;
     ScDiagEngine *diag = tc->ctx->diag;
     bool scoped = row->id == SC_BI_THREAD_SCOPE_SPAWN;
-    if (e->call.arg_count != row->sig.param_count) {
-        sc_diag_error(diag, "SC0214", e->span,
-                      scoped ? "sc_thread_scope_spawn requires exactly 3 arguments: (&scope, fn, arg)"
-                             : "sc_thread_spawn requires exactly 2 arguments: (fn, arg)");
-        return nullptr;
+    struct TcSpawnIn in = {
+        .scoped = scoped,
+        .arg_count = e->call.arg_count,
+        .expected_params = row->sig.param_count,
+    };
+    const ScExpr *fn = nullptr;
+    ScExpr *arg = nullptr;
+    ScType *fn_ty = nullptr;
+    if (e->call.arg_count == row->sig.param_count) {
+        if (scoped) {
+            const ScType *scope = e->call.args[0]->ty;
+            in.scope_is_error = sc_is_error_type(scope);
+            if (!in.scope_is_error) {
+                in.scope_kind = (enum TcTypeKind)scope->kind;
+                in.scope_is_owned = scope->kind == SC_TY_PTR && scope->ptr.is_owned;
+                in.scope_has_inner = scope->kind == SC_TY_PTR && scope->ptr.inner != nullptr;
+                if (in.scope_has_inner) {
+                    in.scope_inner_const = scope->ptr.inner->is_const;
+                    in.scope_inner_kind = (enum TcTypeKind)scope->ptr.inner->kind;
+                    in.scope_inner_is_thread_scope = scope->ptr.inner->kind == SC_TY_STRUCT &&
+                                                     scope->ptr.inner->record != nullptr &&
+                                                     scope->ptr.inner->record->is_thread_scope;
+                }
+            }
+        }
+        fn = e->call.args[scoped ? 1 : 0];
+        arg = e->call.args[scoped ? 2 : 1];
+        in.fn_arg_is_error = sc_is_error_type(fn->ty);
+        if (!in.fn_arg_is_error) {
+            fn_ty = fn->ty->kind == SC_TY_PTR ? fn->ty->ptr.inner : fn->ty;
+            if (fn_ty != nullptr) {
+                in.fn_ty_kind = (enum TcTypeKind)fn_ty->kind;
+                if (fn_ty->kind == SC_TY_FUNC) {
+                    in.fn_is_foreign_or_filc = fn_ty->func.is_foreign || fn_ty->func.is_filc_extern;
+                    in.fn_is_unsafe = fn_ty->func.is_unsafe;
+                    in.fn_is_variadic = fn_ty->func.is_variadic;
+                    in.fn_needs_direct_call = fn_ty->func.needs_direct_call;
+                    in.fn_requires_lock_count = fn_ty->func.requires_lock_count;
+                    in.fn_param_count = fn_ty->func.param_count;
+                    in.fn_has_ret = fn_ty->func.ret != nullptr;
+                    if (in.fn_has_ret) {
+                        in.fn_ret_kind = (enum TcTypeKind)fn_ty->func.ret->kind;
+                        in.fn_ret_prim = fn_ty->func.ret->kind == SC_TY_PRIM
+                                             ? (enum TcPrimKind)fn_ty->func.ret->prim
+                                             : TC_PRIM_VOID;
+                    }
+                }
+            }
+        }
     }
-    if (scoped) {
-        const ScType *scope = e->call.args[0]->ty;
-        if (sc_is_error_type(scope)) return nullptr;
-        if (scope->kind != SC_TY_PTR || scope->ptr.is_owned || scope->ptr.inner == nullptr ||
-            scope->ptr.inner->is_const || scope->ptr.inner->kind != SC_TY_STRUCT ||
-            scope->ptr.inner->record == nullptr || !scope->ptr.inner->record->is_thread_scope) {
+    enum TcSpawnErr err = tc_check_spawn_call(in);
+    switch (err) {
+        case TC_SPAWN_OK:
+            break;
+        case TC_SPAWN_SILENT_ERROR:
+            return nullptr;
+        case TC_SPAWN_ARITY_SCOPED:
+            sc_diag_error(diag, "SC0214", e->span,
+                          "sc_thread_scope_spawn requires exactly 3 arguments: (&scope, fn, arg)");
+            return nullptr;
+        case TC_SPAWN_ARITY_UNSCOPED:
+            sc_diag_error(diag, "SC0214", e->span,
+                          "sc_thread_spawn requires exactly 2 arguments: (fn, arg)");
+            return nullptr;
+        case TC_SPAWN_BAD_SCOPE:
             sc_diag_error(diag, "SC0703", e->call.args[0]->span,
                           "sc_thread_scope_spawn first argument must be a mutable pointer to ScThreadScope");
             return nullptr;
-        }
-    }
-    const ScExpr *fn = e->call.args[scoped ? 1 : 0];
-    ScExpr *arg = e->call.args[scoped ? 2 : 1];
-    if (sc_is_error_type(fn->ty)) return nullptr;
-    ScType *fn_ty = fn->ty->kind == SC_TY_PTR ? fn->ty->ptr.inner : fn->ty;
-    if (fn_ty == nullptr || fn_ty->kind != SC_TY_FUNC) {
-        sc_diag_error(diag, "SC0214", fn->span, "thread spawn callee must be a function or function pointer");
-        return nullptr;
-    }
-    if (fn_ty->func.is_foreign || fn_ty->func.is_filc_extern) {
-        sc_diag_error(diag, "SC0226", fn->span, "cannot spawn an unchecked foreign function");
-        return nullptr;
-    }
-    if (fn_ty->func.is_unsafe) {
-        sc_diag_error(diag, "SC0204", fn->span, "cannot spawn a compiler-reserved unsafe function");
-        return nullptr;
-    }
-    if (fn_ty->func.is_variadic) {
-        sc_diag_error(diag, "SC0205", fn->span, "cannot spawn a variadic function");
-        return nullptr;
-    }
-    if (fn_ty->func.needs_direct_call) {
-        sc_diag_error(diag, "SC0225", fn->span, "cannot spawn a direct-call built-in function");
-        return nullptr;
-    }
-    if (fn_ty->func.requires_lock_count > 0) {
-        sc_diag_emit(diag, SC_DIAG_ERROR, "SC0703", fn->span,
-                     "cannot spawn a [[sc::requires_lock]] function on another thread", nullptr, 0,
-                     "mutex ownership is thread-local and cannot transfer across thread spawn boundaries",
-                     "acquire the mutex inside the spawned thread using ScLockGuard / sc_lock_acquire");
-        return nullptr;
-    }
-    if (fn_ty->func.param_count != 1) {
-        sc_diag_error(diag, "SC0214", fn->span, "spawned thread function must accept exactly 1 argument");
-        return nullptr;
-    }
-    const ScType *ret = fn_ty->func.ret;
-    if (ret == nullptr ||
-        !(ret->kind == SC_TY_ENUM ||
-          (ret->kind == SC_TY_PRIM &&
-           (ret->prim == SC_PRIM_VOID || ret->prim == SC_PRIM_BOOL || sc_type_is_integer(ret))))) {
-        sc_diag_error(diag, "SC0214", fn->span,
-                      "spawned thread function must return void or a scalar integer/bool/enum type");
-        return nullptr;
+        case TC_SPAWN_NOT_FUNC:
+            sc_diag_error(diag, "SC0214", fn->span, "thread spawn callee must be a function or function pointer");
+            return nullptr;
+        case TC_SPAWN_FOREIGN:
+            sc_diag_error(diag, "SC0226", fn->span, "cannot spawn an unchecked foreign function");
+            return nullptr;
+        case TC_SPAWN_UNSAFE:
+            sc_diag_error(diag, "SC0204", fn->span, "cannot spawn a compiler-reserved unsafe function");
+            return nullptr;
+        case TC_SPAWN_VARIADIC:
+            sc_diag_error(diag, "SC0205", fn->span, "cannot spawn a variadic function");
+            return nullptr;
+        case TC_SPAWN_DIRECT_BUILTIN:
+            sc_diag_error(diag, "SC0225", fn->span, "cannot spawn a direct-call built-in function");
+            return nullptr;
+        case TC_SPAWN_REQUIRES_LOCK:
+            sc_diag_emit(diag, SC_DIAG_ERROR, "SC0703", fn->span,
+                         "cannot spawn a [[sc::requires_lock]] function on another thread", nullptr, 0,
+                         "mutex ownership is thread-local and cannot transfer across thread spawn boundaries",
+                         "acquire the mutex inside the spawned thread using ScLockGuard / sc_lock_acquire");
+            return nullptr;
+        case TC_SPAWN_BAD_PARAM_COUNT:
+            sc_diag_error(diag, "SC0214", fn->span, "spawned thread function must accept exactly 1 argument");
+            return nullptr;
+        case TC_SPAWN_BAD_RET_TYPE:
+            sc_diag_error(diag, "SC0214", fn->span,
+                          "spawned thread function must return void or a scalar integer/bool/enum type");
+            return nullptr;
     }
     ScType *type = sc_builtin_call_type(a, row, sc_builtin_ctype(a, tc->ctx, row->sig.ret));
     ScType **param = type->func.params;
@@ -4144,14 +4431,28 @@ static ScType *sc_check_spawn_call(ScTypeChecker *tc, ScExpr *e, const ScBuiltin
 /* sc_cell_get(&cell), sc_cell_set(&cell, value), sc_cell_replace(&cell, value) */
 static ScType *sc_check_cell_call(ScTypeChecker *tc, const ScExpr *e, const ScBuiltin *row) {
     ScArena *a = tc->ctx->arena;
-    if (e->call.arg_count != row->sig.param_count) {
+    struct TcCellIn in = {
+        .arg_count = e->call.arg_count,
+        .expected_params = row->sig.param_count,
+    };
+    const ScType *cell = e->call.arg_count == row->sig.param_count ? e->call.args[0]->ty : nullptr;
+    if (cell != nullptr) {
+        in.has_arg0_type = true;
+        in.arg0_kind = (enum TcTypeKind)cell->kind;
+        if (cell->kind == SC_TY_PTR && cell->ptr.inner != nullptr) {
+            in.arg0_has_inner = true;
+            in.arg0_inner_kind = (enum TcTypeKind)cell->ptr.inner->kind;
+            in.arg0_inner_is_cell = cell->ptr.inner->kind == SC_TY_STRUCT &&
+                                    cell->ptr.inner->record != nullptr &&
+                                    cell->ptr.inner->record->is_cell;
+        }
+    }
+    enum TcCellErr err = tc_check_cell_call(in);
+    if (err == TC_CELL_ARITY) {
         sc_diag_error(tc->ctx->diag, "SC0704", e->span, "cell primitive called with wrong number of arguments");
         return nullptr;
     }
-    const ScType *cell = e->call.args[0]->ty;
-    if (cell == nullptr || cell->kind != SC_TY_PTR || cell->ptr.inner == nullptr ||
-        cell->ptr.inner->kind != SC_TY_STRUCT || cell->ptr.inner->record == nullptr ||
-        !cell->ptr.inner->record->is_cell) {
+    if (err == TC_CELL_NOT_CELL_PTR) {
         sc_diag_error(tc->ctx->diag, "SC0704", e->call.args[0]->span,
                       "cell primitive requires a pointer to a [[sc::cell]] struct");
         return nullptr;
@@ -4168,31 +4469,62 @@ static ScType *sc_check_cell_call(ScTypeChecker *tc, const ScExpr *e, const ScBu
 /* C23 <stdckdint.h>: bool ckd_add(T *result, a, b), ckd_sub, ckd_mul */
 static ScType *sc_check_ckd_call(ScTypeChecker *tc, const ScExpr *e, const ScBuiltin *row) {
     ScArena *a = tc->ctx->arena;
-    if (e->call.arg_count != row->sig.param_count) {
-        sc_diag_error(tc->ctx->diag, "SC0214", e->span, "checked arithmetic built-in requires exactly 3 arguments");
-        return nullptr;
+    struct TcCkdIn in = {
+        .arg_count = e->call.arg_count,
+        .expected_params = row->sig.param_count,
+    };
+    const ScType *result = nullptr;
+    if (e->call.arg_count == row->sig.param_count && row->sig.param_count == 3U) {
+        for (size_t i = 0; i < 3; ++i) {
+            const ScType *arg = e->call.args[i]->ty;
+            if (arg != nullptr && arg->kind == SC_TY_ERROR) in.any_arg_error = true;
+        }
+        result = e->call.args[0]->ty;
+        if (result != nullptr) {
+            in.arg0_has_type = true;
+            in.arg0_kind = (enum TcTypeKind)result->kind;
+            if (result->kind == SC_TY_PTR && result->ptr.inner != nullptr) {
+                in.arg0_has_inner = true;
+                in.arg0_inner_const = result->ptr.inner->is_const;
+                in.arg0_inner_kind = (enum TcTypeKind)result->ptr.inner->kind;
+                in.arg0_inner_prim = result->ptr.inner->kind == SC_TY_PRIM
+                                         ? (enum TcPrimKind)result->ptr.inner->prim
+                                         : TC_PRIM_VOID;
+            }
+        }
+        const ScType *a1 = e->call.args[1]->ty;
+        const ScType *a2 = e->call.args[2]->ty;
+        in.arg1_kind = a1 != nullptr ? (enum TcTypeKind)a1->kind : TC_TY_ERROR;
+        in.arg1_prim = (a1 != nullptr && a1->kind == SC_TY_PRIM) ? (enum TcPrimKind)a1->prim : TC_PRIM_VOID;
+        in.arg2_kind = a2 != nullptr ? (enum TcTypeKind)a2->kind : TC_TY_ERROR;
+        in.arg2_prim = (a2 != nullptr && a2->kind == SC_TY_PRIM) ? (enum TcPrimKind)a2->prim : TC_PRIM_VOID;
     }
-    for (size_t i = 0; i < 3; ++i) {
-        const ScType *arg = e->call.args[i]->ty;
-        if (arg != nullptr && arg->kind == SC_TY_ERROR) return nullptr;
-    }
-    const ScType *result = e->call.args[0]->ty;
-    if (result == nullptr || result->kind != SC_TY_PTR || result->ptr.inner == nullptr ||
-        result->ptr.inner->is_const || !sc_is_stdckdint_type(result->ptr.inner)) {
-        sc_diag_error(tc->ctx->diag, "SC0214", e->call.args[0]->span,
-                      "checked arithmetic result argument must be a non-const pointer to a standard signed or unsigned integer type");
-        return nullptr;
+    enum TcCkdErr err = tc_check_ckd_call(in);
+    switch (err) {
+        case TC_CKD_OK:
+            break;
+        case TC_CKD_SILENT_ERROR:
+            return nullptr;
+        case TC_CKD_ARITY:
+            sc_diag_error(tc->ctx->diag, "SC0214", e->span, "checked arithmetic built-in requires exactly 3 arguments");
+            return nullptr;
+        case TC_CKD_BAD_RESULT_PTR:
+            sc_diag_error(tc->ctx->diag, "SC0214", e->call.args[0]->span,
+                          "checked arithmetic result argument must be a non-const pointer to a standard signed or unsigned integer type");
+            return nullptr;
+        case TC_CKD_BAD_ARG1:
+            sc_diag_error(tc->ctx->diag, "SC0214", e->call.args[1]->span,
+                          "checked arithmetic operand must have a standard signed or unsigned integer type");
+            return nullptr;
+        case TC_CKD_BAD_ARG2:
+            sc_diag_error(tc->ctx->diag, "SC0214", e->call.args[2]->span,
+                          "checked arithmetic operand must have a standard signed or unsigned integer type");
+            return nullptr;
     }
     ScType *type = sc_builtin_call_type(a, row, tc->ctx->ty_bool);
     type->func.params[0] = sc_make_ptr(a, sc_clone_with_const(a, result->ptr.inner, false), false, false);
-    for (size_t i = 1; i < 3; ++i) {
-        if (!sc_is_stdckdint_type(e->call.args[i]->ty)) {
-            sc_diag_error(tc->ctx->diag, "SC0214", e->call.args[i]->span,
-                          "checked arithmetic operand must have a standard signed or unsigned integer type");
-            return nullptr;
-        }
-        type->func.params[i] = e->call.args[i]->ty;
-    }
+    type->func.params[1] = e->call.args[1]->ty;
+    type->func.params[2] = e->call.args[2]->ty;
     return type;
 }
 
@@ -4706,21 +5038,6 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     sc_push_sym(tc, sc_intern(in, "printf"), printf_ty, true);
 }
 
-static bool sc_same_tag_definition(const ScDecl *a, const ScDecl *b) {
-    if (a->kind == SC_DECL_STRUCT && a->record.is_packed != b->record.is_packed) return false;
-    if (a->tag_token_count == 0 || a->tag_token_count != b->tag_token_count) return false;
-    for (size_t i = 0; i < a->tag_token_count; ++i) {
-        const ScToken *x = &a->tag_tokens[i], *y = &b->tag_tokens[i];
-        if (x->kind != y->kind || x->sym != y->sym ||
-            (x->kind == SC_TOK_FLOAT_LIT && x->float_val != y->float_val) ||
-            ((x->kind == SC_TOK_INT_LIT || x->kind == SC_TOK_CHAR_LIT) && x->int_val != y->int_val) ||
-            x->int_is_unsigned != y->int_is_unsigned || x->int_long_count != y->int_long_count ||
-            x->int_is_decimal != y->int_is_decimal ||
-            x->float_is_f32 != y->float_is_f32) return false;
-    }
-    return true;
-}
-
 /* Token equality cannot establish that two drop attributes name the same
  * function. Keep the discarded definitions until static names are resolved. */
 typedef struct ScRepeatedDrop {
@@ -4740,44 +5057,67 @@ static ScSymId sc_resolved_drop(const ScTypeChecker *tc, ScSymId name) {
  * after references to it have already been resolved. */
 static bool sc_merge_tags(ScSemaContext *ctx, ScTranslationUnit *tu, ScRepeatedDrop **drops) {
     ScDiagEngine *diag = ctx->diag;
-    bool *repeated = calloc(tu->decl_count, sizeof(*repeated));
-    if (tu->decl_count != 0 && repeated == nullptr) abort();
-    for (size_t i = 0; i < tu->decl_count; ++i) {
-        ScDecl *decl = tu->decls[i];
-        if (decl->kind != SC_DECL_STRUCT && decl->kind != SC_DECL_ENUM) continue;
-        bool forward = decl->kind == SC_DECL_STRUCT && decl->record.is_forward;
-        for (size_t j = 0; j < i; ++j) {
-            ScDecl *prior = tu->decls[j];
-            if (prior->name != decl->name ||
-                (prior->kind != SC_DECL_STRUCT && prior->kind != SC_DECL_ENUM)) continue;
-            bool prior_forward = prior->kind == SC_DECL_STRUCT && prior->record.is_forward;
-            if (forward || prior_forward) {
-                if (prior->kind != decl->kind || prior->record.is_union != decl->record.is_union) {
-                    sc_diag_error(diag, "SC0227", decl->span, "forward declaration conflicts with the kind of this tag");
-                    free(repeated);
-                    return false;
-                }
-                if (forward) {
-                    repeated[i] = true;
-                } else {
-                    repeated[j] = true;
-                    if (prior->tag_input == decl->tag_input) decl->record.has_forward = true;
-                }
-                continue;
-            }
-            if (prior->kind != decl->kind) continue;
-            if (prior->tag_input == decl->tag_input || !sc_same_tag_definition(prior, decl)) {
-                sc_diag_error(diag, "SC0227", decl->span, "conflicting or repeated tag definition");
-                free(repeated);
-                return false;
-            }
-            repeated[i] = true;
+    size_t n = tu->decl_count;
+    if (n == 0U) return true;
+    size_t total_toks = 0U;
+    for (size_t i = 0U; i < n; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (d->kind == SC_DECL_STRUCT || d->kind == SC_DECL_ENUM) {
+            total_toks += d->tag_token_count;
         }
     }
-    size_t count = 0;
-    for (size_t i = 0; i < tu->decl_count; ++i) {
+    struct TcTagDeclDesc decl_stack[128];
+    enum TcTagMergeFlag flag_stack[128];
+    struct TcTagTok tok_stack[256];
+    struct TcTagDeclDesc *decls = n <= 128U ? decl_stack : malloc(n * sizeof(*decls));
+    enum TcTagMergeFlag *flags = n <= 128U ? flag_stack : malloc(n * sizeof(*flags));
+    struct TcTagTok *toks = total_toks <= 256U ? tok_stack : malloc(total_toks * sizeof(*toks));
+    if (decls == nullptr || flags == nullptr || (total_toks > 0U && toks == nullptr)) abort();
+
+    size_t tok_pos = 0U;
+    for (size_t i = 0U; i < n; ++i) {
+        const ScDecl *d = tu->decls[i];
+        enum TcTagDeclKind kind = d->kind == SC_DECL_STRUCT ? TC_TDECL_STRUCT
+                                : d->kind == SC_DECL_ENUM ? TC_TDECL_ENUM
+                                : TC_TDECL_OTHER;
+        size_t tlen = (kind != TC_TDECL_OTHER) ? d->tag_token_count : 0U;
+        decls[i] = (struct TcTagDeclDesc){
+            .kind = kind,
+            .name = d->name,
+            .tag_input = d->tag_input,
+            .is_forward = d->kind == SC_DECL_STRUCT && d->record.is_forward,
+            .is_union = d->kind == SC_DECL_STRUCT && d->record.is_union,
+            .is_packed = d->kind == SC_DECL_STRUCT && d->record.is_packed,
+            .tok_off = tok_pos,
+            .tok_len = tlen,
+        };
+        for (size_t k = 0U; k < tlen; ++k) {
+            toks[tok_pos++] = tc_tag_tok_from_sc(&d->tag_tokens[k]);
+        }
+    }
+
+    struct TcTagMergeOut res = tc_merge_tags_plan(
+        (sc_slice_c_struct_TcTagDeclDesc){ .ptr = decls, .len = n },
+        (sc_slice_c_struct_TcTagTok){ .ptr = toks, .len = total_toks },
+        (sc_slice_enum_TcTagMergeFlag){ .ptr = flags, .len = n });
+    if (res.err != TC_TME_OK) {
+        sc_diag_error(diag, "SC0227", tu->decls[res.err_decl_idx]->span,
+                      res.err == TC_TME_FORWARD_CONFLICT
+                          ? "forward declaration conflicts with the kind of this tag"
+                          : "conflicting or repeated tag definition");
+        if (decls != decl_stack) free(decls);
+        if (flags != flag_stack) free(flags);
+        if (toks != tok_stack) free(toks);
+        return false;
+    }
+
+    size_t count = 0U;
+    for (size_t i = 0U; i < n; ++i) {
         ScDecl *d = tu->decls[i];
-        if (!repeated[i]) {
+        if (((uint8_t)flags[i] & (uint8_t)TC_TMF_SET_HAS_FORWARD) != 0U) {
+            d->record.has_forward = true;
+        }
+        if (((uint8_t)flags[i] & (uint8_t)TC_TMF_DROP_REPEATED) == 0U) {
             tu->decls[count++] = d;
         } else if (d->kind == SC_DECL_STRUCT && !d->record.is_forward &&
                    (d->record.drop_fn != SC_SYM_NONE || d->record.drop_ptr_fn != SC_SYM_NONE)) {
@@ -4787,22 +5127,32 @@ static bool sc_merge_tags(ScSemaContext *ctx, ScTranslationUnit *tu, ScRepeatedD
         }
     }
     tu->decl_count = count;
-    free(repeated);
+    if (decls != decl_stack) free(decls);
+    if (flags != flag_stack) free(flags);
+    if (toks != tok_stack) free(toks);
     return true;
 }
 
 static bool sc_supported_packed_field(const ScTargetInfo *target, ScType *type) {
     /* Array indexing and slicing can form pointers to their elements. Each
      * such element must be usable at the record's one-byte alignment. */
-    if (type->kind == SC_TY_ARRAY && sc_layout_of(target, type).align != 1) return false;
+    bool top_is_array = type->kind == SC_TY_ARRAY;
+    uint32_t top_align = top_is_array ? (uint32_t)sc_layout_of(target, type).align : 0U;
+    bool any_volatile = false;
     for (;;) {
-        if (type->is_volatile) return false;
+        if (type->is_volatile) any_volatile = true;
         if (type->kind != SC_TY_ARRAY) break;
         type = type->array.elem;
     }
-    if (type->kind == SC_TY_ERROR) return true;
-    if (type->kind == SC_TY_STRUCT) return type->record->is_packed && type->record->byte_align == 1;
-    return type->kind == SC_TY_PRIM && sc_type_is_integer(type);
+    return tc_supported_packed_field((struct TcPackedFieldIn){
+        .top_is_array = top_is_array,
+        .top_align = top_align,
+        .any_volatile = any_volatile,
+        .leaf_kind = (enum TcTypeKind)type->kind,
+        .leaf_prim = type->kind == SC_TY_PRIM ? (enum TcPrimKind)type->prim : TC_PRIM_VOID,
+        .leaf_is_packed = type->kind == SC_TY_STRUCT && type->record->is_packed,
+        .leaf_byte_align = type->kind == SC_TY_STRUCT ? type->record->byte_align : 0U,
+    });
 }
 
 static void sc_check_global(ScTypeChecker *tc, ScDecl *d) {

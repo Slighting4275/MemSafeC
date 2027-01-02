@@ -274,6 +274,419 @@ static void q_grow(FILE *q, FILE *a, size_t count, size_t cap, size_t init_cap,
     ++*qc;
 }
 
+static unsigned tq_bits(struct TcQuals q) {
+    return (q.is_const ? 1U : 0U) | (q.is_volatile ? 2U : 0U) | (q.is_restrict ? 4U : 0U);
+}
+
+static void emit_type_desc(FILE *f, struct TcTypeDesc d) {
+    fprintf(f, "%u %u %u %u %u %u %u %u %u %u %u",
+            (unsigned)d.kind, (unsigned)d.prim,
+            (unsigned)d.inner_kind, (unsigned)d.inner_prim,
+            tq_bits(d.quals), tq_bits(d.inner_quals),
+            d.is_owned ? 1U : 0U, d.is_nullable ? 1U : 0U,
+            d.is_noescape ? 1U : 0U, d.is_static_lt ? 1U : 0U,
+            d.has_inner ? 1U : 0U);
+}
+
+static void emit_assign_in(FILE *f, struct TcAssignIn in) {
+    emit_type_desc(f, in.dst);
+    fputc(' ', f);
+    emit_type_desc(f, in.src);
+    fprintf(f, " %u %u %u %u",
+            in.types_equal ? 1U : 0U, in.inner_equal ? 1U : 0U,
+            in.ignore_null ? 1U : 0U, in.allow_array_decay ? 1U : 0U);
+}
+
+static void emit_lv_node(FILE *f, struct TcLvalueNode n) {
+    fprintf(f, "%u %u %u %u %u %u",
+            (unsigned)n.kind, n.member_is_arrow ? 1U : 0U,
+            n.index_base_is_array ? 1U : 0U, n.index_has_crt_argc ? 1U : 0U,
+            n.index_is_cstr_bytes ? 1U : 0U, n.init_has_type ? 1U : 0U);
+}
+
+static void emit_tag_tok(FILE *f, struct TcTagTok t) {
+    fprintf(f, "%u %" PRIu32 " %" PRIu64 " %" PRIu64 " %u %u %u %u %u %u",
+            (unsigned)t.kind, t.sym, t.int_val, (uint64_t)(t.float_val >= 0.0 ? t.float_val : 0.0),
+            t.is_float_lit ? 1U : 0U, t.is_int_or_char_lit ? 1U : 0U,
+            t.int_is_unsigned ? 1U : 0U, (unsigned)t.int_long_count,
+            t.int_is_decimal ? 1U : 0U, t.float_is_f32 ? 1U : 0U);
+}
+
+static void q_atomic(FILE *q, FILE *a, enum TcTypeKind k, enum TcPrimKind p, size_t *qc) {
+    fprintf(q, "a %u %u\n", (unsigned)k, (unsigned)p);
+    fprintf(a, "%u\n", tc_is_atomic_scalar(k, p) ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_assign(FILE *q, FILE *a, struct TcAssignIn in, size_t *qc) {
+    fputs("q ", q);
+    emit_assign_in(q, in);
+    fputc('\n', q);
+    fprintf(a, "%u\n", tc_is_assignable(in) ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_owner_borrow(FILE *q, FILE *a, struct TcTypeDesc d, struct TcTypeDesc s, size_t *qc) {
+    fputs("b ", q);
+    emit_type_desc(q, d);
+    fputc(' ', q);
+    emit_type_desc(q, s);
+    fputc('\n', q);
+    fprintf(a, "%u\n", tc_owner_into_borrow(d, s) ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_join_ptr(FILE *q, FILE *a, struct TcJoinPtrIn in, size_t *qc) {
+    struct TcJoinPtrPlan r = tc_join_pointers_plan(in);
+    fputs("j ", q);
+    emit_type_desc(q, in.a);
+    fputc(' ', q);
+    emit_type_desc(q, in.b);
+    fprintf(q, " %u\n", in.inners_equal ? 1U : 0U);
+    fprintf(a, "%u %u %u %u %u %u %u %u %u %u\n",
+            r.ok ? 1U : 0U, r.swapped ? 1U : 0U, r.is_nullptr_arm ? 1U : 0U,
+            r.is_nullable ? 1U : 0U, r.is_noescape ? 1U : 0U, r.is_static_lt ? 1U : 0U,
+            r.inner_from_other ? 1U : 0U, r.lifetime_from_other ? 1U : 0U,
+            r.clone_inner_quals ? 1U : 0U, tq_bits(r.new_inner_quals));
+    ++*qc;
+}
+
+static void q_join_arms(FILE *q, FILE *a, struct TcJoinArmsIn in, size_t *qc) {
+    struct TcJoinArmsPlan r = tc_join_arms_plan(in);
+    fprintf(q, "J %u %u %u %" PRIu64 " %u %u %u %u %u %" PRIu64 " %u %u %u\n",
+            (unsigned)in.a_kind, (unsigned)in.a_prim, tq_bits(in.a_quals), in.a_array_len,
+            in.a_arith ? 1U : 0U, in.a_is_float ? 1U : 0U,
+            (unsigned)in.b_kind, (unsigned)in.b_prim, tq_bits(in.b_quals), in.b_array_len,
+            in.b_arith ? 1U : 0U, in.b_is_float ? 1U : 0U, in.array_elems_equal ? 1U : 0U);
+    fprintf(a, "%u %u %u %u %" PRIu64 "\n",
+            (unsigned)r.action, r.decay_a_func ? 1U : 0U, r.decay_b_func ? 1U : 0U,
+            r.array_from_b ? 1U : 0U, r.array_len);
+    ++*qc;
+}
+
+static void q_lv_node(FILE *q, FILE *a, struct TcLvalueNode n, size_t *qc) {
+    fputs("l ", q);
+    emit_lv_node(q, n);
+    fputc('\n', q);
+    fprintf(a, "%u\n", (unsigned)tc_classify_lvalue_node(n));
+    ++*qc;
+}
+
+static void q_stored_node(FILE *q, FILE *a, struct TcLvalueNode n, size_t *qc) {
+    fputs("s ", q);
+    emit_lv_node(q, n);
+    fputc('\n', q);
+    fprintf(a, "%u\n", (unsigned)tc_classify_stored_array_node(n));
+    ++*qc;
+}
+
+static void q_write_target(FILE *q, FILE *a, struct TcWriteIn in, size_t *qc) {
+    fprintf(q, "w %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n",
+            (unsigned)in.target_kind, in.target_is_const ? 1U : 0U,
+            in.target_has_const_member ? 1U : 0U, in.is_lvalue ? 1U : 0U,
+            in.is_ident ? 1U : 0U, in.ident_found ? 1U : 0U, in.ident_has_type ? 1U : 0U,
+            (unsigned)in.ident_type_kind, in.ident_is_const ? 1U : 0U,
+            in.ident_is_static_storage ? 1U : 0U, in.is_index ? 1U : 0U,
+            in.index_base_is_const_slice ? 1U : 0U, in.is_member ? 1U : 0U,
+            (unsigned)in.member_base_kind, in.member_is_tagged_tag ? 1U : 0U,
+            in.member_is_count_locked ? 1U : 0U);
+    fprintf(a, "%u\n", (unsigned)tc_check_write_target(in));
+    ++*qc;
+}
+
+static void q_arr_storage(FILE *q, FILE *a, bool coa, size_t *qc) {
+    fprintf(q, "r %u\n", coa ? 1U : 0U);
+    fprintf(a, "%u\n", tc_check_array_storage(coa) ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_const_arr_owner(FILE *q, FILE *a, bool coa, enum TcTypeKind lk, bool qual,
+                              bool lc, bool ld, size_t *qc) {
+    fprintf(q, "o %u %u %u %u %u\n", coa ? 1U : 0U, (unsigned)lk,
+            qual ? 1U : 0U, lc ? 1U : 0U, ld ? 1U : 0U);
+    fprintf(a, "%u\n", tc_check_const_array_owner(coa, lk, qual, lc, ld) ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_arr_indir(FILE *q, FILE *a, bool own, enum TcTypeKind ek, bool ed, size_t *qc) {
+    fprintf(q, "i %u %u %u\n", own ? 1U : 0U, (unsigned)ek, ed ? 1U : 0U);
+    fprintf(a, "%u\n", tc_check_array_indirection(own, ek, ed) ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_packed(FILE *q, FILE *a, struct TcPackedFieldIn in, size_t *qc) {
+    fprintf(q, "p %u %" PRIu32 " %u %u %u %u %" PRIu32 "\n",
+            in.top_is_array ? 1U : 0U, in.top_align, in.any_volatile ? 1U : 0U,
+            (unsigned)in.leaf_kind, (unsigned)in.leaf_prim,
+            in.leaf_is_packed ? 1U : 0U, in.leaf_byte_align);
+    fprintf(a, "%u\n", tc_supported_packed_field(in) ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_names_mutex(FILE *q, FILE *a, bool ao, bool om, bool oi, bool inf, size_t *qc) {
+    fprintf(q, "x %u %u %u %u\n", ao ? 1U : 0U, om ? 1U : 0U, oi ? 1U : 0U, inf ? 1U : 0U);
+    fprintf(a, "%u\n", tc_names_mutex(ao, om, oi, inf) ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_init_field(FILE *q, FILE *a, const struct TcFieldMeta *fs, size_t n,
+                         uint32_t nm, size_t nxt, size_t *qc) {
+    struct TcInitFieldOut r = tc_init_field((sc_slice_c_struct_TcFieldMeta){ fs, n }, nm, nxt);
+    fprintf(q, "f %zu", n);
+    for (size_t i = 0U; i < n; ++i) {
+        fprintf(q, " %" PRIu32 " %u %u %u %" PRIu64, fs[i].name, fs[i].is_bitfield ? 1U : 0U,
+                fs[i].is_union_variant ? 1U : 0U, fs[i].zero_invalid ? 1U : 0U, (uint64_t)fs[i].when_val);
+    }
+    fprintf(q, " %" PRIu32 " %zu\n", nm, nxt);
+    fprintf(a, "%zu %zu\n", r.field, r.next);
+    ++*qc;
+}
+
+static void q_omit_kind(FILE *q, FILE *a, enum TcTypeKind k, bool iu, bool he, uint64_t alen,
+                        size_t ic, bool zi, size_t *qc) {
+    fprintf(q, "k %u %u %u %" PRIu64 " %zu %u\n",
+            (unsigned)k, iu ? 1U : 0U, he ? 1U : 0U, alen, ic, zi ? 1U : 0U);
+    fprintf(a, "%u\n", (unsigned)tc_check_init_omission_kind(k, iu, he, alen, ic, zi));
+    ++*qc;
+}
+
+static void q_find_omitted(FILE *q, FILE *a, const struct TcFieldMeta *fs, const uint8_t *cov,
+                           size_t n, size_t *qc) {
+    uint8_t rej[128] = {};
+    REQUIRE(n <= 128U);
+    size_t cnt = tc_find_omitted_fields(
+        (sc_slice_c_struct_TcFieldMeta){ fs, n },
+        (sc_slice_c_uint8_t){ cov, n },
+        (sc_slice_uint8_t){ rej, n });
+    fprintf(q, "F %zu", n);
+    for (size_t i = 0U; i < n; ++i) {
+        fprintf(q, " %" PRIu32 " %u %u %u", fs[i].name, fs[i].is_union_variant ? 1U : 0U,
+                fs[i].zero_invalid ? 1U : 0U, (unsigned)cov[i]);
+    }
+    fputc('\n', q);
+    fprintf(a, "%zu", cnt);
+    for (size_t i = 0U; i < n; ++i) fprintf(a, " %u", (unsigned)rej[i]);
+    fputc('\n', a);
+    ++*qc;
+}
+
+static void q_tagged_scan(FILE *q, FILE *a, const struct TcFieldMeta *fs, size_t nf, uint32_t tby,
+                          const struct TcInitItemDesc *items, size_t ni, size_t *qc) {
+    struct TcTaggedScanOut r = tc_tagged_init_scan(
+        (sc_slice_c_struct_TcFieldMeta){ fs, nf }, tby,
+        (sc_slice_c_struct_TcInitItemDesc){ items, ni });
+    fprintf(q, "v %zu", nf);
+    for (size_t i = 0U; i < nf; ++i) {
+        fprintf(q, " %" PRIu32 " %u %u %" PRIu64, fs[i].name, fs[i].is_union_variant ? 1U : 0U,
+                fs[i].zero_invalid ? 1U : 0U, (uint64_t)fs[i].when_val);
+    }
+    fprintf(q, " %" PRIu32 " %zu", tby, ni);
+    for (size_t i = 0U; i < ni; ++i) fprintf(q, " %zu", items[i].destination);
+    fputc('\n', q);
+    fprintf(a, "%u %zu %u %zu %u %zu %zu\n",
+            (unsigned)r.err, r.bad_item_idx, r.has_tag_item ? 1U : 0U, r.tag_item_idx,
+            r.has_variant ? 1U : 0U, r.variant_item_idx, r.variant_field_idx);
+    ++*qc;
+}
+
+static void q_tagged_verify(FILE *q, FILE *a, const struct TcFieldMeta *fs, size_t nf,
+                            bool hti, bool tic, int64_t tv, bool hv, size_t vfi, size_t *qc) {
+    struct TcTaggedVerifyOut r = tc_tagged_init_verify(
+        (sc_slice_c_struct_TcFieldMeta){ fs, nf }, hti, tic, tv, hv, vfi);
+    fprintf(q, "V %zu", nf);
+    for (size_t i = 0U; i < nf; ++i) {
+        fprintf(q, " %" PRIu32 " %u %u %" PRIu64, fs[i].name, fs[i].is_union_variant ? 1U : 0U,
+                fs[i].zero_invalid ? 1U : 0U, (uint64_t)fs[i].when_val);
+    }
+    fprintf(q, " %u %u %" PRIu64 " %u %zu\n", hti ? 1U : 0U, tic ? 1U : 0U,
+            (uint64_t)tv, hv ? 1U : 0U, vfi);
+    fprintf(a, "%u %zu\n", (unsigned)r.err, r.zero_invalid_count);
+    ++*qc;
+}
+
+static void q_sym_scoped(FILE *q, FILE *a, const struct TcSymKey *ks, size_t n,
+                         uint32_t nm, uint32_t tu, size_t *qc) {
+    size_t idx = tc_lookup_sym_scoped((sc_slice_c_struct_TcSymKey){ ks, n }, nm, tu);
+    fprintf(q, "y %zu", n);
+    for (size_t i = 0U; i < n; ++i) {
+        fprintf(q, " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %u %u",
+                ks[i].name, ks[i].orig_name, ks[i].local_decl_name, ks[i].scope_depth,
+                ks[i].tu_id, ks[i].is_tu_private ? 1U : 0U, ks[i].has_local_decl ? 1U : 0U);
+    }
+    fprintf(q, " %" PRIu32 " %" PRIu32 "\n", nm, tu);
+    fprintf(a, "%zu\n", idx);
+    ++*qc;
+}
+
+static void q_name_first(FILE *q, FILE *a, const uint32_t *ns, size_t n, uint32_t tgt, size_t *qc) {
+    fprintf(q, "n %zu", n);
+    for (size_t i = 0U; i < n; ++i) fprintf(q, " %" PRIu32, ns[i]);
+    fprintf(q, " %" PRIu32 "\n", tgt);
+    fprintf(a, "%zu\n", tc_lookup_name_first((sc_slice_c_uint32_t){ ns, n }, tgt));
+    ++*qc;
+}
+
+static void q_struct_idx(FILE *q, FILE *a, const uint32_t *ns, size_t n,
+                         bool hm, uint32_t mn, bool hg, uint32_t gn, uint32_t tgt, size_t *qc) {
+    fprintf(q, "u %zu", n);
+    for (size_t i = 0U; i < n; ++i) fprintf(q, " %" PRIu32, ns[i]);
+    fprintf(q, " %u %" PRIu32 " %u %" PRIu32 " %" PRIu32 "\n",
+            hm ? 1U : 0U, mn, hg ? 1U : 0U, gn, tgt);
+    fprintf(a, "%zu\n", tc_lookup_struct_idx((sc_slice_c_uint32_t){ ns, n }, hm, mn, hg, gn, tgt));
+    ++*qc;
+}
+
+static void q_enum_val(FILE *q, FILE *a, const struct TcEnumVarKey *vs, size_t n,
+                       uint32_t tgt, size_t *qc) {
+    struct TcEnumValOut r = tc_lookup_enum_val((sc_slice_c_struct_TcEnumVarKey){ vs, n }, tgt);
+    fprintf(q, "e %zu", n);
+    for (size_t i = 0U; i < n; ++i) fprintf(q, " %" PRIu32 " %" PRIu64, vs[i].name, (uint64_t)vs[i].value);
+    fprintf(q, " %" PRIu32 "\n", tgt);
+    fprintf(a, "%u %" PRIu64 "\n", r.found ? 1U : 0U, (uint64_t)r.value);
+    ++*qc;
+}
+
+static void q_earlier_global(FILE *q, FILE *a, const struct TcGlobalKey *gs, size_t n,
+                             uint32_t nm, uint32_t tu, size_t *qc) {
+    fprintf(q, "g %zu", n);
+    for (size_t i = 0U; i < n; ++i) {
+        fprintf(q, " %" PRIu32 " %" PRIu32 " %u %u", gs[i].name, gs[i].tu_id,
+                gs[i].is_global ? 1U : 0U, gs[i].is_static ? 1U : 0U);
+    }
+    fprintf(q, " %" PRIu32 " %" PRIu32 "\n", nm, tu);
+    fprintf(a, "%zu\n", tc_lookup_earlier_global((sc_slice_c_struct_TcGlobalKey){ gs, n }, nm, tu));
+    ++*qc;
+}
+
+static void q_same_tag_toks(FILE *q, FILE *a, bool is_s, bool ap, bool bp,
+                            const struct TcTagTok *ta, size_t na,
+                            const struct TcTagTok *tb, size_t nb, size_t *qc) {
+    fprintf(q, "h %u %u %u %zu", is_s ? 1U : 0U, ap ? 1U : 0U, bp ? 1U : 0U, na);
+    for (size_t i = 0U; i < na; ++i) { fputc(' ', q); emit_tag_tok(q, ta[i]); }
+    fprintf(q, " %zu", nb);
+    for (size_t i = 0U; i < nb; ++i) { fputc(' ', q); emit_tag_tok(q, tb[i]); }
+    fputc('\n', q);
+    fprintf(a, "%u\n", tc_same_tag_tokens(is_s, ap, bp,
+        (sc_slice_c_struct_TcTagTok){ ta, na }, (sc_slice_c_struct_TcTagTok){ tb, nb }) ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_merge_tags(FILE *q, FILE *a, const struct TcTagDeclDesc *ds, size_t nd,
+                         const struct TcTagTok *ts, size_t nt, size_t *qc) {
+    enum TcTagMergeFlag flags[192] = {};
+    REQUIRE(nd <= 192U);
+    struct TcTagMergeOut r = tc_merge_tags_plan(
+        (sc_slice_c_struct_TcTagDeclDesc){ ds, nd },
+        (sc_slice_c_struct_TcTagTok){ ts, nt },
+        (sc_slice_enum_TcTagMergeFlag){ flags, nd });
+    fprintf(q, "Q %zu", nd);
+    for (size_t i = 0U; i < nd; ++i) {
+        fprintf(q, " %u %" PRIu32 " %" PRIu32 " %u %u %u %zu %zu",
+                (unsigned)ds[i].kind, ds[i].name, ds[i].tag_input,
+                ds[i].is_forward ? 1U : 0U, ds[i].is_union ? 1U : 0U,
+                ds[i].is_packed ? 1U : 0U, ds[i].tok_off, ds[i].tok_len);
+    }
+    fprintf(q, " %zu", nt);
+    for (size_t i = 0U; i < nt; ++i) { fputc(' ', q); emit_tag_tok(q, ts[i]); }
+    fputc('\n', q);
+    fprintf(a, "%u %zu", (unsigned)r.err, r.err_decl_idx);
+    if (r.err == TC_TME_OK) {
+        for (size_t i = 0U; i < nd; ++i) fprintf(a, " %u", (unsigned)flags[i]);
+    }
+    fputc('\n', a);
+    ++*qc;
+}
+
+static void q_spawn(FILE *q, FILE *a, struct TcSpawnIn in, size_t *qc) {
+    fprintf(q, "Y %u %zu %zu %u %u %u %u %u %u %u %u %u %u %u %u %u %u %zu %u %u %u\n",
+            in.scoped ? 1U : 0U, in.arg_count, in.expected_params,
+            in.scope_is_error ? 1U : 0U, (unsigned)in.scope_kind,
+            in.scope_is_owned ? 1U : 0U, in.scope_has_inner ? 1U : 0U,
+            in.scope_inner_const ? 1U : 0U, (unsigned)in.scope_inner_kind,
+            in.scope_inner_is_thread_scope ? 1U : 0U, in.fn_arg_is_error ? 1U : 0U,
+            (unsigned)in.fn_ty_kind, in.fn_is_foreign_or_filc ? 1U : 0U,
+            in.fn_is_unsafe ? 1U : 0U, in.fn_is_variadic ? 1U : 0U,
+            in.fn_needs_direct_call ? 1U : 0U, (unsigned)in.fn_requires_lock_count,
+            in.fn_param_count, in.fn_has_ret ? 1U : 0U,
+            (unsigned)in.fn_ret_kind, (unsigned)in.fn_ret_prim);
+    fprintf(a, "%u\n", (unsigned)tc_check_spawn_call(in));
+    ++*qc;
+}
+
+static void q_cell(FILE *q, FILE *a, struct TcCellIn in, size_t *qc) {
+    fprintf(q, "c %zu %zu %u %u %u %u %u\n",
+            in.arg_count, in.expected_params, in.has_arg0_type ? 1U : 0U,
+            (unsigned)in.arg0_kind, in.arg0_has_inner ? 1U : 0U,
+            (unsigned)in.arg0_inner_kind, in.arg0_inner_is_cell ? 1U : 0U);
+    fprintf(a, "%u\n", (unsigned)tc_check_cell_call(in));
+    ++*qc;
+}
+
+static void q_ckd(FILE *q, FILE *a, struct TcCkdIn in, size_t *qc) {
+    fprintf(q, "d %zu %zu %u %u %u %u %u %u %u %u %u %u %u\n",
+            in.arg_count, in.expected_params, in.any_arg_error ? 1U : 0U,
+            in.arg0_has_type ? 1U : 0U, (unsigned)in.arg0_kind,
+            in.arg0_has_inner ? 1U : 0U, in.arg0_inner_const ? 1U : 0U,
+            (unsigned)in.arg0_inner_kind, (unsigned)in.arg0_inner_prim,
+            (unsigned)in.arg1_kind, (unsigned)in.arg1_prim,
+            (unsigned)in.arg2_kind, (unsigned)in.arg2_prim);
+    fprintf(a, "%u\n", (unsigned)tc_check_ckd_call(in));
+    ++*qc;
+}
+
+static void q_call_arity(FILE *q, FILE *a, bool v, size_t ac, size_t pc, size_t *qc) {
+    fprintf(q, "z %u %zu %zu\n", v ? 1U : 0U, ac, pc);
+    fprintf(a, "%u\n", (unsigned)tc_check_call_arity(v, ac, pc));
+    ++*qc;
+}
+
+static void q_call_arg(FILE *q, FILE *a, struct TcCallArgIn in, size_t *qc) {
+    fputs("1 ", q);
+    emit_assign_in(q, in.assign);
+    fprintf(q, " %u %u %u %u\n", in.projects_into_cell ? 1U : 0U,
+            in.is_stored_array ? 1U : 0U, in.call_may_keep_pointer ? 1U : 0U,
+            in.stdout_byte_fallback_ok ? 1U : 0U);
+    fprintf(a, "%u\n", (unsigned)tc_check_call_arg(in));
+    ++*qc;
+}
+
+static void q_bytes_name(FILE *q, FILE *a, const char *name, bool is_id, bool shd, size_t *qc) {
+    size_t len = strlen(name);
+    fprintf(q, "2 %zu", len);
+    for (size_t i = 0U; i < len; ++i) fprintf(q, " %u", (unsigned)(uint8_t)name[i]);
+    fprintf(q, " %u %u\n", is_id ? 1U : 0U, shd ? 1U : 0U);
+    fprintf(a, "%u\n", tc_is_bytes_call_name(
+        (sc_slice_c_uint8_t){ (const uint8_t *)name, len }, is_id, shd) ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_bytes_arg(FILE *q, FILE *a, size_t ac, bool istr, bool icrt, size_t *qc) {
+    fprintf(q, "3 %zu %u %u\n", ac, istr ? 1U : 0U, icrt ? 1U : 0U);
+    fprintf(a, "%u\n", tc_check_bytes_call_arg(ac, istr, icrt) ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_generic(FILE *q, FILE *a, const struct TcGenericAssoc *as, size_t n,
+                      const uint8_t *mat, size_t *qc) {
+    enum TcGenericAssocErr errs[16] = {};
+    REQUIRE(n <= 16U);
+    struct TcGenericPlan p = tc_select_generic_plan(
+        (sc_slice_c_struct_TcGenericAssoc){ as, n },
+        (sc_slice_c_uint8_t){ mat, n * n },
+        (sc_slice_enum_TcGenericAssocErr){ errs, n });
+    fprintf(q, "4 %zu", n);
+    for (size_t i = 0U; i < n; ++i) {
+        fprintf(q, " %u %u %u", as[i].is_default ? 1U : 0U,
+                as[i].type_valid ? 1U : 0U, as[i].matches_control ? 1U : 0U);
+    }
+    for (size_t i = 0U; i < n * n; ++i) fprintf(q, " %u", (unsigned)mat[i]);
+    fputc('\n', q);
+    fprintf(a, "%u %u %zu", p.ok ? 1U : 0U, p.no_match ? 1U : 0U, p.selected_idx);
+    for (size_t i = 0U; i < n; ++i) fprintf(a, " %u", (unsigned)errs[i]);
+    fputc('\n', a);
+    ++*qc;
+}
+
 /* ---- Stage 0 binary-fold oracle helper (invokes Stage 0's sc_fold_binary) - */
 
 static ScTokKind tok_from_bop(enum TcBinOp op) {
@@ -1100,14 +1513,636 @@ void selfhost_typeck_cases(FILE *queries, FILE *answers, TypeckCounts *out) {
             "    auto c = 9223372036854775808ULL;\n"
             "    return (int)(sizeof(a) + sizeof(b) + sizeof(c));\n"
             "}\n",
+            /* 10. Tier 1: Assignability, nullability, _Owned -> borrow, void*, slices, ternary joins, atomics */
+            "static _Atomic int g_atm = 1;\n"
+            "int assign_join(bool cond, int *p, const int *cp, int *_Nullable np, int *_Owned op,\n"
+            "                int[_Slice] sl, const int[_Slice] csl, int[_Slice] _Owned osl) {\n"
+            "    const int *q = cond ? p : cp;\n"
+            "    const void *vp = cond ? (const int *)p : nullptr;\n"
+            "    int *bad_owned = op;\n"
+            "    int[_Slice] bad_slice = osl;\n"
+            "    const int[_Slice] ok_slice = sl;\n"
+            "    int[_Slice] bad_const_slice = csl;\n"
+            "    int *bad_null = nullptr;\n"
+            "    int a[4] = {}; int b[2] = {};\n"
+            "    auto arr = cond ? a : b;\n"
+            "    return (q != nullptr) + (vp != nullptr) + (np != nullptr) + (bad_owned != nullptr) +\n"
+            "           (int)(bad_slice.len + ok_slice.len + bad_const_slice.len + sizeof(arr)) + (bad_null != nullptr);\n"
+            "}\n",
+            /* 11. Tier 1: Lvalue, write-target, slice meta SC0230, tagged-union SC0502, packed fields, mutex */
+            "struct ConstMem { const int x; int y; };\n"
+            "enum Kind { K_A = 0, K_B = 1 };\n"
+            "[[sc::tagged_by(tag)]] struct TU {\n"
+            "    enum Kind tag;\n"
+            "    union {\n"
+            "        [[sc::when(K_A)]] int a;\n"
+            "        [[sc::when(K_B)]] int *b;\n"
+            "    };\n"
+            "};\n"
+            "[[sc::packed]] struct PackedBad { volatile int v; double d; int arr[2]; uint8_t ok_arr[4]; };\n"
+            "void write_checks(int[_Slice] s, const int[_Slice] cs, struct ConstMem cm, struct TU u) {\n"
+            "    const int cx = 1;\n"
+            "    cx = 2;\n"
+            "    cm = cm;\n"
+            "    cs[0] = 3;\n"
+            "    s.len = 99;\n"
+            "    u.tag = K_B;\n"
+            "    (1 + 2) = 4;\n"
+            "}\n",
+            /* 12. Tier 1: Initializer field-index, bitfields, omissions SC0214, tagged-union SC0504 */
+            "struct InitS { int a; unsigned : 0; int *p; int b; };\n"
+            "enum Tag { T0 = 0, T1 = 1 };\n"
+            "[[sc::tagged_by(tag)]] struct Tagged {\n"
+            "    enum Tag tag;\n"
+            "    union {\n"
+            "        [[sc::when(T0)]] int *ptr;\n"
+            "        [[sc::when(T1)]] int num;\n"
+            "    };\n"
+            "};\n"
+            "void init_checks(int x, int *okp) {\n"
+            "    struct InitS s1 = { .b = 2 };\n"
+            "    struct InitS s2 = { 1, okp, 2 };\n"
+            "    int *arr[3] = { okp };\n"
+            "    struct Tagged t1 = { .tag = T0 };\n"
+            "    struct Tagged t2 = { .tag = T1, .ptr = okp };\n"
+            "    struct Tagged t3 = { .tag = (enum Tag)x, .num = 5 };\n"
+            "    struct Tagged t4 = { .tag = T0, .ptr = okp, .num = 1 };\n"
+            "    (void)s1; (void)s2; (void)arr; (void)t1; (void)t2; (void)t3; (void)t4;\n"
+            "}\n",
+            /* 13. Tier 2: Built-in contracts (spawn, cell, ckd_*, sc_bytes) & call-arg checks */
+            "[[sc::cell]] struct Counter { int v; };\n"
+            "struct NotCell { int v; };\n"
+            "void worker_ok(int x) { (void)x; }\n"
+            "double worker_bad_ret(int x) { return (double)x; }\n"
+            "void worker_bad_args(int x, int y) { (void)x; (void)y; }\n"
+            "int call_contracts(int x, struct Counter *c, struct NotCell *nc) {\n"
+            "    int res = 0;\n"
+            "    const int cres = 0;\n"
+            "    bool ok1 = ckd_add(&res, x, 1);\n"
+            "    bool bad1 = ckd_add(&cres, x, 1);\n"
+            "    bool bad2 = ckd_add(&res, x);\n"
+            "    struct Counter cv = sc_cell_get(c);\n"
+            "    sc_cell_get(nc);\n"
+            "    sc_cell_set(c);\n"
+            "    auto h1 = sc_thread_spawn(worker_ok, x);\n"
+            "    auto h2 = sc_thread_spawn(worker_bad_ret, x);\n"
+            "    auto h3 = sc_thread_spawn(worker_bad_args, x);\n"
+            "    const uint8_t[_Slice] bs = sc_bytes(\"hi\");\n"
+            "    auto bad_bs = sc_bytes(x);\n"
+            "    (void)h1; (void)h2; (void)h3; (void)bad_bs;\n"
+            "    return ok1 + bad1 + bad2 + cv.v + (int)bs.len;\n"
+            "}\n",
+            /* 14. Tier 2: _Generic selection (match, default, >8 assocs, dup default, dup type, no match, incomplete) */
+            "struct Incomp;\n"
+            "int generic_checks(int x, double d) {\n"
+            "    int r1 = _Generic(x,\n"
+            "        int8_t: 1, uint8_t: 2, int16_t: 3, uint16_t: 4,\n"
+            "        int32_t: 5, uint32_t: 6, int64_t: 7, uint64_t: 8,\n"
+            "        float: 9, double: 10, default: 11);\n"
+            "    int r2 = _Generic(d, int: 1, default: 2);\n"
+            "    int r3 = _Generic(x, default: 1, default: 2);\n"
+            "    int r4 = _Generic(x, int: 1, int32_t: 2);\n"
+            "    int r5 = _Generic(d, int: 1, char: 2);\n"
+            "    int r6 = _Generic(x, void: 1, int: 2);\n"
+            "    return r1 + r2 + r3 + r4 + r5 + r6;\n"
+            "}\n",
         };
         for (size_t i = 0U; i < sizeof PROGS / sizeof *PROGS; ++i) {
             compare_typeck_prog(PROGS[i], lp64, false, nullptr, &cmp);
             compare_typeck_prog(PROGS[i], llp64, false, nullptr, &cmp);
         }
-        /* Multi-TU mangling paths: both __sc_tu<id>_ and msc11_tu_<hex>_n_<hex>. */
+        /* Multi-TU mangling paths & cross-TU static shadowing + tag merge. */
         compare_typeck_prog(PROGS[7], lp64, true, nullptr, &cmp);
         compare_typeck_prog(PROGS[7], lp64, true, "pkg/alpha", &cmp);
+        static const char MULTI_TU_SHADOW[] =
+            "struct Shared { int x; uint32_t y; };\n"
+            "struct Shared { int x; uint32_t y; };\n"
+            "static int priv = 10;\n"
+            "static int priv = 20;\n"
+            "int use_a(void) { return priv; }\n"
+            "int use_b(void) { return priv; }\n";
+        compare_typeck_prog(MULTI_TU_SHADOW, lp64, true, nullptr, &cmp);
+    }
+
+    /* ==== Family 9: Tier 1 Assignability, pointer/arm joins & atomic scalar ==== */
+    ++families;
+    {
+        for (unsigned pk = 0U; pk <= (unsigned)SC_PRIM_F64; ++pk) {
+            ScType ty = { .kind = SC_TY_PRIM, .prim = (ScPrimKind)pk };
+            REQUIRE(sc_type_is_atomic_scalar(&ty) == tc_is_atomic_scalar(TC_TY_PRIM, (enum TcPrimKind)pk));
+            q_atomic(queries, answers, TC_TY_PRIM, (enum TcPrimKind)pk, &qc);
+            ++cmp;
+        }
+        ScType bi = { .kind = SC_TY_BITINT, .bitint = { .bits = 32U } };
+        REQUIRE(sc_type_is_atomic_scalar(&bi) == tc_is_atomic_scalar(TC_TY_BITINT, TC_PRIM_VOID));
+        q_atomic(queries, answers, TC_TY_BITINT, TC_PRIM_VOID, &qc);
+        ++cmp;
+
+        /* Assignability & owner-into-borrow matrix against Stage 0 */
+        ScType ty_i32 = { .kind = SC_TY_PRIM, .prim = SC_PRIM_I32 };
+        ScType ty_ci32 = { .kind = SC_TY_PRIM, .prim = SC_PRIM_I32, .is_const = true };
+        ScType ty_vi32 = { .kind = SC_TY_PRIM, .prim = SC_PRIM_I32, .is_volatile = true };
+        ScType ty_cvi32 = { .kind = SC_TY_PRIM, .prim = SC_PRIM_I32, .is_const = true, .is_volatile = true };
+        ScType ty_void = { .kind = SC_TY_PRIM, .prim = SC_PRIM_VOID };
+        ScType ty_cvoid = { .kind = SC_TY_PRIM, .prim = SC_PRIM_VOID, .is_const = true };
+        ScType ty_bool = { .kind = SC_TY_PRIM, .prim = SC_PRIM_BOOL };
+        ScType ty_f64 = { .kind = SC_TY_PRIM, .prim = SC_PRIM_F64 };
+        ScType ty_null = { .kind = SC_TY_NULLPTR };
+        ScType ty_fn = { .kind = SC_TY_FUNC, .func = { .ret = &ty_i32 } };
+        ScType ty_p_i32 = { .kind = SC_TY_PTR, .ptr = { .inner = &ty_i32 } };
+        ScType ty_p_ci32 = { .kind = SC_TY_PTR, .ptr = { .inner = &ty_ci32 } };
+        ScType ty_p_vi32 = { .kind = SC_TY_PTR, .ptr = { .inner = &ty_vi32 } };
+        ScType ty_p_null = { .kind = SC_TY_PTR, .ptr = { .inner = &ty_i32, .is_nullable = true } };
+        ScType ty_p_own = { .kind = SC_TY_PTR, .ptr = { .inner = &ty_i32, .is_owned = true } };
+        ScType ty_p_void = { .kind = SC_TY_PTR, .ptr = { .inner = &ty_void } };
+        ScType ty_p_cvoid = { .kind = SC_TY_PTR, .ptr = { .inner = &ty_cvoid } };
+        ScType ty_p_ovoid = { .kind = SC_TY_PTR, .ptr = { .inner = &ty_void, .is_owned = true } };
+        ScType ty_p_fn = { .kind = SC_TY_PTR, .ptr = { .inner = &ty_fn } };
+        ScType ty_s_i32 = { .kind = SC_TY_SLICE, .slice = { .elem = &ty_i32 } };
+        ScType ty_s_ci32 = { .kind = SC_TY_SLICE, .slice = { .elem = &ty_ci32, .is_const_elem = true } };
+        ScType ty_s_own = { .kind = SC_TY_SLICE, .slice = { .elem = &ty_i32, .is_owned = true } };
+        ScType ty_a_i32 = { .kind = SC_TY_ARRAY, .array = { .elem = &ty_i32, .len = 4U } };
+        ScType ty_a_ci32 = { .kind = SC_TY_ARRAY, .is_const = true, .array = { .elem = &ty_ci32, .len = 4U } };
+
+        const ScType *types[] = {
+            &ty_i32, &ty_bool, &ty_f64, &ty_null, &ty_fn,
+            &ty_p_i32, &ty_p_ci32, &ty_p_vi32, &ty_p_null, &ty_p_own,
+            &ty_p_void, &ty_p_cvoid, &ty_p_ovoid, &ty_p_fn,
+            &ty_s_i32, &ty_s_ci32, &ty_s_own, &ty_a_i32, &ty_a_ci32,
+        };
+        const size_t ntypes = sizeof types / sizeof *types;
+        for (size_t di = 0U; di < ntypes; ++di) {
+            for (size_t si = 0U; si < ntypes; ++si) {
+                const ScType *d = types[di], *s = types[si];
+                /* Build TcTypeDesc via helper matching host */
+                struct TcTypeDesc dd = { .kind = (enum TcTypeKind)d->kind,
+                    .prim = d->kind == SC_TY_PRIM ? (enum TcPrimKind)d->prim : TC_PRIM_VOID,
+                    .quals = { sc_type_quals(d).is_const, sc_type_quals(d).is_volatile, sc_type_quals(d).is_restrict } };
+                if (d->kind == SC_TY_PTR) {
+                    dd.is_owned = d->ptr.is_owned; dd.is_nullable = d->ptr.is_nullable;
+                    dd.has_inner = d->ptr.inner != nullptr;
+                    dd.inner_kind = (enum TcTypeKind)d->ptr.inner->kind;
+                    dd.inner_prim = d->ptr.inner->kind == SC_TY_PRIM ? (enum TcPrimKind)d->ptr.inner->prim : TC_PRIM_VOID;
+                    ScQuals iq = sc_type_quals(d->ptr.inner);
+                    dd.inner_quals = (struct TcQuals){ iq.is_const, iq.is_volatile, iq.is_restrict };
+                } else if (d->kind == SC_TY_SLICE) {
+                    dd.is_owned = d->slice.is_owned; dd.has_inner = true;
+                    dd.inner_kind = (enum TcTypeKind)d->slice.elem->kind;
+                    dd.inner_prim = d->slice.elem->kind == SC_TY_PRIM ? (enum TcPrimKind)d->slice.elem->prim : TC_PRIM_VOID;
+                    ScQuals iq = sc_slice_elem_quals(d);
+                    dd.inner_quals = (struct TcQuals){ iq.is_const, iq.is_volatile, iq.is_restrict };
+                }
+                struct TcTypeDesc sd = { .kind = (enum TcTypeKind)s->kind,
+                    .prim = s->kind == SC_TY_PRIM ? (enum TcPrimKind)s->prim : TC_PRIM_VOID,
+                    .quals = { sc_type_quals(s).is_const, sc_type_quals(s).is_volatile, sc_type_quals(s).is_restrict } };
+                if (s->kind == SC_TY_PTR) {
+                    sd.is_owned = s->ptr.is_owned; sd.is_nullable = s->ptr.is_nullable;
+                    sd.has_inner = s->ptr.inner != nullptr;
+                    sd.inner_kind = (enum TcTypeKind)s->ptr.inner->kind;
+                    sd.inner_prim = s->ptr.inner->kind == SC_TY_PRIM ? (enum TcPrimKind)s->ptr.inner->prim : TC_PRIM_VOID;
+                    ScQuals iq = sc_type_quals(s->ptr.inner);
+                    sd.inner_quals = (struct TcQuals){ iq.is_const, iq.is_volatile, iq.is_restrict };
+                } else if (s->kind == SC_TY_SLICE) {
+                    sd.is_owned = s->slice.is_owned; sd.has_inner = true;
+                    sd.inner_kind = (enum TcTypeKind)s->slice.elem->kind;
+                    sd.inner_prim = s->slice.elem->kind == SC_TY_PRIM ? (enum TcPrimKind)s->slice.elem->prim : TC_PRIM_VOID;
+                    ScQuals iq = sc_slice_elem_quals(s);
+                    sd.inner_quals = (struct TcQuals){ iq.is_const, iq.is_volatile, iq.is_restrict };
+                } else if (s->kind == SC_TY_ARRAY && s->array.elem != nullptr) {
+                    ScType el = *s->array.elem; el.is_const |= s->is_const; el.is_volatile |= s->is_volatile;
+                    sd.has_inner = true;
+                    sd.inner_kind = (enum TcTypeKind)el.kind;
+                    sd.inner_prim = el.kind == SC_TY_PRIM ? (enum TcPrimKind)el.prim : TC_PRIM_VOID;
+                    ScQuals iq = sc_type_quals(&el);
+                    sd.inner_quals = (struct TcQuals){ iq.is_const, iq.is_volatile, iq.is_restrict };
+                }
+                bool ieq = false;
+                if (d->kind == SC_TY_PTR && d->ptr.inner->kind == SC_TY_FUNC && s->kind == SC_TY_FUNC) ieq = sc_types_equal(d->ptr.inner, s);
+                else if (d->kind == SC_TY_PTR && s->kind == SC_TY_PTR) ieq = sc_types_equal(d->ptr.inner, s->ptr.inner);
+                else if (d->kind == SC_TY_SLICE && s->kind == SC_TY_SLICE) ieq = sc_types_equal(d->slice.elem, s->slice.elem);
+                bool ieq_dec = ieq;
+                if (d->kind == SC_TY_PTR && s->kind == SC_TY_ARRAY && s->array.elem != nullptr) {
+                    ScType el = *s->array.elem; el.is_const |= s->is_const; el.is_volatile |= s->is_volatile;
+                    ieq_dec = sc_types_equal(d->ptr.inner, &el);
+                }
+                bool teq = (d->kind == s->kind) && sc_types_equal(d, s);
+                struct TcAssignIn ai0 = { dd, sd, teq, ieq, false, false };
+                struct TcAssignIn ai1 = { dd, sd, teq, ieq_dec, true, true };
+                REQUIRE(sc_is_assignable(d, s) == tc_is_assignable(ai0));
+                REQUIRE(sc_assignable_but_null(d, s, true) == tc_is_assignable(ai1));
+                REQUIRE(sc_owner_into_borrow(d, s) == tc_owner_into_borrow(dd, sd));
+                if ((di * ntypes + si) % 9U == 0U) {
+                    q_assign(queries, answers, ai0, &qc);
+                    q_assign(queries, answers, ai1, &qc);
+                    q_owner_borrow(queries, answers, dd, sd, &qc);
+                }
+                ++cmp;
+            }
+        }
+
+        /* Pointer join plans */
+        struct TcTypeDesc td_p_ci = { .kind = TC_TY_PTR, .inner_kind = TC_TY_PRIM, .inner_prim = TC_PRIM_I32,
+                                      .inner_quals = { .is_const = true }, .has_inner = true, .is_static_lt = true };
+        struct TcTypeDesc td_p_vi = { .kind = TC_TY_PTR, .inner_kind = TC_TY_PRIM, .inner_prim = TC_PRIM_I32,
+                                      .inner_quals = { .is_volatile = true }, .has_inner = true, .is_noescape = true };
+        struct TcTypeDesc td_p_null = { .kind = TC_TY_NULLPTR };
+        struct TcTypeDesc td_p_own = { .kind = TC_TY_PTR, .inner_kind = TC_TY_PRIM, .inner_prim = TC_PRIM_I32,
+                                       .is_owned = true, .has_inner = true };
+        struct TcTypeDesc td_p_void = { .kind = TC_TY_PTR, .inner_kind = TC_TY_PRIM, .inner_prim = TC_PRIM_VOID,
+                                        .has_inner = true };
+        struct TcJoinPtrPlan jp1 = tc_join_pointers_plan((struct TcJoinPtrIn){ td_p_ci, td_p_vi, true });
+        REQUIRE(jp1.ok && jp1.clone_inner_quals && jp1.new_inner_quals.is_const && jp1.new_inner_quals.is_volatile &&
+                jp1.is_noescape && !jp1.is_static_lt && jp1.lifetime_from_other);
+        struct TcJoinPtrPlan jp2 = tc_join_pointers_plan((struct TcJoinPtrIn){ td_p_null, td_p_ci, false });
+        REQUIRE(jp2.ok && jp2.swapped && jp2.is_nullptr_arm && jp2.is_nullable && jp2.is_static_lt);
+        struct TcJoinPtrPlan jp3 = tc_join_pointers_plan((struct TcJoinPtrIn){ td_p_ci, td_p_own, true });
+        REQUIRE(!jp3.ok);
+        struct TcJoinPtrPlan jp4 = tc_join_pointers_plan((struct TcJoinPtrIn){ td_p_ci, td_p_void, false });
+        REQUIRE(jp4.ok && jp4.inner_from_other && jp4.clone_inner_quals && jp4.new_inner_quals.is_const);
+        q_join_ptr(queries, answers, (struct TcJoinPtrIn){ td_p_ci, td_p_vi, true }, &qc);
+        q_join_ptr(queries, answers, (struct TcJoinPtrIn){ td_p_null, td_p_ci, false }, &qc);
+        q_join_ptr(queries, answers, (struct TcJoinPtrIn){ td_p_ci, td_p_own, true }, &qc);
+        q_join_ptr(queries, answers, (struct TcJoinPtrIn){ td_p_ci, td_p_void, false }, &qc);
+        (void)ty_cvi32;
+        cmp += 4U;
+
+        /* Ternary arm join plans */
+        const struct TcJoinArmsIn ja_cases[] = {
+            { .a_kind = TC_TY_FUNC, .b_kind = TC_TY_PTR },
+            { .a_kind = TC_TY_ARRAY, .a_array_len = 8U, .b_kind = TC_TY_ARRAY, .b_quals = { .is_const = true }, .b_array_len = 4U, .array_elems_equal = true },
+            { .a_kind = TC_TY_ARRAY, .a_quals = { .is_const = true }, .a_array_len = 4U, .b_kind = TC_TY_ARRAY, .b_quals = { .is_volatile = true }, .b_array_len = 4U, .array_elems_equal = true },
+            { .a_kind = TC_TY_PRIM, .a_prim = TC_PRIM_I32, .a_arith = true, .b_kind = TC_TY_PRIM, .b_prim = TC_PRIM_F64, .b_arith = true, .b_is_float = true },
+            { .a_kind = TC_TY_PRIM, .a_prim = TC_PRIM_VOID, .b_kind = TC_TY_PRIM, .b_prim = TC_PRIM_VOID },
+            { .a_kind = TC_TY_STRUCT, .b_kind = TC_TY_SLICE },
+        };
+        const enum TcJoinArmAction ja_expect[] = {
+            TC_JOIN_PTRS, TC_JOIN_ARRAY, TC_JOIN_ERR_ARRAY, TC_JOIN_COMMON_FLOAT, TC_JOIN_USE_A, TC_JOIN_ERR_TYPES,
+        };
+        for (size_t i = 0U; i < sizeof ja_cases / sizeof *ja_cases; ++i) {
+            REQUIRE(tc_join_arms_plan(ja_cases[i]).action == ja_expect[i]);
+            q_join_arms(queries, answers, ja_cases[i], &qc);
+            ++cmp;
+        }
+    }
+
+    /* ==== Family 10: Tier 1 Lvalue, write-target, array/packed/mutex rules ==== */
+    ++families;
+    {
+        const struct TcLvalueNode lv_nodes[] = {
+            { .kind = TC_LVK_IDENT },
+            { .kind = TC_LVK_DEREF },
+            { .kind = TC_LVK_MEMBER, .member_is_arrow = true },
+            { .kind = TC_LVK_MEMBER, .member_is_arrow = false },
+            { .kind = TC_LVK_INDEX, .index_base_is_array = true },
+            { .kind = TC_LVK_INDEX, .index_has_crt_argc = true },
+            { .kind = TC_LVK_INDEX, .index_is_cstr_bytes = true },
+            { .kind = TC_LVK_INDEX },
+            { .kind = TC_LVK_INIT_LIST, .init_has_type = true },
+            { .kind = TC_LVK_INIT_LIST, .init_has_type = false },
+            { .kind = TC_LVK_TERNARY },
+            { .kind = TC_LVK_OTHER },
+        };
+        for (size_t i = 0U; i < sizeof lv_nodes / sizeof *lv_nodes; ++i) {
+            q_lv_node(queries, answers, lv_nodes[i], &qc);
+            q_stored_node(queries, answers, lv_nodes[i], &qc);
+            ++cmp;
+        }
+
+        const struct { struct TcWriteIn in; enum TcWriteErr exp; } wt_cases[] = {
+            { { .target_kind = TC_TY_ERROR }, TC_WRITE_OK },
+            { { .target_kind = TC_TY_PRIM, .is_lvalue = true, .is_ident = true, .ident_found = true, .ident_has_type = true, .ident_type_kind = TC_TY_PRIM, .ident_is_const = true }, TC_WRITE_CONST_OBJECT },
+            { { .target_kind = TC_TY_SLICE, .is_lvalue = true, .is_ident = true, .ident_found = true, .ident_has_type = true, .ident_type_kind = TC_TY_SLICE, .ident_is_const = true, .ident_is_static_storage = false }, TC_WRITE_OK },
+            { { .target_kind = TC_TY_SLICE, .is_lvalue = true, .is_ident = true, .ident_found = true, .ident_has_type = true, .ident_type_kind = TC_TY_SLICE, .ident_is_const = true, .ident_is_static_storage = true }, TC_WRITE_CONST_OBJECT },
+            { { .target_kind = TC_TY_ARRAY, .is_lvalue = true }, TC_WRITE_NOT_LVALUE },
+            { { .target_kind = TC_TY_PRIM, .is_lvalue = true, .target_is_const = true }, TC_WRITE_CONST_OBJECT },
+            { { .target_kind = TC_TY_STRUCT, .is_lvalue = true, .target_has_const_member = true }, TC_WRITE_CONST_MEMBER },
+            { { .target_kind = TC_TY_PRIM, .is_lvalue = true, .is_index = true, .index_base_is_const_slice = true }, TC_WRITE_CONST_SLICE_ELEM },
+            { { .target_kind = TC_TY_PRIM, .is_lvalue = true, .is_member = true, .member_base_kind = TC_TY_SLICE }, TC_WRITE_SLICE_META },
+            { { .target_kind = TC_TY_ENUM, .is_lvalue = true, .is_member = true, .member_base_kind = TC_TY_STRUCT, .member_is_tagged_tag = true }, TC_WRITE_TAGGED_LOCK },
+            { { .target_kind = TC_TY_PRIM, .is_lvalue = true, .is_member = true, .member_base_kind = TC_TY_STRUCT, .member_is_count_locked = true }, TC_WRITE_COUNT_LOCK },
+            { { .target_kind = TC_TY_PRIM, .is_lvalue = true, .is_member = true, .member_base_kind = TC_TY_STRUCT, .member_is_tagged_tag = true, .member_is_count_locked = true }, TC_WRITE_TAGGED_AND_COUNT_LOCK },
+        };
+        for (size_t i = 0U; i < sizeof wt_cases / sizeof *wt_cases; ++i) {
+            REQUIRE(tc_check_write_target(wt_cases[i].in) == wt_cases[i].exp);
+            q_write_target(queries, answers, wt_cases[i].in, &qc);
+            ++cmp;
+        }
+
+        q_arr_storage(queries, answers, false, &qc);
+        q_arr_storage(queries, answers, true, &qc);
+        q_const_arr_owner(queries, answers, true, TC_TY_STRUCT, true, false, true, &qc);
+        q_const_arr_owner(queries, answers, true, TC_TY_STRUCT, false, false, true, &qc);
+        q_arr_indir(queries, answers, true, TC_TY_ARRAY, true, &qc);
+        q_arr_indir(queries, answers, false, TC_TY_ARRAY, true, &qc);
+        cmp += 6U;
+
+        const struct { struct TcPackedFieldIn in; bool exp; } pk_cases[] = {
+            { { .leaf_kind = TC_TY_PRIM, .leaf_prim = TC_PRIM_I32 }, true },
+            { { .leaf_kind = TC_TY_PRIM, .leaf_prim = TC_PRIM_F64 }, false },
+            { { .any_volatile = true, .leaf_kind = TC_TY_PRIM, .leaf_prim = TC_PRIM_I32 }, false },
+            { { .top_is_array = true, .top_align = 1U, .leaf_kind = TC_TY_PRIM, .leaf_prim = TC_PRIM_U8 }, true },
+            { { .top_is_array = true, .top_align = 4U, .leaf_kind = TC_TY_PRIM, .leaf_prim = TC_PRIM_I32 }, false },
+            { { .leaf_kind = TC_TY_STRUCT, .leaf_is_packed = true, .leaf_byte_align = 1U }, true },
+            { { .leaf_kind = TC_TY_STRUCT, .leaf_is_packed = false, .leaf_byte_align = 1U }, false },
+            { { .leaf_kind = TC_TY_ERROR }, true },
+        };
+        for (size_t i = 0U; i < sizeof pk_cases / sizeof *pk_cases; ++i) {
+            REQUIRE(tc_supported_packed_field(pk_cases[i].in) == pk_cases[i].exp);
+            q_packed(queries, answers, pk_cases[i].in, &qc);
+            ++cmp;
+        }
+
+        q_names_mutex(queries, answers, false, true, false, false, &qc);
+        q_names_mutex(queries, answers, true, true, false, false, &qc);
+        q_names_mutex(queries, answers, true, false, true, true, &qc);
+        q_names_mutex(queries, answers, true, false, true, false, &qc);
+        cmp += 4U;
+    }
+
+    /* ==== Family 11: Tier 1 Initializer field-index, omissions & tagged-union ==== */
+    ++families;
+    {
+        /* Exercise >64 fields (70 fields) against Stage 0 sc_init_field too! */
+        ScStructField sf[70] = {};
+        struct TcFieldMeta fm[70] = {};
+        for (size_t i = 0U; i < 70U; ++i) {
+            sf[i].name = (i == 1U || i == 2U) ? SC_SYM_NONE : (ScSymId)(100U + i);
+            sf[i].is_bitfield = (i == 1U || i == 2U);
+            sf[i].is_union_variant = (i == 68U || i == 69U);
+            sf[i].when_val = (int64_t)(i - 68U);
+            fm[i] = (struct TcFieldMeta){
+                .name = sf[i].name, .is_bitfield = sf[i].is_bitfield,
+                .is_union_variant = sf[i].is_union_variant,
+                .zero_invalid = (i == 3U || i == 68U), .when_val = sf[i].when_val };
+        }
+        ScStructInfo rec = { .fields = sf, .field_count = 70U };
+        size_t n0 = 1U;
+        size_t f0 = sc_init_field(&rec, SC_SYM_NONE, &n0);
+        struct TcInitFieldOut f1 = tc_init_field((sc_slice_c_struct_TcFieldMeta){ fm, 70U }, 0U, 1U);
+        REQUIRE(f0 == f1.field && n0 == f1.next && f1.field == 3U && f1.next == 4U);
+        n0 = 0U;
+        f0 = sc_init_field(&rec, 165U, &n0);
+        f1 = tc_init_field((sc_slice_c_struct_TcFieldMeta){ fm, 70U }, 165U, 0U);
+        REQUIRE(f0 == f1.field && n0 == f1.next && f1.field == 65U && f1.next == 66U);
+        q_init_field(queries, answers, fm, 8U, 0U, 1U, &qc);
+        q_init_field(queries, answers, fm, 8U, 105U, 0U, &qc);
+        q_init_field(queries, answers, fm, 8U, 999U, 2U, &qc);
+        cmp += 5U;
+
+        q_omit_kind(queries, answers, TC_TY_ARRAY, false, true, 4U, 2U, true, &qc);
+        q_omit_kind(queries, answers, TC_TY_STRUCT, false, false, 0U, 1U, false, &qc);
+        q_omit_kind(queries, answers, TC_TY_STRUCT, true, false, 0U, 0U, true, &qc);
+        q_omit_kind(queries, answers, TC_TY_PTR, false, false, 0U, 0U, true, &qc);
+        uint8_t cov[6] = { 1U, 0U, 0U, 0U, 1U, 0U };
+        q_find_omitted(queries, answers, fm, cov, 6U, &qc);
+        cmp += 5U;
+
+        struct TcFieldMeta tfields[3] = {
+            { .name = 10U, .is_union_variant = false, .zero_invalid = false, .when_val = 0 },
+            { .name = 11U, .is_union_variant = true,  .zero_invalid = true,  .when_val = 0 },
+            { .name = 12U, .is_union_variant = true,  .zero_invalid = false, .when_val = 1 },
+        };
+        struct TcInitItemDesc it_ok[2] = { { 0U }, { 1U } };
+        struct TcInitItemDesc it_multi[3] = { { 0U }, { 1U }, { 2U } };
+        q_tagged_scan(queries, answers, tfields, 3U, 10U, it_ok, 2U, &qc);
+        q_tagged_scan(queries, answers, tfields, 3U, 10U, it_multi, 3U, &qc);
+        q_tagged_verify(queries, answers, tfields, 3U, true, false, 0, true, 1U, &qc);
+        q_tagged_verify(queries, answers, tfields, 3U, true, true, 1, true, 1U, &qc);
+        q_tagged_verify(queries, answers, tfields, 3U, false, true, 0, false, 0U, &qc);
+        q_tagged_verify(queries, answers, tfields, 3U, true, true, 1, false, 0U, &qc);
+        cmp += 6U;
+    }
+
+    /* ==== Family 12: Tier 2 Scoped lookups & multi-TU tag compat/merge ==== */
+    ++families;
+    {
+        /* Exercise >128 symbols (140 entries) comparing against Stage 0 sc_lookup_sym_scoped */
+        ScSymEntry syms[140] = {};
+        struct TcSymKey keys[140] = {};
+        for (size_t i = 0U; i < 140U; ++i) {
+            syms[i].name = (ScSymId)(1000U + i);
+            syms[i].orig_name = syms[i].name;
+            syms[i].scope_depth = 0U;
+            syms[i].tu_id = (uint32_t)(i % 3U);
+            syms[i].is_tu_private = (i % 2U == 1U);
+            keys[i] = (struct TcSymKey){
+                .name = syms[i].name, .orig_name = syms[i].orig_name,
+                .scope_depth = syms[i].scope_depth, .tu_id = syms[i].tu_id,
+                .is_tu_private = syms[i].is_tu_private };
+        }
+        /* Extern (idx 135), TU0 private (idx 136), TU1 private (idx 137), Local (idx 138) sharing name 42 */
+        syms[135] = (ScSymEntry){ .name = 42U, .orig_name = 42U, .scope_depth = 0U, .tu_id = 0U, .is_tu_private = false };
+        syms[136] = (ScSymEntry){ .name = 999U, .orig_name = 42U, .scope_depth = 0U, .tu_id = 0U, .is_tu_private = true };
+        syms[137] = (ScSymEntry){ .name = 998U, .orig_name = 42U, .scope_depth = 0U, .tu_id = 1U, .is_tu_private = true };
+        syms[138] = (ScSymEntry){ .name = 42U, .orig_name = 42U, .scope_depth = 1U, .tu_id = 1U, .is_tu_private = false };
+        for (size_t i = 135U; i <= 138U; ++i) {
+            keys[i] = (struct TcSymKey){ .name = syms[i].name, .orig_name = syms[i].orig_name,
+                .scope_depth = syms[i].scope_depth, .tu_id = syms[i].tu_id, .is_tu_private = syms[i].is_tu_private };
+        }
+        ScTypeChecker stc = { .syms = syms, .sym_count = 139U, .current_tu_id = 0U };
+        const ScSymEntry *r0 = sc_lookup_sym_scoped(&stc, 42U);
+        size_t r1 = tc_lookup_sym_scoped((sc_slice_c_struct_TcSymKey){ keys, 139U }, 42U, 0U);
+        REQUIRE(r0 == &syms[138] && r1 == 138U);
+        stc.sym_count = 138U;
+        r0 = sc_lookup_sym_scoped(&stc, 42U);
+        r1 = tc_lookup_sym_scoped((sc_slice_c_struct_TcSymKey){ keys, 138U }, 42U, 0U);
+        REQUIRE(r0 == &syms[136] && r1 == 136U);
+        stc.current_tu_id = 2U;
+        r0 = sc_lookup_sym_scoped(&stc, 42U);
+        r1 = tc_lookup_sym_scoped((sc_slice_c_struct_TcSymKey){ keys, 138U }, 42U, 2U);
+        REQUIRE(r0 == &syms[135] && r1 == 135U);
+        q_sym_scoped(queries, answers, &keys[135], 4U, 42U, 0U, &qc);
+        q_sym_scoped(queries, answers, &keys[135], 3U, 42U, 0U, &qc);
+        q_sym_scoped(queries, answers, &keys[135], 3U, 42U, 1U, &qc);
+        q_sym_scoped(queries, answers, &keys[135], 3U, 42U, 2U, &qc);
+        cmp += 7U;
+
+        const uint32_t sids[3] = { 10U, 20U, 30U };
+        q_name_first(queries, answers, sids, 3U, 20U, &qc);
+        q_name_first(queries, answers, sids, 3U, 99U, &qc);
+        q_struct_idx(queries, answers, sids, 3U, true, 77U, true, 88U, 77U, &qc);
+        q_struct_idx(queries, answers, sids, 3U, true, 77U, true, 88U, 88U, &qc);
+        q_struct_idx(queries, answers, sids, 3U, true, 77U, true, 88U, 99U, &qc);
+        const struct TcEnumVarKey evs[2] = { { 11U, -5 }, { 12U, 42 } };
+        q_enum_val(queries, answers, evs, 2U, 11U, &qc);
+        q_enum_val(queries, answers, evs, 2U, 99U, &qc);
+        const struct TcGlobalKey gks[3] = {
+            { 50U, 0U, true, false }, { 50U, 1U, true, true }, { 50U, 0U, false, false },
+        };
+        q_earlier_global(queries, answers, gks, 3U, 50U, 1U, &qc);
+        q_earlier_global(queries, answers, gks, 3U, 50U, 0U, &qc);
+        cmp += 9U;
+
+        /* Structural tag token equality (including -0.0 == +0.0 and NaN != NaN) */
+        struct TcTagTok tneg0 = { .kind = 5U, .float_val = -0.0, .is_float_lit = true };
+        struct TcTagTok tpos0 = { .kind = 5U, .float_val = +0.0, .is_float_lit = true };
+        struct TcTagTok tnan = { .kind = 5U, .float_val = 0.0 / 0.0, .is_float_lit = true };
+        REQUIRE(tc_same_tag_tokens(true, false, false,
+            (sc_slice_c_struct_TcTagTok){ &tneg0, 1U }, (sc_slice_c_struct_TcTagTok){ &tpos0, 1U }));
+        REQUIRE(!tc_same_tag_tokens(true, false, false,
+            (sc_slice_c_struct_TcTagTok){ &tnan, 1U }, (sc_slice_c_struct_TcTagTok){ &tnan, 1U }));
+        struct TcTagTok ti1[2] = { { .kind = 1U, .sym = 7U }, { .kind = 2U, .int_val = 16ULL, .is_int_or_char_lit = true } };
+        struct TcTagTok ti2[2] = { { .kind = 1U, .sym = 7U }, { .kind = 2U, .int_val = 16ULL, .is_int_or_char_lit = true, .int_is_unsigned = true } };
+        q_same_tag_toks(queries, answers, true, false, false, ti1, 2U, ti1, 2U, &qc);
+        q_same_tag_toks(queries, answers, true, true, false, ti1, 2U, ti1, 2U, &qc);
+        q_same_tag_toks(queries, answers, true, false, false, ti1, 2U, ti2, 2U, &qc);
+        cmp += 5U;
+
+        /* Tag merging plan including >128-decl table (132 entries) */
+        struct TcTagDeclDesc big_ds[132] = {};
+        enum TcTagMergeFlag big_fl[132] = {};
+        for (size_t i = 0U; i < 130U; ++i) {
+            big_ds[i] = (struct TcTagDeclDesc){
+                .kind = TC_TDECL_STRUCT, .name = (uint32_t)(200U + i), .tag_input = 1U,
+                .tok_off = 0U, .tok_len = 2U };
+        }
+        /* Decl 130: forward of name 200 in input 1; Decl 131: identical def of name 200 in input 2 */
+        big_ds[130] = (struct TcTagDeclDesc){ .kind = TC_TDECL_STRUCT, .name = 200U, .tag_input = 1U, .is_forward = true };
+        big_ds[131] = (struct TcTagDeclDesc){ .kind = TC_TDECL_STRUCT, .name = 200U, .tag_input = 2U, .tok_off = 0U, .tok_len = 2U };
+        struct TcTagMergeOut bm = tc_merge_tags_plan(
+            (sc_slice_c_struct_TcTagDeclDesc){ big_ds, 132U },
+            (sc_slice_c_struct_TcTagTok){ ti1, 2U },
+            (sc_slice_enum_TcTagMergeFlag){ big_fl, 132U });
+        REQUIRE(bm.err == TC_TME_OK && big_fl[0] == TC_TMF_KEEP &&
+                big_fl[130] == TC_TMF_DROP_REPEATED && big_fl[131] == TC_TMF_DROP_REPEATED);
+        /* Forward before def in same input sets TC_TMF_SET_HAS_FORWARD */
+        struct TcTagDeclDesc fwd_ds[3] = {
+            { .kind = TC_TDECL_STRUCT, .name = 55U, .tag_input = 1U, .is_forward = true },
+            { .kind = TC_TDECL_STRUCT, .name = 55U, .tag_input = 1U, .tok_off = 0U, .tok_len = 2U },
+            { .kind = TC_TDECL_STRUCT, .name = 55U, .tag_input = 2U, .tok_off = 0U, .tok_len = 2U },
+        };
+        q_merge_tags(queries, answers, fwd_ds, 3U, ti1, 2U, &qc);
+        /* Forward union conflict */
+        struct TcTagDeclDesc bad_fwd[2] = {
+            { .kind = TC_TDECL_STRUCT, .name = 55U, .tag_input = 1U, .is_forward = true, .is_union = false },
+            { .kind = TC_TDECL_STRUCT, .name = 55U, .tag_input = 1U, .is_union = true },
+        };
+        q_merge_tags(queries, answers, bad_fwd, 2U, ti1, 2U, &qc);
+        /* Same-input duplicate def conflict */
+        struct TcTagDeclDesc dup_same[2] = {
+            { .kind = TC_TDECL_STRUCT, .name = 55U, .tag_input = 1U, .tok_off = 0U, .tok_len = 2U },
+            { .kind = TC_TDECL_STRUCT, .name = 55U, .tag_input = 1U, .tok_off = 0U, .tok_len = 2U },
+        };
+        q_merge_tags(queries, answers, dup_same, 2U, ti1, 2U, &qc);
+        cmp += 4U;
+    }
+
+    /* ==== Family 13: Tier 2 Built-in call & call-argument contract classifiers ==== */
+    ++families;
+    {
+        struct TcSpawnIn sp_ok = {
+            .scoped = true, .arg_count = 3U, .expected_params = 3U,
+            .scope_kind = TC_TY_PTR, .scope_has_inner = true, .scope_inner_kind = TC_TY_STRUCT,
+            .scope_inner_is_thread_scope = true, .fn_ty_kind = TC_TY_FUNC,
+            .fn_param_count = 1U, .fn_has_ret = true, .fn_ret_kind = TC_TY_PRIM, .fn_ret_prim = TC_PRIM_VOID,
+        };
+        REQUIRE(tc_check_spawn_call(sp_ok) == TC_SPAWN_OK);
+        q_spawn(queries, answers, sp_ok, &qc);
+        struct TcSpawnIn sp_bad_scope = sp_ok; sp_bad_scope.scope_inner_const = true;
+        REQUIRE(tc_check_spawn_call(sp_bad_scope) == TC_SPAWN_BAD_SCOPE);
+        q_spawn(queries, answers, sp_bad_scope, &qc);
+        struct TcSpawnIn sp_lock = sp_ok; sp_lock.fn_requires_lock_count = 1U;
+        REQUIRE(tc_check_spawn_call(sp_lock) == TC_SPAWN_REQUIRES_LOCK);
+        q_spawn(queries, answers, sp_lock, &qc);
+        struct TcSpawnIn sp_ret = sp_ok; sp_ret.fn_ret_prim = TC_PRIM_F64;
+        REQUIRE(tc_check_spawn_call(sp_ret) == TC_SPAWN_BAD_RET_TYPE);
+        q_spawn(queries, answers, sp_ret, &qc);
+        struct TcSpawnIn sp_for = sp_ok; sp_for.fn_is_foreign_or_filc = true;
+        q_spawn(queries, answers, sp_for, &qc);
+        cmp += 5U;
+
+        struct TcCellIn c_ok = { .arg_count = 1U, .expected_params = 1U, .has_arg0_type = true,
+            .arg0_kind = TC_TY_PTR, .arg0_has_inner = true, .arg0_inner_kind = TC_TY_STRUCT, .arg0_inner_is_cell = true };
+        struct TcCellIn c_bad = c_ok; c_bad.arg0_inner_is_cell = false;
+        struct TcCellIn c_ar = c_ok; c_ar.arg_count = 2U;
+        q_cell(queries, answers, c_ok, &qc);
+        q_cell(queries, answers, c_bad, &qc);
+        q_cell(queries, answers, c_ar, &qc);
+        cmp += 3U;
+
+        struct TcCkdIn k_ok = { .arg_count = 3U, .expected_params = 3U, .arg0_has_type = true,
+            .arg0_kind = TC_TY_PTR, .arg0_has_inner = true, .arg0_inner_kind = TC_TY_PRIM, .arg0_inner_prim = TC_PRIM_I32,
+            .arg1_kind = TC_TY_PRIM, .arg1_prim = TC_PRIM_I32, .arg2_kind = TC_TY_PRIM, .arg2_prim = TC_PRIM_U64 };
+        struct TcCkdIn k_c0 = k_ok; k_c0.arg0_inner_const = true;
+        struct TcCkdIn k_b1 = k_ok; k_b1.arg1_prim = TC_PRIM_BOOL;
+        struct TcCkdIn k_b2 = k_ok; k_b2.arg2_prim = TC_PRIM_CHAR;
+        struct TcCkdIn k_err = k_ok; k_err.any_arg_error = true;
+        q_ckd(queries, answers, k_ok, &qc);
+        q_ckd(queries, answers, k_c0, &qc);
+        q_ckd(queries, answers, k_b1, &qc);
+        q_ckd(queries, answers, k_b2, &qc);
+        q_ckd(queries, answers, k_err, &qc);
+        cmp += 5U;
+
+        q_call_arity(queries, answers, false, 1U, 2U, &qc);
+        q_call_arity(queries, answers, false, 3U, 2U, &qc);
+        q_call_arity(queries, answers, true, 5U, 2U, &qc);
+        struct TcCallArgIn ca_cell = {
+            .assign = { .dst = { .kind = TC_TY_PTR, .has_inner = true, .inner_kind = TC_TY_PRIM, .inner_prim = TC_PRIM_I32 },
+                        .src = { .kind = TC_TY_ARRAY, .has_inner = true, .inner_kind = TC_TY_PRIM, .inner_prim = TC_PRIM_I32 },
+                        .inner_equal = true, .ignore_null = true, .allow_array_decay = true },
+            .projects_into_cell = true, .is_stored_array = true };
+        struct TcCallArgIn ca_rval = ca_cell; ca_rval.projects_into_cell = false; ca_rval.is_stored_array = false; ca_rval.call_may_keep_pointer = true;
+        struct TcCallArgIn ca_stdout = {
+            .assign = { .dst = { .kind = TC_TY_PTR, .has_inner = true, .inner_kind = TC_TY_PRIM, .inner_prim = TC_PRIM_CHAR },
+                        .src = { .kind = TC_TY_PTR, .has_inner = true, .inner_kind = TC_TY_PRIM, .inner_prim = TC_PRIM_U8 },
+                        .ignore_null = true, .allow_array_decay = true },
+            .stdout_byte_fallback_ok = true };
+        q_call_arg(queries, answers, ca_cell, &qc);
+        q_call_arg(queries, answers, ca_rval, &qc);
+        q_call_arg(queries, answers, ca_stdout, &qc);
+        q_bytes_name(queries, answers, "sc_bytes", true, false, &qc);
+        q_bytes_name(queries, answers, "sc_bytes", true, true, &qc);
+        q_bytes_name(queries, answers, "other", true, false, &qc);
+        q_bytes_arg(queries, answers, 1U, true, false, &qc);
+        q_bytes_arg(queries, answers, 1U, false, true, &qc);
+        q_bytes_arg(queries, answers, 2U, true, false, &qc);
+        cmp += 12U;
+    }
+
+    /* ==== Family 14: Tier 2 _Generic association selection planner ==== */
+    ++families;
+    {
+        /* 12 associations (>8 heap fallback boundary), match at index 10 */
+        struct TcGenericAssoc a12[12] = {};
+        uint8_t m12[144] = {};
+        enum TcGenericAssocErr e12[12] = {};
+        for (size_t i = 0U; i < 11U; ++i) a12[i] = (struct TcGenericAssoc){ .type_valid = true, .matches_control = (i == 10U) };
+        a12[11] = (struct TcGenericAssoc){ .is_default = true };
+        struct TcGenericPlan p12 = tc_select_generic_plan(
+            (sc_slice_c_struct_TcGenericAssoc){ a12, 12U },
+            (sc_slice_c_uint8_t){ m12, 144U },
+            (sc_slice_enum_TcGenericAssocErr){ e12, 12U });
+        REQUIRE(p12.ok && !p12.no_match && p12.selected_idx == 10U);
+        q_generic(queries, answers, a12, 12U, m12, &qc);
+
+        /* Default fallback */
+        struct TcGenericAssoc adef[3] = {
+            { .type_valid = true }, { .is_default = true }, { .type_valid = true },
+        };
+        uint8_t m3[9] = {};
+        q_generic(queries, answers, adef, 3U, m3, &qc);
+
+        /* Duplicate default */
+        struct TcGenericAssoc adupdef[2] = { { .is_default = true }, { .is_default = true } };
+        uint8_t m2[4] = {};
+        q_generic(queries, answers, adupdef, 2U, m2, &qc);
+
+        /* Duplicate compatible type */
+        struct TcGenericAssoc adupt[2] = {
+            { .type_valid = true, .matches_control = true },
+            { .type_valid = true, .matches_control = true },
+        };
+        uint8_t m2_compat[4] = { 0U, 0U, 1U, 0U };
+        q_generic(queries, answers, adupt, 2U, m2_compat, &qc);
+
+        /* Multi-match (distinct non-compatible types both matching control) */
+        q_generic(queries, answers, adupt, 2U, m2, &qc);
+
+        /* No match */
+        struct TcGenericAssoc anom[2] = { { .type_valid = true }, { .type_valid = true } };
+        q_generic(queries, answers, anom, 2U, m2, &qc);
+        cmp += 6U;
     }
 
     /* ==== Planted-fault detectors (14 distinct regressions) ==== */
@@ -1206,6 +2241,122 @@ void selfhost_typeck_cases(FILE *queries, FILE *answers, TypeckCounts *out) {
         /* 14. Growth planner refuses elem_size == 0 and byte multiplication overflow */
         REQUIRE(!tc_plan_grow(0U, 0U, 16U, 0U).ok);
         REQUIRE(!tc_plan_grow(64U, 64U, 64U, SIZE_MAX / 64U).ok);
+        ++faults;
+
+        /* 15. _Owned -> borrow rejected and flagged by tc_owner_into_borrow */
+        struct TcTypeDesc p_borrow = { .kind = TC_TY_PTR, .inner_kind = TC_TY_PRIM, .inner_prim = TC_PRIM_I32, .has_inner = true };
+        struct TcTypeDesc p_owned = p_borrow; p_owned.is_owned = true;
+        REQUIRE(!tc_is_assignable((struct TcAssignIn){ p_borrow, p_owned, false, true, true, false }));
+        REQUIRE(tc_owner_into_borrow(p_borrow, p_owned));
+        ++faults;
+
+        /* 16. nullptr into non-null ptr rejected even with ignore_null=true */
+        struct TcTypeDesc null_d = { .kind = TC_TY_NULLPTR };
+        REQUIRE(!tc_is_assignable((struct TcAssignIn){ p_borrow, null_d, false, false, true, false }));
+        ++faults;
+
+        /* 17. Opaque void *_Owned cannot accept int *_Owned */
+        struct TcTypeDesc v_owned = { .kind = TC_TY_PTR, .inner_kind = TC_TY_PRIM, .inner_prim = TC_PRIM_VOID, .is_owned = true, .has_inner = true };
+        REQUIRE(!tc_is_assignable((struct TcAssignIn){ v_owned, p_owned, false, false, false, false }));
+        ++faults;
+
+        /* 18. Pointer join rejects incompatible array-pointee qualifiers (const vs volatile) */
+        struct TcTypeDesc pa_c = { .kind = TC_TY_PTR, .inner_kind = TC_TY_ARRAY, .inner_quals = { .is_const = true }, .has_inner = true };
+        struct TcTypeDesc pa_v = { .kind = TC_TY_PTR, .inner_kind = TC_TY_ARRAY, .inner_quals = { .is_volatile = true }, .has_inner = true };
+        REQUIRE(!tc_join_pointers_plan((struct TcJoinPtrIn){ pa_c, pa_v, true }).ok);
+        ++faults;
+
+        /* 19. Local const slice re-slice allowed vs static const slice rejected */
+        struct TcWriteIn w_sl = { .target_kind = TC_TY_SLICE, .is_lvalue = true, .is_ident = true,
+            .ident_found = true, .ident_has_type = true, .ident_type_kind = TC_TY_SLICE, .ident_is_const = true };
+        REQUIRE(tc_check_write_target(w_sl) == TC_WRITE_OK);
+        w_sl.ident_is_static_storage = true;
+        REQUIRE(tc_check_write_target(w_sl) == TC_WRITE_CONST_OBJECT);
+        ++faults;
+
+        /* 20. Tagged-union tag write (SC0502) and counted_by write (SC0503) rejected */
+        struct TcWriteIn w_tag = { .target_kind = TC_TY_ENUM, .is_lvalue = true, .is_member = true,
+            .member_base_kind = TC_TY_STRUCT, .member_is_tagged_tag = true };
+        REQUIRE(tc_check_write_target(w_tag) == TC_WRITE_TAGGED_LOCK);
+        w_tag.member_is_count_locked = true;
+        REQUIRE(tc_check_write_target(w_tag) == TC_WRITE_TAGGED_AND_COUNT_LOCK);
+        ++faults;
+
+        /* 21. Packed field rejects volatile and non-byte-aligned arrays */
+        REQUIRE(!tc_supported_packed_field((struct TcPackedFieldIn){ .any_volatile = true, .leaf_kind = TC_TY_PRIM, .leaf_prim = TC_PRIM_I32 }));
+        REQUIRE(!tc_supported_packed_field((struct TcPackedFieldIn){ .top_is_array = true, .top_align = 4U, .leaf_kind = TC_TY_PRIM, .leaf_prim = TC_PRIM_I32 }));
+        ++faults;
+
+        /* 22. Tagged-union omitted non-nullable active variant rejected */
+        struct TcFieldMeta zf[2] = {
+            { .name = 1U }, { .name = 2U, .is_union_variant = true, .zero_invalid = true, .when_val = 0 },
+        };
+        struct TcTaggedVerifyOut zv = tc_tagged_init_verify((sc_slice_c_struct_TcFieldMeta){ zf, 2U }, false, true, 0, false, 0U);
+        REQUIRE(zv.err == TC_TINIT_ZERO_INVALID_VARIANT && zv.zero_invalid_count == 1U);
+        ++faults;
+
+        /* 23. Scoped symbol lookup hides other-TU static while exposing extern */
+        struct TcSymKey sk[2] = {
+            { .name = 7U, .orig_name = 7U, .scope_depth = 0U, .tu_id = 0U, .is_tu_private = false },
+            { .name = 88U, .orig_name = 7U, .scope_depth = 0U, .tu_id = 1U, .is_tu_private = true },
+        };
+        REQUIRE(tc_lookup_sym_scoped((sc_slice_c_struct_TcSymKey){ sk, 2U }, 7U, 0U) == 0U);
+        REQUIRE(tc_lookup_sym_scoped((sc_slice_c_struct_TcSymKey){ sk, 2U }, 7U, 1U) == 1U);
+        ++faults;
+
+        /* 24. Tag merge rejects same-input duplicate definition even with identical tokens */
+        struct TcTagTok t1[1] = { { .kind = 1U, .sym = 3U } };
+        struct TcTagDeclDesc d_same[2] = {
+            { .kind = TC_TDECL_STRUCT, .name = 9U, .tag_input = 1U, .tok_off = 0U, .tok_len = 1U },
+            { .kind = TC_TDECL_STRUCT, .name = 9U, .tag_input = 1U, .tok_off = 0U, .tok_len = 1U },
+        };
+        enum TcTagMergeFlag df[2] = {};
+        REQUIRE(tc_merge_tags_plan((sc_slice_c_struct_TcTagDeclDesc){ d_same, 2U },
+                                   (sc_slice_c_struct_TcTagTok){ t1, 1U },
+                                   (sc_slice_enum_TcTagMergeFlag){ df, 2U }).err == TC_TME_CONFLICT_OR_REPEATED);
+        ++faults;
+
+        /* 25. Spawn rejects [[sc::requires_lock]] and float-returning thread entry */
+        struct TcSpawnIn s_base = { .arg_count = 2U, .expected_params = 2U, .fn_ty_kind = TC_TY_FUNC,
+            .fn_param_count = 1U, .fn_has_ret = true, .fn_ret_kind = TC_TY_PRIM, .fn_ret_prim = TC_PRIM_F32 };
+        REQUIRE(tc_check_spawn_call(s_base) == TC_SPAWN_BAD_RET_TYPE);
+        s_base.fn_requires_lock_count = 1U;
+        REQUIRE(tc_check_spawn_call(s_base) == TC_SPAWN_REQUIRES_LOCK);
+        ++faults;
+
+        /* 26. ckd_* rejects const result pointer and bool operand */
+        struct TcCkdIn ck = { .arg_count = 3U, .expected_params = 3U, .arg0_has_type = true,
+            .arg0_kind = TC_TY_PTR, .arg0_has_inner = true, .arg0_inner_const = true,
+            .arg0_inner_kind = TC_TY_PRIM, .arg0_inner_prim = TC_PRIM_I32,
+            .arg1_kind = TC_TY_PRIM, .arg1_prim = TC_PRIM_BOOL,
+            .arg2_kind = TC_TY_PRIM, .arg2_prim = TC_PRIM_I32 };
+        REQUIRE(tc_check_ckd_call(ck) == TC_CKD_BAD_RESULT_PTR);
+        ck.arg0_inner_const = false;
+        REQUIRE(tc_check_ckd_call(ck) == TC_CKD_BAD_ARG1);
+        ++faults;
+
+        /* 27. _Generic rejects duplicate default, duplicate compatible type, and no match */
+        struct TcGenericAssoc ga[2] = { { .type_valid = true, .matches_control = true },
+                                        { .type_valid = true, .matches_control = true } };
+        uint8_t gm_dup[4] = { 0U, 0U, 1U, 0U };
+        enum TcGenericAssocErr ge[2] = {};
+        struct TcGenericPlan gp = tc_select_generic_plan(
+            (sc_slice_c_struct_TcGenericAssoc){ ga, 2U },
+            (sc_slice_c_uint8_t){ gm_dup, 4U },
+            (sc_slice_enum_TcGenericAssocErr){ ge, 2U });
+        REQUIRE(!gp.ok && !gp.no_match && ge[1] == TC_GEN_AERR_DUP_TYPE);
+        struct TcGenericAssoc gnone[1] = { { .type_valid = true } };
+        uint8_t gm1[1] = {};
+        gp = tc_select_generic_plan(
+            (sc_slice_c_struct_TcGenericAssoc){ gnone, 1U },
+            (sc_slice_c_uint8_t){ gm1, 1U },
+            (sc_slice_enum_TcGenericAssocErr){ ge, 1U });
+        REQUIRE(!gp.ok && gp.no_match);
+        ++faults;
+
+        /* 28. sc_bytes shadowed by local/global declaration is not treated as builtin */
+        REQUIRE(tc_is_bytes_call_name((sc_slice_c_uint8_t){ (const uint8_t *)"sc_bytes", 8U }, true, false));
+        REQUIRE(!tc_is_bytes_call_name((sc_slice_c_uint8_t){ (const uint8_t *)"sc_bytes", 8U }, true, true));
         ++faults;
     }
 

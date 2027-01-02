@@ -385,9 +385,9 @@ static const Module MODULES[] = {
     { "src/sema/typeck.sc", "typeck_sc.c", "typeck_sc.h",
       test_typeck,
       { "enum TcCKind : uint8_t {", "enum TcPrimKind : uint8_t {", "enum TcTypeKind : uint8_t {",
-        "enum TcFoldMode : uint8_t {", "enum TcBitfieldErr : uint8_t {", "struct TcLenPlan {",
-        "struct TcScalar {", "struct TcIntVal {", "struct TcFoldOut {", "struct TcGrowPlan {",
-        "} sc_slice_c_struct_TcSwitchCase;" },
+        "enum TcFoldMode : uint8_t {", "enum TcWriteErr : uint8_t {", "enum TcTagMergeFlag : uint8_t {",
+        "enum TcGenericAssocErr : uint8_t {", "struct TcTypeDesc {", "struct TcJoinPtrPlan {",
+        "struct TcGenericPlan {", "} sc_slice_c_struct_TcSwitchCase;" },
       { "TC_SIZE_MAX", "tc_s64_lt", "ScTypeChecker", "SC_FOLD_", "sync.h" },
       "bool use_typeck(sc_slice_c_uint8_t mod, sc_slice_c_uint8_t raw, sc_slice_uint8_t dst,\n"
       "                sc_slice_c_struct_TcSwitchCase cases) {\n"
@@ -1981,6 +1981,9 @@ static void test_typeck(const Setup *s) {
     static const char *const PAST[] = {
         "mangle_mod_short_prefix", "mangle_mod_short_body",
         "mangle_tu_short_prefix", "mangle_tu_short_body",
+        "omitted_fields_short_out", "tagged_verify_bad_field",
+        "merge_tags_short_flags", "merge_tags_bad_tok_off",
+        "generic_short_matrix",
     };
     for (size_t i = 0; i < 2; ++i) {
         require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
