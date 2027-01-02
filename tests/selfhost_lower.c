@@ -286,6 +286,278 @@ static void q_loan_object(FILE *q, FILE *a, uint32_t loc, bool earlier, size_t *
     ++*qc;
 }
 
+static void q_root_var(FILE *q, FILE *a, const struct MirRewriteNode *nodes,
+                       size_t ncount, uint32_t start, size_t *qc) {
+    REQUIRE(ncount <= 128U);
+    const uint32_t r = mir_root_variable_idx(
+        (sc_slice_c_struct_MirRewriteNode){ .ptr = nodes, .len = ncount }, start);
+    fprintf(q, "r %zu %" PRIu32, ncount, start);
+    for (size_t i = 0U; i < ncount; ++i) {
+        fprintf(q, " %u %" PRIu32 " %" PRIu32,
+                (unsigned)nodes[i].kind, nodes[i].ident_sym, nodes[i].place_base_idx);
+    }
+    fputc('\n', q);
+    fprintf(a, "%" PRIu32 "\n", r);
+    ++*qc;
+}
+
+static void q_may_rewrite(FILE *q, FILE *a, const struct MirRewriteNode *nodes, size_t ncount,
+                          const struct MirRewriteArg *args, size_t acount,
+                          uint32_t root, uint32_t target, bool whole, size_t *qc) {
+    REQUIRE(ncount <= 128U && acount <= 128U);
+    uint32_t wl[128] = {};
+    uint8_t vis[128] = {};
+    const bool r = mir_may_rewrite_worklist(
+        (sc_slice_c_struct_MirRewriteNode){ .ptr = nodes, .len = ncount },
+        (sc_slice_c_struct_MirRewriteArg){ .ptr = args, .len = acount },
+        root, target, whole,
+        (sc_slice_uint32_t){ .ptr = wl, .len = ncount },
+        (sc_slice_uint8_t){ .ptr = vis, .len = ncount });
+    fprintf(q, "m %zu %zu %" PRIu32 " %" PRIu32 " %u",
+            ncount, acount, root, target, whole ? 1U : 0U);
+    for (size_t i = 0U; i < ncount; ++i) {
+        fprintf(q, " %u %u %" PRIu32 " %u %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32,
+                (unsigned)nodes[i].kind, (unsigned)nodes[i].op, nodes[i].ident_sym,
+                nodes[i].amp_inner_const ? 1U : 0U, nodes[i].place_base_idx,
+                nodes[i].child_start, nodes[i].child_count, nodes[i].aux_idx);
+    }
+    for (size_t i = 0U; i < acount; ++i) {
+        fprintf(q, " %" PRIu32 " %u %u", args[i].node_idx,
+                args[i].is_mut_borrow ? 1U : 0U, args[i].is_shared_borrow ? 1U : 0U);
+    }
+    fputc('\n', q);
+    fprintf(a, "%u\n", r ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_selected_owner(FILE *q, FILE *a, const struct MirOwnerNode *nodes,
+                             size_t ncount, uint32_t root, size_t *qc) {
+    REQUIRE(ncount <= 128U);
+    uint32_t stack[128] = {};
+    const uint32_t r = mir_selected_owner_idx(
+        (sc_slice_c_struct_MirOwnerNode){ .ptr = nodes, .len = ncount },
+        root, (sc_slice_uint32_t){ .ptr = stack, .len = ncount });
+    fprintf(q, "o %zu %" PRIu32, ncount, root);
+    for (size_t i = 0U; i < ncount; ++i) {
+        fprintf(q, " %u %u %" PRIu32 " %" PRIu32, (unsigned)nodes[i].kind,
+                nodes[i].has_temporary ? 1U : 0U, nodes[i].first_idx, nodes[i].second_idx);
+    }
+    fputc('\n', q);
+    fprintf(a, "%" PRIu32 "\n", r);
+    ++*qc;
+}
+
+static void q_keep_owner(FILE *q, FILE *a, uint32_t loc, bool ht, bool io, bool hp, size_t *qc) {
+    fprintf(q, "k %" PRIu32 " %u %u %u\n", loc, ht ? 1U : 0U, io ? 1U : 0U, hp ? 1U : 0U);
+    fprintf(a, "%u\n", mir_keep_owner_ok(loc, ht, io, hp) ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_drop_beside(FILE *q, FILE *a, const struct MirDropLevel *levels, size_t lcount,
+                          const struct MirDropField *fields, size_t fcount, size_t *qc) {
+    REQUIRE(lcount <= 16U && fcount <= 128U);
+    struct MirDropStep steps[128] = {};
+    const size_t n = mir_drop_beside_plan(
+        (sc_slice_c_struct_MirDropLevel){ .ptr = levels, .len = lcount },
+        (sc_slice_c_struct_MirDropField){ .ptr = fields, .len = fcount },
+        (sc_slice_struct_MirDropStep){ .ptr = steps, .len = fcount });
+    fprintf(q, "d %zu %zu", lcount, fcount);
+    for (size_t i = 0U; i < lcount; ++i) {
+        fprintf(q, " %" PRIu32 " %" PRIu32 " %" PRIu32,
+                levels[i].field_start, levels[i].field_count, levels[i].moved_sym);
+    }
+    for (size_t i = 0U; i < fcount; ++i) {
+        fprintf(q, " %" PRIu32 " %u", fields[i].name_sym, fields[i].is_owned ? 1U : 0U);
+    }
+    fputc('\n', q);
+    fprintf(a, "%zu", n);
+    for (size_t i = 0U; i < n; ++i) {
+        fprintf(a, " %u:%" PRIu32 ":%" PRIu32,
+                (unsigned)steps[i].level, steps[i].field_idx, steps[i].flat_idx);
+    }
+    fputc('\n', a);
+    ++*qc;
+}
+
+static void q_place_select(FILE *q, FILE *a, const struct MirSelectNode *nodes,
+                           size_t ncount, uint32_t start, size_t *qc) {
+    REQUIRE(ncount <= 128U);
+    const uint32_t r = mir_place_select_idx(
+        (sc_slice_c_struct_MirSelectNode){ .ptr = nodes, .len = ncount }, start);
+    fprintf(q, "p %zu %" PRIu32, ncount, start);
+    for (size_t i = 0U; i < ncount; ++i) {
+        fprintf(q, " %u %u %u %u %" PRIu32 " %" PRIu32 " %" PRIu32,
+                (unsigned)nodes[i].kind, nodes[i].is_arrow ? 1U : 0U,
+                (unsigned)nodes[i].expr_ty_kind, (unsigned)nodes[i].base_ty_kind,
+                nodes[i].base_idx, nodes[i].then_idx, nodes[i].else_idx);
+    }
+    fputc('\n', q);
+    fprintf(a, "%" PRIu32 "\n", r);
+    ++*qc;
+}
+
+static void q_collect_selects(FILE *q, FILE *a, const struct MirSelectNode *nodes,
+                              size_t ncount, uint32_t root, size_t *qc) {
+    REQUIRE(ncount <= 128U);
+    uint32_t wl[128] = {};
+    uint32_t sel[128] = {};
+    const size_t n = mir_collect_selects_plan(
+        (sc_slice_c_struct_MirSelectNode){ .ptr = nodes, .len = ncount },
+        root,
+        (sc_slice_uint32_t){ .ptr = wl, .len = ncount },
+        (sc_slice_uint32_t){ .ptr = sel, .len = ncount });
+    fprintf(q, "c %zu %" PRIu32, ncount, root);
+    for (size_t i = 0U; i < ncount; ++i) {
+        fprintf(q, " %u %u %u %u %" PRIu32 " %" PRIu32 " %" PRIu32,
+                (unsigned)nodes[i].kind, nodes[i].is_arrow ? 1U : 0U,
+                (unsigned)nodes[i].expr_ty_kind, (unsigned)nodes[i].base_ty_kind,
+                nodes[i].base_idx, nodes[i].then_idx, nodes[i].else_idx);
+    }
+    fputc('\n', q);
+    fprintf(a, "%zu", n);
+    for (size_t i = 0U; i < n; ++i) fprintf(a, " %" PRIu32, sel[i]);
+    fputc('\n', a);
+    ++*qc;
+}
+
+static void q_borrow_selected(FILE *q, FILE *a, const struct MirBorrowBlockDesc *blks, size_t bcount,
+                              const struct MirBorrowStmtDesc *stmts, size_t scount,
+                              uint32_t res_loc, uint32_t loc_cnt,
+                              struct MirSpanCore ts, struct MirSpanCore es, size_t *qc) {
+    REQUIRE(bcount <= 128U && scount <= 128U);
+    struct MirBorrowEmitPlan emits[128] = {};
+    const size_t n = mir_borrow_selected_plan(
+        (sc_slice_c_struct_MirBorrowBlockDesc){ .ptr = blks, .len = bcount },
+        (sc_slice_c_struct_MirBorrowStmtDesc){ .ptr = stmts, .len = scount },
+        res_loc, loc_cnt, ts, es,
+        (sc_slice_struct_MirBorrowEmitPlan){ .ptr = emits, .len = bcount });
+    fprintf(q, "b %zu %zu %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32,
+            bcount, scount, res_loc, loc_cnt,
+            ts.file_id, ts.offset, ts.len, es.file_id, es.offset, es.len);
+    for (size_t i = 0U; i < bcount; ++i) {
+        fprintf(q, " %" PRIu32 " %" PRIu32 " %" PRIu32,
+                blks[i].block_id, blks[i].stmt_start, blks[i].stmt_count);
+    }
+    for (size_t i = 0U; i < scount; ++i) {
+        fprintf(q, " %u %" PRIu32 " %" PRIu32 " %u %u %" PRIu32 " %" PRIu32 " %" PRIu32,
+                stmts[i].is_ref_address ? 1U : 0U, stmts[i].dst_local, stmts[i].src_local,
+                stmts[i].src_has_deref ? 1U : 0U, stmts[i].src_has_index ? 1U : 0U,
+                stmts[i].span.file_id, stmts[i].span.offset, stmts[i].span.len);
+    }
+    fputc('\n', q);
+    fprintf(a, "%zu", n);
+    for (size_t i = 0U; i < n; ++i) {
+        fprintf(a, " %" PRIu32 ":%" PRIu32 ":%u%u%u%u",
+                emits[i].block_id, emits[i].storage_local,
+                emits[i].storage_has_deref ? 1U : 0U, emits[i].storage_has_index ? 1U : 0U,
+                emits[i].known_arm ? 1U : 0U, emits[i].is_then ? 1U : 0U);
+    }
+    fputc('\n', a);
+    ++*qc;
+}
+
+static void q_hold_owners(FILE *q, FILE *a, const struct MirHoldOwnerCand *cands,
+                          size_t ccount, size_t *qc) {
+    REQUIRE(ccount <= 64U);
+    uint32_t out_idx[64] = {};
+    const size_t n = mir_hold_owners_plan(
+        (sc_slice_c_struct_MirHoldOwnerCand){ .ptr = cands, .len = ccount },
+        (sc_slice_uint32_t){ .ptr = out_idx, .len = ccount });
+    fprintf(q, "h %zu", ccount);
+    for (size_t i = 0U; i < ccount; ++i) {
+        fprintf(q, " %u %u %u %u", (unsigned)cands[i].ty_kind,
+                cands[i].is_owned ? 1U : 0U, cands[i].value_may_rewrite ? 1U : 0U,
+                cands[i].place_extracted ? 1U : 0U);
+    }
+    fputc('\n', q);
+    fprintf(a, "%zu", n);
+    for (size_t i = 0U; i < n; ++i) fprintf(a, " %" PRIu32, out_idx[i]);
+    fputc('\n', a);
+    ++*qc;
+}
+
+static void q_finish_value(FILE *q, FILE *a, bool retarget, bool rhs_rew,
+                           const struct MirFinishMemberCand *chain, size_t ccount, size_t *qc) {
+    REQUIRE(ccount <= 64U);
+    uint32_t checks[64] = {};
+    const struct MirFinishValueOut r = mir_finish_value_plan(
+        retarget, rhs_rew,
+        (sc_slice_c_struct_MirFinishMemberCand){ .ptr = chain, .len = ccount },
+        (sc_slice_uint32_t){ .ptr = checks, .len = ccount });
+    fprintf(q, "f %u %u %zu", retarget ? 1U : 0U, rhs_rew ? 1U : 0U, ccount);
+    for (size_t i = 0U; i < ccount; ++i) {
+        fprintf(q, " %u %u", (unsigned)chain[i].kind, chain[i].rhs_may_rewrite_root ? 1U : 0U);
+    }
+    fputc('\n', q);
+    fprintf(a, "%u %u %zu", r.retarget ? 1U : 0U, r.skip_variant_checks ? 1U : 0U, r.check_count);
+    for (size_t i = 0U; i < r.check_count; ++i) fprintf(a, " %" PRIu32, checks[i]);
+    fputc('\n', a);
+    ++*qc;
+}
+
+static void q_check_evaluated(FILE *q, FILE *a, struct MirCheckEvalIn in, size_t *qc) {
+    const struct MirCheckEvalOut r = mir_check_evaluated_plan(in);
+    fprintf(q, "e %u %u %u %u %u %u\n", (unsigned)in.expr_kind, (unsigned)in.base_ty_kind,
+            in.index_has_effects ? 1U : 0U, in.base_place_extracted ? 1U : 0U,
+            in.has_select ? 1U : 0U, in.select_place_extracted ? 1U : 0U);
+    fprintf(a, "%u %u\n", r.emit_read_place ? 1U : 0U, (unsigned)r.select_emit);
+    ++*qc;
+}
+
+static void q_expr_entry(FILE *q, FILE *a, struct MirLowerExprEntryIn in, size_t *qc) {
+    const struct MirLowerExprEntryOut r = mir_lower_expr_entry_plan(in);
+    fprintf(q, "n %u %u %u %u %u %u %u %u %u %u %u %u\n",
+            in.is_value ? 1U : 0U, in.outer_retarget ? 1U : 0U,
+            (unsigned)in.outer_expr_kind, (unsigned)in.outer_op,
+            (unsigned)in.expr_kind, (unsigned)in.op, (unsigned)in.lhs_kind,
+            in.call_through_pointer ? 1U : 0U, in.has_overwrite ? 1U : 0U,
+            in.lhs_has_select ? 1U : 0U, in.lhs_has_effects ? 1U : 0U,
+            in.assign_value_first ? 1U : 0U);
+    fprintf(a, "%u%u%u %u %u%u%u\n",
+            r.hold_outer_owners ? 1U : 0U, r.lock_need_outer_lhs ? 1U : 0U,
+            r.lock_need_self_lhs ? 1U : 0U, (unsigned)r.mode,
+            r.set_assign ? 1U : 0U, r.assign_retarget ? 1U : 0U, r.expect_lhs_mut ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_expr_exit(FILE *q, FILE *a, struct MirLowerExprExitIn in, size_t *qc) {
+    const struct MirLowerExprExitOut r = mir_lower_expr_exit_plan(in);
+    fprintf(q, "x %u %u %u %u %u %" PRIu32 " %u %u %u %u %" PRIu32 "\n",
+            (unsigned)in.expr_kind, (unsigned)in.op, in.has_type ? 1U : 0U,
+            (unsigned)in.ty_kind, in.is_callee ? 1U : 0U, in.result_local,
+            in.is_value ? 1U : 0U, in.assign_retarget ? 1U : 0U,
+            in.lhs_contains_ref ? 1U : 0U, in.index_has_crt_argc ? 1U : 0U,
+            in.expr_depth_after);
+    fprintf(a, "%u%u%u%u%u%u%u\n",
+            r.borrow_selected ? 1U : 0U, r.emit_callee_null_check ? 1U : 0U,
+            r.finish_outer_value ? 1U : 0U, r.emit_retarget_ref_store ? 1U : 0U,
+            r.clear_selects ? 1U : 0U, r.emit_argv_ref_addr ? 1U : 0U, r.end_full_expr ? 1U : 0U);
+    ++*qc;
+}
+
+static void q_plan_tu(FILE *q, FILE *a, const struct MirDeclDesc *decls, size_t dcount, size_t *qc) {
+    REQUIRE(dcount <= 128U);
+    struct MirFuncPlanOut plans[128] = {};
+    const struct MirTuPlanSummary s = mir_plan_tu_funcs(
+        (sc_slice_c_struct_MirDeclDesc){ .ptr = decls, .len = dcount },
+        (sc_slice_struct_MirFuncPlanOut){ .ptr = plans, .len = dcount });
+    fprintf(q, "t %zu", dcount);
+    for (size_t i = 0U; i < dcount; ++i) {
+        fprintf(q, " %u %u %u %u %u %" PRIu32, (unsigned)decls[i].kind,
+                decls[i].has_body ? 1U : 0U, decls[i].is_static ? 1U : 0U,
+                decls[i].is_main_name ? 1U : 0U, decls[i].sig_address_taken ? 1U : 0U,
+                decls[i].emitted_name);
+    }
+    fputc('\n', q);
+    fprintf(a, "%zu %u", s.func_count, s.is_complete ? 1U : 0U);
+    for (size_t i = 0U; i < s.func_count; ++i) {
+        fprintf(a, " %" PRIu32 ":%" PRIu32 ":%u",
+                plans[i].decl_index, plans[i].emitted_name, plans[i].address_taken ? 1U : 0U);
+    }
+    fputc('\n', a);
+    ++*qc;
+}
+
 /* ---- End-to-end MIR lowering differential comparison -------------------- */
 
 static bool same_mir_place(ScMirPlace a, ScMirPlace b) {
@@ -1094,10 +1366,562 @@ void selfhost_lower_cases(FILE *queries, FILE *answers, LowerCounts *out) {
               "  do { sum += 1; } while (0);\n"
               "  return sum;\n"
               "}\n", true, nullptr },
+            /* Stage 18b Rank #1 + #4: sc_may_rewrite (mut/shared call, _Take, nested calls),
+             * sc_hold_owners, sc_finish_value (retarget + tagged-union variant re-check) */
+            { "int read_ro(const int *p) { return *p; }\n"
+              "int bump(int *p) { *p += 1; return *p; }\n"
+              "int use_node(int *_Owned _Nullable *pp) { int *_Owned _Nullable t = _Take(*pp); *pp = t; return 1; }\n"
+              "struct Box { int v; int *_Owned p; };\n"
+              "int f(struct Box *_Owned b, int *_Owned _Nullable slot, int k) {\n"
+              "  b->v = read_ro(&b->v) + (k ? 1 : 2);\n"
+              "  b->v += read_ro(&b->v) + bump(&k);\n"
+              "  *b->p = use_node(&slot) + read_ro(&b->v);\n"
+              "  return b->v;\n"
+              "}\n", true, nullptr },
+            /* Stage 18b Rank #2: sc_selected_owner, sc_keep_owner, sc_drop_beside (multi-level) */
+            { "struct Leaf { int *_Owned a; int *_Owned b; int c; };\n"
+              "struct Mid { int *_Owned m0; struct Leaf leaf; int *_Owned m1; };\n"
+              "struct Outer { int *_Owned o0; struct Mid mid; int *_Owned o1; };\n"
+              "struct Outer mk(int *_Owned p0, int *_Owned p1, int *_Owned p2, int *_Owned p3, int *_Owned p4, int *_Owned p5) {\n"
+              "  return (struct Outer){ .o0 = p0, .mid = { .m0 = p1, .leaf = { .a = p2, .b = p3, .c = 7 }, .m1 = p4 }, .o1 = p5 };\n"
+              "}\n"
+              "int *_Owned mk1(int *_Owned x) { return x; }\n"
+              "int f(int k, int *_Owned p0, int *_Owned p1, int *_Owned p2, int *_Owned p3, int *_Owned p4, int *_Owned p5) {\n"
+              "  int *_Owned moved = mk(p0, p1, p2, p3, p4, p5).mid.leaf.b;\n"
+              "  int *_Owned _Nullable sel = k ? mk1(moved) : nullptr;\n"
+              "  if (sel != nullptr) return *sel;\n"
+              "  return 0;\n"
+              "}\n", true, nullptr },
+            /* Stage 18b Rank #3 + #4: nested ternary array selects, mut/shared borrows,
+             * effectful index check_evaluated, subslice copy_borrow */
+            { "size_t step(size_t *i) { *i += 1; return 0; }\n"
+              "int take_mut(int *p) { *p = 9; return *p; }\n"
+              "int f(int k1, int k2, int k3, int a[3], int b[3], int c[3], int d[3]) {\n"
+              "  size_t i = 0;\n"
+              "  int v1 = (k1 ? (k2 ? a : b) : (k3 ? c : d))[step(&i)];\n"
+              "  int[_Slice] s1 = (k1 ? (k2 ? a : b) : c)[0..2];\n"
+              "  int v1b = s1[0];\n"
+              "  (k1 ? a : b)[0] = 5;\n"
+              "  int v2 = take_mut(k1 ? (k2 ? a : b) : c);\n"
+              "  return v1 + v1b + v2;\n"
+              "}\n", true, nullptr },
+            /* Stage 18b Rank #5 + #6: indirect call callee null check, argv slice ref addr,
+             * retarget ref store, forward decl address_taken, static main vs main */
+            { "int target_fn(int x);\n"
+              "int use_fp(int (*fp)(int), int v) { return fp(v); }\n"
+              "int target_fn(int x) { return x + 1; }\n"
+              "static int helper_addr(void) { int (*fp)(int) = target_fn; return use_fp(fp, 3); }\n"
+              "int main(int argc, char *argv[]) {\n"
+              "  int n = helper_addr();\n"
+              "  if (argc > 0) { const uint8_t[_Slice] arg0 = sc_bytes(argv[0]); n += (int)arg0.len; }\n"
+              "  return n;\n"
+              "}\n", true, nullptr },
+            /* Stage 18b Rank #4/#5: tagged union retarget variant re-check */
+            { "enum K { KA = 0, KB = 1 };\n"
+              "[[sc::tagged_by(tag)]] struct U { enum K tag; union { [[sc::when(KA)]] int a; [[sc::when(KB)]] int b; }; };\n"
+              "int mutate_u(struct U *u) { *u = (struct U){ .tag = KB, .b = 4 }; return 1; }\n"
+              "int f(struct U u) {\n"
+              "  if (u.tag == KA) { u.a = mutate_u(&u); return u.a; }\n"
+              "  return 0;\n"
+              "}\n", true, nullptr },
         };
         for (size_t i = 0U; i < sizeof PROGS / sizeof *PROGS; ++i) {
             compare_lower_source(PROGS[i].src, PROGS[i].ok, PROGS[i].code, &comparisons);
         }
+
+        /* Heap-fallback differential case A: >64-node expression tree in sc_may_rewrite */
+        {
+            char *big_expr = nullptr;
+            size_t big_len = 0U;
+            FILE *mf = open_memstream(&big_expr, &big_len);
+            REQUIRE(mf != nullptr);
+            fprintf(mf, "int id(const int *p) { return *p; }\n"
+                        "int f(int *_Owned p, int x) {\n"
+                        "  *p = ");
+            for (int k = 0; k < 40; ++k) fprintf(mf, "id(&x) + ");
+            fprintf(mf, "x;\n  return *p;\n}\n");
+            REQUIRE(fclose(mf) == 0);
+            compare_lower_source(big_expr, true, nullptr, &comparisons);
+            free(big_expr);
+        }
+
+        /* Heap-fallback differential case B: >64-owned-field struct for sc_drop_beside */
+        {
+            char *big_drop = nullptr;
+            size_t big_len = 0U;
+            FILE *mf = open_memstream(&big_drop, &big_len);
+            REQUIRE(mf != nullptr);
+            fprintf(mf, "struct Wide {");
+            for (int k = 0; k < 70; ++k) fprintf(mf, " int *_Owned _Nullable f%d;", k);
+            fprintf(mf, " };\n"
+                        "struct Wide mk_wide(int *_Owned p) { return (struct Wide){ .f35 = p }; }\n"
+                        "int f(int *_Owned p) { int *_Owned _Nullable q = mk_wide(p).f35; if (q != nullptr) return *q; return 0; }\n");
+            REQUIRE(fclose(mf) == 0);
+            compare_lower_source(big_drop, true, nullptr, &comparisons);
+            free(big_drop);
+        }
+
+        /* Heap-fallback differential case C: >64-decl TU for sc_lower_to_mir (mir_plan_tu_funcs) */
+        {
+            char *big_tu = nullptr;
+            size_t big_len = 0U;
+            FILE *mf = open_memstream(&big_tu, &big_len);
+            REQUIRE(mf != nullptr);
+            for (int k = 0; k < 40; ++k) fprintf(mf, "int fn_%d(int x);\n", k);
+            for (int k = 0; k < 40; ++k) fprintf(mf, "int fn_%d(int x) { return x + %d; }\n", k, k);
+            fprintf(mf, "static int main_helper(void) { int (*fp)(int) = fn_12; return fp(3); }\n"
+                        "int main(void) { return main_helper() + fn_39(1); }\n");
+            REQUIRE(fclose(mf) == 0);
+            compare_lower_source(big_tu, true, nullptr, &comparisons);
+            free(big_tu);
+        }
+    }
+
+    /* =====================================================================
+     * Family 10: Rank #1 — mir_root_variable_idx & mir_may_rewrite_worklist
+     * ===================================================================== */
+    ++families;
+    {
+        /* 10a. mir_root_variable_idx: ident, deep chain, missing root, cycle guard, OOR start */
+        const struct MirRewriteNode rnodes[5] = {
+            { .kind = MIR_EXPR_MEMBER, .place_base_idx = 1U },
+            { .kind = MIR_EXPR_INDEX, .place_base_idx = 2U },
+            { .kind = MIR_EXPR_UNARY, .place_base_idx = 3U },
+            { .kind = MIR_EXPR_IDENT, .ident_sym = 77U, .place_base_idx = SC_LOCAL_NONE },
+            { .kind = MIR_EXPR_INT, .place_base_idx = SC_LOCAL_NONE },
+        };
+        REQUIRE(mir_root_variable_idx((sc_slice_c_struct_MirRewriteNode){ .ptr = rnodes, .len = 5U }, 0U) == 3U);
+        REQUIRE(mir_root_variable_idx((sc_slice_c_struct_MirRewriteNode){ .ptr = rnodes, .len = 5U }, 3U) == 3U);
+        REQUIRE(mir_root_variable_idx((sc_slice_c_struct_MirRewriteNode){ .ptr = rnodes, .len = 5U }, 4U) == SC_LOCAL_NONE);
+        REQUIRE(mir_root_variable_idx((sc_slice_c_struct_MirRewriteNode){ .ptr = rnodes, .len = 5U }, 99U) == SC_LOCAL_NONE);
+        q_root_var(queries, answers, rnodes, 5U, 0U, &qc);
+        q_root_var(queries, answers, rnodes, 5U, 3U, &qc);
+        q_root_var(queries, answers, rnodes, 5U, 4U, &qc);
+        q_root_var(queries, answers, rnodes, 5U, 99U, &qc);
+
+        const struct MirRewriteNode cyc[2] = {
+            { .kind = MIR_EXPR_MEMBER, .place_base_idx = 1U },
+            { .kind = MIR_EXPR_MEMBER, .place_base_idx = 0U },
+        };
+        REQUIRE(mir_root_variable_idx((sc_slice_c_struct_MirRewriteNode){ .ptr = cyc, .len = 2U }, 0U) == SC_LOCAL_NONE);
+        q_root_var(queries, answers, cyc, 2U, 0U, &qc);
+
+        /* 10b. mir_may_rewrite_worklist:
+         * call(mut_borrow(&x), shared_borrow(&y)) where callee is ident */
+        const struct MirRewriteNode wnodes[7] = {
+            /* 0: CALL (args 0..2, callee = 6) */
+            { .kind = MIR_EXPR_CALL, .op = MIR_TOK_EOF, .place_base_idx = SC_LOCAL_NONE,
+              .child_start = 0U, .child_count = 2U, .aux_idx = 6U },
+            /* 1: member x.f (arg 0, mut borrow) */
+            { .kind = MIR_EXPR_MEMBER, .op = MIR_TOK_EOF, .place_base_idx = 2U,
+              .child_start = 2U, .child_count = 1U, .aux_idx = SC_LOCAL_NONE },
+            /* 2: ident x (sym 10) */
+            { .kind = MIR_EXPR_IDENT, .op = MIR_TOK_EOF, .ident_sym = 10U,
+              .place_base_idx = SC_LOCAL_NONE, .aux_idx = SC_LOCAL_NONE },
+            /* 3: &y (arg 1, shared borrow -> skips &y and visits y!) */
+            { .kind = MIR_EXPR_UNARY, .op = MIR_TOK_AMP, .amp_inner_const = false,
+              .place_base_idx = SC_LOCAL_NONE, .child_start = 3U, .child_count = 1U, .aux_idx = 4U },
+            /* 4: ident y (sym 20) */
+            { .kind = MIR_EXPR_IDENT, .op = MIR_TOK_EOF, .ident_sym = 20U,
+              .place_base_idx = SC_LOCAL_NONE, .aux_idx = SC_LOCAL_NONE },
+            /* 5: _Take(z) (sym 30) */
+            { .kind = MIR_EXPR_TAKE, .op = MIR_TOK_EOF, .place_base_idx = SC_LOCAL_NONE,
+              .child_start = 4U, .child_count = 1U, .aux_idx = 6U },
+            /* 6: ident z (sym 30) */
+            { .kind = MIR_EXPR_IDENT, .op = MIR_TOK_EOF, .ident_sym = 30U,
+              .place_base_idx = SC_LOCAL_NONE, .aux_idx = SC_LOCAL_NONE },
+        };
+        const struct MirRewriteArg wargs[5] = {
+            { .node_idx = 1U, .is_mut_borrow = true, .is_shared_borrow = false },
+            { .node_idx = 3U, .is_mut_borrow = false, .is_shared_borrow = true },
+            { .node_idx = 2U },
+            { .node_idx = 4U },
+            { .node_idx = 6U },
+        };
+        uint32_t wl7[7] = {};
+        uint8_t vis7[7] = {};
+        /* mut borrow rewrites sym 10 when whole == false, NOT when whole == true */
+        REQUIRE(mir_may_rewrite_worklist(
+            (sc_slice_c_struct_MirRewriteNode){ .ptr = wnodes, .len = 7U },
+            (sc_slice_c_struct_MirRewriteArg){ .ptr = wargs, .len = 5U },
+            0U, 10U, false, (sc_slice_uint32_t){ .ptr = wl7, .len = 7U },
+            (sc_slice_uint8_t){ .ptr = vis7, .len = 7U }));
+        REQUIRE(!mir_may_rewrite_worklist(
+            (sc_slice_c_struct_MirRewriteNode){ .ptr = wnodes, .len = 7U },
+            (sc_slice_c_struct_MirRewriteArg){ .ptr = wargs, .len = 5U },
+            0U, 10U, true, (sc_slice_uint32_t){ .ptr = wl7, .len = 7U },
+            (sc_slice_uint8_t){ .ptr = vis7, .len = 7U }));
+        /* shared borrow skips &y so sym 20 is NOT rewritten */
+        REQUIRE(!mir_may_rewrite_worklist(
+            (sc_slice_c_struct_MirRewriteNode){ .ptr = wnodes, .len = 7U },
+            (sc_slice_c_struct_MirRewriteArg){ .ptr = wargs, .len = 5U },
+            0U, 20U, false, (sc_slice_uint32_t){ .ptr = wl7, .len = 7U },
+            (sc_slice_uint8_t){ .ptr = vis7, .len = 7U }));
+        /* Direct &y (root 3) DOES rewrite sym 20; _Take(z) (root 5) rewrites sym 30 */
+        REQUIRE(mir_may_rewrite_worklist(
+            (sc_slice_c_struct_MirRewriteNode){ .ptr = wnodes, .len = 7U },
+            (sc_slice_c_struct_MirRewriteArg){ .ptr = wargs, .len = 5U },
+            3U, 20U, true, (sc_slice_uint32_t){ .ptr = wl7, .len = 7U },
+            (sc_slice_uint8_t){ .ptr = vis7, .len = 7U }));
+        REQUIRE(mir_may_rewrite_worklist(
+            (sc_slice_c_struct_MirRewriteNode){ .ptr = wnodes, .len = 7U },
+            (sc_slice_c_struct_MirRewriteArg){ .ptr = wargs, .len = 5U },
+            5U, 30U, true, (sc_slice_uint32_t){ .ptr = wl7, .len = 7U },
+            (sc_slice_uint8_t){ .ptr = vis7, .len = 7U }));
+        q_may_rewrite(queries, answers, wnodes, 7U, wargs, 5U, 0U, 10U, false, &qc);
+        q_may_rewrite(queries, answers, wnodes, 7U, wargs, 5U, 0U, 10U, true, &qc);
+        q_may_rewrite(queries, answers, wnodes, 7U, wargs, 5U, 0U, 20U, false, &qc);
+        q_may_rewrite(queries, answers, wnodes, 7U, wargs, 5U, 3U, 20U, true, &qc);
+        q_may_rewrite(queries, answers, wnodes, 7U, wargs, 5U, 5U, 30U, true, &qc);
+
+        /* Deep 80-node chain ending in assignment to sym 55 */
+        struct MirRewriteNode deep_n[80] = {};
+        struct MirRewriteArg deep_a[80] = {};
+        for (uint32_t i = 0U; i < 78U; ++i) {
+            deep_n[i] = (struct MirRewriteNode){
+                .kind = MIR_EXPR_UNARY, .op = MIR_TOK_EOF, .place_base_idx = SC_LOCAL_NONE,
+                .child_start = i, .child_count = 1U, .aux_idx = i + 1U,
+            };
+            deep_a[i] = (struct MirRewriteArg){ .node_idx = i + 1U };
+        }
+        deep_n[78] = (struct MirRewriteNode){
+            .kind = MIR_EXPR_BINARY, .op = MIR_TOK_PLUS_EQ, .place_base_idx = SC_LOCAL_NONE,
+            .child_start = 78U, .child_count = 1U, .aux_idx = 79U,
+        };
+        deep_a[78] = (struct MirRewriteArg){ .node_idx = 79U };
+        deep_n[79] = (struct MirRewriteNode){
+            .kind = MIR_EXPR_IDENT, .ident_sym = 55U, .place_base_idx = SC_LOCAL_NONE, .aux_idx = SC_LOCAL_NONE,
+        };
+        q_may_rewrite(queries, answers, deep_n, 80U, deep_a, 79U, 0U, 55U, true, &qc);
+        q_may_rewrite(queries, answers, deep_n, 80U, deep_a, 79U, 0U, 56U, false, &qc);
+        comparisons += 12U;
+    }
+
+    /* =====================================================================
+     * Family 11: Rank #2 — mir_selected_owner_idx, mir_keep_owner_ok, mir_drop_beside_plan
+     * ===================================================================== */
+    ++families;
+    {
+        /* 11a. mir_selected_owner_idx: cast + ternary (then wins over else), else fallback, none */
+        const struct MirOwnerNode onodes[6] = {
+            { .kind = MIR_EXPR_CAST, .has_temporary = false, .first_idx = 1U, .second_idx = SC_LOCAL_NONE },
+            { .kind = MIR_EXPR_TERNARY, .has_temporary = false, .first_idx = 2U, .second_idx = 4U },
+            { .kind = MIR_EXPR_BIT_CAST, .has_temporary = false, .first_idx = 3U, .second_idx = SC_LOCAL_NONE },
+            { .kind = MIR_EXPR_CALL, .has_temporary = true, .first_idx = SC_LOCAL_NONE, .second_idx = SC_LOCAL_NONE },
+            { .kind = MIR_EXPR_TERNARY, .has_temporary = false, .first_idx = 5U, .second_idx = SC_LOCAL_NONE },
+            { .kind = MIR_EXPR_CALL, .has_temporary = true, .first_idx = SC_LOCAL_NONE, .second_idx = SC_LOCAL_NONE },
+        };
+        uint32_t ostk[6] = {};
+        REQUIRE(mir_selected_owner_idx((sc_slice_c_struct_MirOwnerNode){ .ptr = onodes, .len = 6U },
+                                       0U, (sc_slice_uint32_t){ .ptr = ostk, .len = 6U }) == 3U);
+        REQUIRE(mir_selected_owner_idx((sc_slice_c_struct_MirOwnerNode){ .ptr = onodes, .len = 6U },
+                                       4U, (sc_slice_uint32_t){ .ptr = ostk, .len = 6U }) == 5U);
+        q_selected_owner(queries, answers, onodes, 6U, 0U, &qc);
+        q_selected_owner(queries, answers, onodes, 6U, 4U, &qc);
+
+        struct MirOwnerNode onodes2[6];
+        memcpy(onodes2, onodes, sizeof onodes2);
+        onodes2[3].has_temporary = false; /* now falls through to else -> 5 */
+        REQUIRE(mir_selected_owner_idx((sc_slice_c_struct_MirOwnerNode){ .ptr = onodes2, .len = 6U },
+                                       0U, (sc_slice_uint32_t){ .ptr = ostk, .len = 6U }) == 5U);
+        q_selected_owner(queries, answers, onodes2, 6U, 0U, &qc);
+        onodes2[5].has_temporary = false; /* none */
+        REQUIRE(mir_selected_owner_idx((sc_slice_c_struct_MirOwnerNode){ .ptr = onodes2, .len = 6U },
+                                       0U, (sc_slice_uint32_t){ .ptr = ostk, .len = 6U }) == SC_LOCAL_NONE);
+        q_selected_owner(queries, answers, onodes2, 6U, 0U, &qc);
+
+        /* 11b. mir_keep_owner_ok truth table */
+        for (unsigned m = 0U; m < 16U; ++m) {
+            const uint32_t loc = (m & 1U) ? 2U : SC_LOCAL_NONE;
+            const bool ht = (m & 2U) != 0U;
+            const bool io = (m & 4U) != 0U;
+            const bool hp = (m & 8U) != 0U;
+            REQUIRE(mir_keep_owner_ok(loc, ht, io, hp) == (m == 15U));
+            q_keep_owner(queries, answers, loc, ht, io, hp, &qc);
+            ++comparisons;
+        }
+
+        /* 11c. mir_drop_beside_plan: 2-level nested struct reverse order + non-owned skipped */
+        const struct MirDropLevel dlvl[2] = {
+            { .field_start = 0U, .field_count = 4U, .moved_sym = 11U },
+            { .field_start = 4U, .field_count = 3U, .moved_sym = 21U },
+        };
+        const struct MirDropField dfld[7] = {
+            { .name_sym = 10U, .is_owned = true },  /* lvl0 f0 */
+            { .name_sym = 11U, .is_owned = true },  /* lvl0 f1 -> descend lvl1 */
+            { .name_sym = 12U, .is_owned = false }, /* lvl0 f2 -> skip */
+            { .name_sym = 13U, .is_owned = true },  /* lvl0 f3 */
+            { .name_sym = 20U, .is_owned = true },  /* lvl1 f0 */
+            { .name_sym = 21U, .is_owned = true },  /* lvl1 f1 -> moved leaf */
+            { .name_sym = 22U, .is_owned = true },  /* lvl1 f2 */
+        };
+        struct MirDropStep dsteps[7] = {};
+        const size_t dn = mir_drop_beside_plan(
+            (sc_slice_c_struct_MirDropLevel){ .ptr = dlvl, .len = 2U },
+            (sc_slice_c_struct_MirDropField){ .ptr = dfld, .len = 7U },
+            (sc_slice_struct_MirDropStep){ .ptr = dsteps, .len = 7U });
+        REQUIRE(dn == 4U &&
+                dsteps[0].level == 0U && dsteps[0].field_idx == 3U && dsteps[0].flat_idx == 3U &&
+                dsteps[1].level == 1U && dsteps[1].field_idx == 2U && dsteps[1].flat_idx == 6U &&
+                dsteps[2].level == 1U && dsteps[2].field_idx == 0U && dsteps[2].flat_idx == 4U &&
+                dsteps[3].level == 0U && dsteps[3].field_idx == 0U && dsteps[3].flat_idx == 0U);
+        q_drop_beside(queries, answers, dlvl, 2U, dfld, 7U, &qc);
+        comparisons += 5U;
+    }
+
+    /* =====================================================================
+     * Family 12: Rank #3 — mir_place_select_idx, mir_collect_selects_plan, mir_borrow_selected_plan
+     * ===================================================================== */
+    ++families;
+    {
+        const struct MirSelectNode snodes[6] = {
+            /* 0: member (non-arrow) of 1 */
+            { .kind = MIR_EXPR_MEMBER, .is_arrow = false, .expr_ty_kind = MIR_TY_PRIM,
+              .base_ty_kind = MIR_TY_STRUCT, .base_idx = 1U, .then_idx = SC_LOCAL_NONE, .else_idx = SC_LOCAL_NONE },
+            /* 1: index on ARRAY of 2 */
+            { .kind = MIR_EXPR_INDEX, .is_arrow = false, .expr_ty_kind = MIR_TY_STRUCT,
+              .base_ty_kind = MIR_TY_ARRAY, .base_idx = 2U, .then_idx = SC_LOCAL_NONE, .else_idx = SC_LOCAL_NONE },
+            /* 2: outer array ternary (then=3, else=4) */
+            { .kind = MIR_EXPR_TERNARY, .expr_ty_kind = MIR_TY_ARRAY,
+              .base_idx = SC_LOCAL_NONE, .then_idx = 3U, .else_idx = 4U },
+            /* 3: inner array ternary (then=5, else=5) */
+            { .kind = MIR_EXPR_TERNARY, .expr_ty_kind = MIR_TY_ARRAY,
+              .base_idx = SC_LOCAL_NONE, .then_idx = 5U, .else_idx = 5U },
+            /* 4: arrow member stops peeling */
+            { .kind = MIR_EXPR_MEMBER, .is_arrow = true, .expr_ty_kind = MIR_TY_ARRAY,
+              .base_idx = 3U, .then_idx = SC_LOCAL_NONE, .else_idx = SC_LOCAL_NONE },
+            /* 5: ident */
+            { .kind = MIR_EXPR_IDENT, .expr_ty_kind = MIR_TY_ARRAY,
+              .base_idx = SC_LOCAL_NONE, .then_idx = SC_LOCAL_NONE, .else_idx = SC_LOCAL_NONE },
+        };
+        REQUIRE(mir_place_select_idx((sc_slice_c_struct_MirSelectNode){ .ptr = snodes, .len = 6U }, 0U) == 2U);
+        REQUIRE(mir_place_select_idx((sc_slice_c_struct_MirSelectNode){ .ptr = snodes, .len = 6U }, 4U) == SC_LOCAL_NONE);
+        q_place_select(queries, answers, snodes, 6U, 0U, &qc);
+        q_place_select(queries, answers, snodes, 6U, 4U, &qc);
+
+        uint32_t swl[6] = {};
+        uint32_t ssel[6] = {};
+        const size_t sn = mir_collect_selects_plan(
+            (sc_slice_c_struct_MirSelectNode){ .ptr = snodes, .len = 6U }, 0U,
+            (sc_slice_uint32_t){ .ptr = swl, .len = 6U },
+            (sc_slice_uint32_t){ .ptr = ssel, .len = 6U });
+        REQUIRE(sn == 2U && ssel[0] == 2U && ssel[1] == 3U);
+        q_collect_selects(queries, answers, snodes, 6U, 0U, &qc);
+
+        /* mir_borrow_selected_plan: last matching ref_address wins, unknown storage skipped,
+         * known_arm true vs false when then_span == else_span */
+        const struct MirBorrowBlockDesc bblks[3] = {
+            { .block_id = 4U, .stmt_start = 0U, .stmt_count = 2U },
+            { .block_id = 5U, .stmt_start = 2U, .stmt_count = 1U },
+            { .block_id = 6U, .stmt_start = 3U, .stmt_count = 1U },
+        };
+        const struct MirSpanCore ts = { 1U, 100U, 3U };
+        const struct MirSpanCore es = { 1U, 200U, 3U };
+        const struct MirBorrowStmtDesc bstmts[4] = {
+            { .is_ref_address = true, .dst_local = 7U, .src_local = 1U, .span = { 1U, 50U, 1U } },
+            { .is_ref_address = true, .dst_local = 7U, .src_local = 2U, .src_has_deref = true, .span = ts },
+            { .is_ref_address = true, .dst_local = 7U, .src_local = SC_STORAGE_UNKNOWN, .span = es },
+            { .is_ref_address = true, .dst_local = 7U, .src_local = 3U, .src_has_index = true, .span = es },
+        };
+        struct MirBorrowEmitPlan bemits[3] = {};
+        const size_t bn = mir_borrow_selected_plan(
+            (sc_slice_c_struct_MirBorrowBlockDesc){ .ptr = bblks, .len = 3U },
+            (sc_slice_c_struct_MirBorrowStmtDesc){ .ptr = bstmts, .len = 4U },
+            7U, 10U, ts, es,
+            (sc_slice_struct_MirBorrowEmitPlan){ .ptr = bemits, .len = 3U });
+        REQUIRE(bn == 2U &&
+                bemits[0].block_id == 4U && bemits[0].storage_local == 2U &&
+                bemits[0].storage_has_deref && bemits[0].known_arm && bemits[0].is_then &&
+                bemits[1].block_id == 6U && bemits[1].storage_local == 3U &&
+                bemits[1].storage_has_index && bemits[1].known_arm && !bemits[1].is_then);
+        q_borrow_selected(queries, answers, bblks, 3U, bstmts, 4U, 7U, 10U, ts, es, &qc);
+        q_borrow_selected(queries, answers, bblks, 3U, bstmts, 4U, 7U, 10U, ts, ts, &qc);
+        comparisons += 5U;
+    }
+
+    /* =====================================================================
+     * Family 13: Rank #4 — mir_hold_owners_plan, mir_finish_value_plan, mir_check_evaluated_plan
+     * ===================================================================== */
+    ++families;
+    {
+        const struct MirHoldOwnerCand hcands[6] = {
+            { .ty_kind = MIR_TY_PTR, .is_owned = true, .value_may_rewrite = true, .place_extracted = true },
+            { .ty_kind = MIR_TY_STRUCT, .is_owned = true, .value_may_rewrite = true, .place_extracted = true },
+            { .ty_kind = MIR_TY_SLICE, .is_owned = true, .value_may_rewrite = true, .place_extracted = true },
+            { .ty_kind = MIR_TY_PTR, .is_owned = false, .value_may_rewrite = true, .place_extracted = true },
+            { .ty_kind = MIR_TY_PTR, .is_owned = true, .value_may_rewrite = false, .place_extracted = true },
+            { .ty_kind = MIR_TY_SLICE, .is_owned = true, .value_may_rewrite = true, .place_extracted = false },
+        };
+        uint32_t hout[6] = {};
+        const size_t hn = mir_hold_owners_plan(
+            (sc_slice_c_struct_MirHoldOwnerCand){ .ptr = hcands, .len = 6U },
+            (sc_slice_uint32_t){ .ptr = hout, .len = 6U });
+        REQUIRE(hn == 2U && hout[0] == 0U && hout[1] == 2U);
+        q_hold_owners(queries, answers, hcands, 6U, &qc);
+
+        const struct MirFinishMemberCand fchain[4] = {
+            { .kind = MIR_EXPR_MEMBER, .rhs_may_rewrite_root = true },
+            { .kind = MIR_EXPR_INDEX, .rhs_may_rewrite_root = true },
+            { .kind = MIR_EXPR_MEMBER, .rhs_may_rewrite_root = false },
+            { .kind = MIR_EXPR_MEMBER, .rhs_may_rewrite_root = true },
+        };
+        uint32_t fchk[4] = {};
+        const struct MirFinishValueOut fv0 = mir_finish_value_plan(
+            true, false, (sc_slice_c_struct_MirFinishMemberCand){ .ptr = fchain, .len = 4U },
+            (sc_slice_uint32_t){ .ptr = fchk, .len = 4U });
+        const struct MirFinishValueOut fv1 = mir_finish_value_plan(
+            true, true, (sc_slice_c_struct_MirFinishMemberCand){ .ptr = fchain, .len = 4U },
+            (sc_slice_uint32_t){ .ptr = fchk, .len = 4U });
+        const struct MirFinishValueOut fv2 = mir_finish_value_plan(
+            false, false, (sc_slice_c_struct_MirFinishMemberCand){ .ptr = fchain, .len = 4U },
+            (sc_slice_uint32_t){ .ptr = fchk, .len = 4U });
+        REQUIRE(fv0.retarget && fv0.skip_variant_checks && fv0.check_count == 0U);
+        REQUIRE(fv1.retarget && !fv1.skip_variant_checks && fv1.check_count == 0U);
+        REQUIRE(!fv2.retarget && !fv2.skip_variant_checks && fv2.check_count == 2U &&
+                fchk[0] == 0U && fchk[1] == 3U);
+        q_finish_value(queries, answers, true, false, fchain, 4U, &qc);
+        q_finish_value(queries, answers, true, true, fchain, 4U, &qc);
+        q_finish_value(queries, answers, false, false, fchain, 4U, &qc);
+
+        static const struct { struct MirCheckEvalIn in; bool rp; enum MirEvalSelectKind sel; } EVALS[] = {
+            { { MIR_EXPR_INDEX, MIR_TY_ARRAY, true, true, true, true }, true, MIR_EVAL_SEL_DEREF_READ },
+            { { MIR_EXPR_INDEX, MIR_TY_ARRAY, true, true, false, false }, true, MIR_EVAL_SEL_NONE },
+            { { MIR_EXPR_INDEX, MIR_TY_SLICE, true, true, true, true }, false, MIR_EVAL_SEL_DEREF_READ },
+            { { MIR_EXPR_MEMBER, MIR_TY_STRUCT, false, false, true, true }, false, MIR_EVAL_SEL_DEREF_READ },
+            { { MIR_EXPR_SUBSLICE, MIR_TY_ARRAY, false, false, true, true }, false, MIR_EVAL_SEL_COPY_BORROW },
+            { { MIR_EXPR_SUBSLICE, MIR_TY_SLICE, false, false, true, true }, false, MIR_EVAL_SEL_NONE },
+            { { MIR_EXPR_SUBSLICE, MIR_TY_ARRAY, false, false, true, false }, false, MIR_EVAL_SEL_NONE },
+        };
+        for (size_t i = 0U; i < sizeof EVALS / sizeof *EVALS; ++i) {
+            const struct MirCheckEvalOut r = mir_check_evaluated_plan(EVALS[i].in);
+            REQUIRE(r.emit_read_place == EVALS[i].rp && r.select_emit == EVALS[i].sel);
+            q_check_evaluated(queries, answers, EVALS[i].in, &qc);
+            ++comparisons;
+        }
+        comparisons += 4U;
+    }
+
+    /* =====================================================================
+     * Family 14: Rank #5 — mir_lower_expr_entry_plan & mir_lower_expr_exit_plan
+     * ===================================================================== */
+    ++families;
+    {
+        static const struct {
+            struct MirLowerExprEntryIn in;
+            struct MirLowerExprEntryOut exp;
+        } ENTRIES[] = {
+            /* Value of non-retarget compound assign + indirect call */
+            { { true, false, MIR_EXPR_BINARY, MIR_TOK_PLUS_EQ, MIR_EXPR_CALL, MIR_TOK_EOF,
+                MIR_EXPR_INT, true, false, false, false, false },
+              { true, true, false, MIR_ENTRY_CALL_PTR, false, false, false } },
+            /* Value of retarget assign -> skip hold_outer_owners */
+            { { true, true, MIR_EXPR_BINARY, MIR_TOK_PLUS_EQ, MIR_EXPR_INT, MIR_TOK_EOF,
+                MIR_EXPR_INT, false, false, false, false, false },
+              { false, false, false, MIR_ENTRY_SELECTS, false, false, false } },
+            /* Compound assign to ident -> lock_need_self_lhs, no set_assign */
+            { { false, false, MIR_EXPR_INT, MIR_TOK_EOF, MIR_EXPR_BINARY, MIR_TOK_PLUS_EQ,
+                MIR_EXPR_IDENT, false, false, false, false, false },
+              { false, false, true, MIR_ENTRY_ASSIGN, false, false, true } },
+            /* Non-ident assign with select & no effects -> retarget = true, expect_lhs_mut = false */
+            { { false, false, MIR_EXPR_INT, MIR_TOK_EOF, MIR_EXPR_BINARY, MIR_TOK_EQ,
+                MIR_EXPR_INDEX, false, false, true, false, false },
+              { false, false, false, MIR_ENTRY_ASSIGN, true, true, false } },
+            /* Non-ident assign with select WITH effects -> retarget = false, expect_lhs_mut = true */
+            { { false, false, MIR_EXPR_INT, MIR_TOK_EOF, MIR_EXPR_BINARY, MIR_TOK_EQ,
+                MIR_EXPR_INDEX, false, false, true, true, false },
+              { false, false, false, MIR_ENTRY_ASSIGN, true, false, true } },
+            /* Non-ident assign with overwrite -> no set_assign */
+            { { false, false, MIR_EXPR_INT, MIR_TOK_EOF, MIR_EXPR_BINARY, MIR_TOK_EQ,
+                MIR_EXPR_MEMBER, false, true, false, false, true },
+              { false, false, false, MIR_ENTRY_ASSIGN, false, false, true } },
+        };
+        for (size_t i = 0U; i < sizeof ENTRIES / sizeof *ENTRIES; ++i) {
+            const struct MirLowerExprEntryOut r = mir_lower_expr_entry_plan(ENTRIES[i].in);
+            REQUIRE(r.hold_outer_owners == ENTRIES[i].exp.hold_outer_owners &&
+                    r.lock_need_outer_lhs == ENTRIES[i].exp.lock_need_outer_lhs &&
+                    r.lock_need_self_lhs == ENTRIES[i].exp.lock_need_self_lhs &&
+                    r.mode == ENTRIES[i].exp.mode &&
+                    r.set_assign == ENTRIES[i].exp.set_assign &&
+                    r.assign_retarget == ENTRIES[i].exp.assign_retarget &&
+                    r.expect_lhs_mut == ENTRIES[i].exp.expect_lhs_mut);
+            q_expr_entry(queries, answers, ENTRIES[i].in, &qc);
+            ++comparisons;
+        }
+
+        static const struct {
+            struct MirLowerExprExitIn in;
+            struct MirLowerExprExitOut exp;
+        } EXITS[] = {
+            /* Root-level ternary array + callee + value */
+            { { MIR_EXPR_TERNARY, MIR_TOK_EOF, true, MIR_TY_ARRAY, true, 3U, true, false, false, false, 0U },
+              { true, true, true, false, true, false, true } },
+            /* Retarget '=' with ref at nested depth 1 */
+            { { MIR_EXPR_BINARY, MIR_TOK_EQ, true, MIR_TY_PTR, false, 4U, false, true, true, false, 1U },
+              { false, false, false, true, false, false, false } },
+            /* argv[i] slice at root depth 0 */
+            { { MIR_EXPR_INDEX, MIR_TOK_EOF, true, MIR_TY_SLICE, false, 5U, false, false, false, true, 0U },
+              { false, false, false, false, true, true, true } },
+            /* Callee with SC_LOCAL_NONE -> no null check */
+            { { MIR_EXPR_CALL, MIR_TOK_EOF, false, MIR_TY_ERROR, true, SC_LOCAL_NONE, false, false, false, false, 2U },
+              { false, false, false, false, false, false, false } },
+        };
+        for (size_t i = 0U; i < sizeof EXITS / sizeof *EXITS; ++i) {
+            const struct MirLowerExprExitOut r = mir_lower_expr_exit_plan(EXITS[i].in);
+            REQUIRE(r.borrow_selected == EXITS[i].exp.borrow_selected &&
+                    r.emit_callee_null_check == EXITS[i].exp.emit_callee_null_check &&
+                    r.finish_outer_value == EXITS[i].exp.finish_outer_value &&
+                    r.emit_retarget_ref_store == EXITS[i].exp.emit_retarget_ref_store &&
+                    r.clear_selects == EXITS[i].exp.clear_selects &&
+                    r.emit_argv_ref_addr == EXITS[i].exp.emit_argv_ref_addr &&
+                    r.end_full_expr == EXITS[i].exp.end_full_expr);
+            q_expr_exit(queries, answers, EXITS[i].in, &qc);
+            ++comparisons;
+        }
+    }
+
+    /* =====================================================================
+     * Family 15: Rank #6 — mir_plan_tu_funcs
+     * ===================================================================== */
+    ++families;
+    {
+        const struct MirDeclDesc decls[6] = {
+            /* 0: forward decl of sym 10 with address_taken */
+            { .kind = MIR_DECL_FUNC, .has_body = false, .sig_address_taken = true, .emitted_name = 10U },
+            /* 1: struct decl (ignored) */
+            { .kind = MIR_DECL_STRUCT, .has_body = true, .emitted_name = 11U },
+            /* 2: body of sym 10 (inherits address_taken from decl 0!) */
+            { .kind = MIR_DECL_FUNC, .has_body = true, .sig_address_taken = false, .emitted_name = 10U },
+            /* 3: static main (does NOT set is_complete) */
+            { .kind = MIR_DECL_FUNC, .has_body = true, .is_static = true, .is_main_name = true, .emitted_name = 12U },
+            /* 4: non-static main (sets is_complete) */
+            { .kind = MIR_DECL_FUNC, .has_body = true, .is_static = false, .is_main_name = true, .emitted_name = 13U },
+            /* 5: global decl */
+            { .kind = MIR_DECL_GLOBAL, .emitted_name = 14U },
+        };
+        struct MirFuncPlanOut plans[6] = {};
+        const struct MirTuPlanSummary s = mir_plan_tu_funcs(
+            (sc_slice_c_struct_MirDeclDesc){ .ptr = decls, .len = 6U },
+            (sc_slice_struct_MirFuncPlanOut){ .ptr = plans, .len = 6U });
+        REQUIRE(s.func_count == 3U && s.is_complete);
+        REQUIRE(plans[0].decl_index == 2U && plans[0].emitted_name == 10U && plans[0].address_taken);
+        REQUIRE(plans[1].decl_index == 3U && plans[1].emitted_name == 12U && !plans[1].address_taken);
+        REQUIRE(plans[2].decl_index == 4U && plans[2].emitted_name == 13U && !plans[2].address_taken);
+        q_plan_tu(queries, answers, decls, 6U, &qc);
+
+        /* Static-only main -> is_complete == false */
+        const struct MirTuPlanSummary s2 = mir_plan_tu_funcs(
+            (sc_slice_c_struct_MirDeclDesc){ .ptr = decls, .len = 4U },
+            (sc_slice_struct_MirFuncPlanOut){ .ptr = plans, .len = 4U });
+        REQUIRE(s2.func_count == 2U && !s2.is_complete);
+        q_plan_tu(queries, answers, decls, 4U, &qc);
+
+        /* Empty TU */
+        const struct MirTuPlanSummary s0 = mir_plan_tu_funcs(
+            (sc_slice_c_struct_MirDeclDesc){ .ptr = decls, .len = 0U },
+            (sc_slice_struct_MirFuncPlanOut){ .ptr = plans, .len = 0U });
+        REQUIRE(s0.func_count == 0U && !s0.is_complete);
+        q_plan_tu(queries, answers, decls, 0U, &qc);
+        comparisons += 3U;
     }
 
     /* =====================================================================
@@ -1267,6 +2091,153 @@ void selfhost_lower_cases(FILE *queries, FILE *answers, LowerCounts *out) {
 
         /* Fault 16: mir_loan_object_core dropping earlier bit */
         REQUIRE(mir_loan_object_core(3U, false) == 7U && mir_loan_object_core(3U, true) == 8U);
+        ++faults;
+
+        /* Fault 17 (Rank #1): mir_root_variable_idx failing on cycle or stopping before ident */
+        const struct MirRewriteNode f17_n[2] = {
+            { .kind = MIR_EXPR_MEMBER, .place_base_idx = 1U },
+            { .kind = MIR_EXPR_IDENT, .ident_sym = 8U, .place_base_idx = SC_LOCAL_NONE },
+        };
+        REQUIRE(mir_root_variable_idx((sc_slice_c_struct_MirRewriteNode){ .ptr = f17_n, .len = 2U }, 0U) == 1U);
+        ++faults;
+
+        /* Fault 18 (Rank #1): mir_may_rewrite_worklist failing to skip &x for shared borrow param */
+        const struct MirRewriteNode f18_n[3] = {
+            { .kind = MIR_EXPR_CALL, .place_base_idx = SC_LOCAL_NONE, .child_start = 0U, .child_count = 1U, .aux_idx = SC_LOCAL_NONE },
+            { .kind = MIR_EXPR_UNARY, .op = MIR_TOK_AMP, .amp_inner_const = false, .place_base_idx = SC_LOCAL_NONE, .aux_idx = 2U },
+            { .kind = MIR_EXPR_IDENT, .ident_sym = 42U, .place_base_idx = SC_LOCAL_NONE, .aux_idx = SC_LOCAL_NONE },
+        };
+        const struct MirRewriteArg f18_a[1] = { { .node_idx = 1U, .is_shared_borrow = true } };
+        uint32_t f18_wl[3] = {};
+        uint8_t f18_vis[3] = {};
+        REQUIRE(!mir_may_rewrite_worklist(
+            (sc_slice_c_struct_MirRewriteNode){ .ptr = f18_n, .len = 3U },
+            (sc_slice_c_struct_MirRewriteArg){ .ptr = f18_a, .len = 1U },
+            0U, 42U, false, (sc_slice_uint32_t){ .ptr = f18_wl, .len = 3U },
+            (sc_slice_uint8_t){ .ptr = f18_vis, .len = 3U }));
+        ++faults;
+
+        /* Fault 19 (Rank #2): mir_selected_owner_idx searching else before then */
+        const struct MirOwnerNode f19_n[3] = {
+            { .kind = MIR_EXPR_TERNARY, .has_temporary = false, .first_idx = 1U, .second_idx = 2U },
+            { .kind = MIR_EXPR_CALL, .has_temporary = true, .first_idx = SC_LOCAL_NONE, .second_idx = SC_LOCAL_NONE },
+            { .kind = MIR_EXPR_CALL, .has_temporary = true, .first_idx = SC_LOCAL_NONE, .second_idx = SC_LOCAL_NONE },
+        };
+        uint32_t f19_s[3] = {};
+        REQUIRE(mir_selected_owner_idx((sc_slice_c_struct_MirOwnerNode){ .ptr = f19_n, .len = 3U },
+                                       0U, (sc_slice_uint32_t){ .ptr = f19_s, .len = 3U }) == 1U);
+        ++faults;
+
+        /* Fault 20 (Rank #2): mir_keep_owner_ok accepting SC_LOCAL_NONE */
+        REQUIRE(!mir_keep_owner_ok(SC_LOCAL_NONE, true, true, true) && mir_keep_owner_ok(0U, true, true, true));
+        ++faults;
+
+        /* Fault 21 (Rank #2): mir_drop_beside_plan emitting forward instead of reverse order */
+        const struct MirDropLevel f21_l[1] = { { .field_start = 0U, .field_count = 3U, .moved_sym = 2U } };
+        const struct MirDropField f21_f[3] = {
+            { .name_sym = 1U, .is_owned = true },
+            { .name_sym = 2U, .is_owned = true },
+            { .name_sym = 3U, .is_owned = true },
+        };
+        struct MirDropStep f21_st[3] = {};
+        const size_t f21_n = mir_drop_beside_plan(
+            (sc_slice_c_struct_MirDropLevel){ .ptr = f21_l, .len = 1U },
+            (sc_slice_c_struct_MirDropField){ .ptr = f21_f, .len = 3U },
+            (sc_slice_struct_MirDropStep){ .ptr = f21_st, .len = 3U });
+        REQUIRE(f21_n == 2U && f21_st[0].field_idx == 2U && f21_st[1].field_idx == 0U);
+        ++faults;
+
+        /* Fault 22 (Rank #3): mir_place_select_idx peeling through arrow member */
+        const struct MirSelectNode f22_n[2] = {
+            { .kind = MIR_EXPR_MEMBER, .is_arrow = true, .base_idx = 1U, .then_idx = SC_LOCAL_NONE, .else_idx = SC_LOCAL_NONE },
+            { .kind = MIR_EXPR_TERNARY, .expr_ty_kind = MIR_TY_ARRAY, .base_idx = SC_LOCAL_NONE, .then_idx = SC_LOCAL_NONE, .else_idx = SC_LOCAL_NONE },
+        };
+        REQUIRE(mir_place_select_idx((sc_slice_c_struct_MirSelectNode){ .ptr = f22_n, .len = 2U }, 0U) == SC_LOCAL_NONE);
+        ++faults;
+
+        /* Fault 23 (Rank #3): mir_collect_selects_plan reversing then/else pre-order */
+        const struct MirSelectNode f23_n[3] = {
+            { .kind = MIR_EXPR_TERNARY, .expr_ty_kind = MIR_TY_ARRAY, .base_idx = SC_LOCAL_NONE, .then_idx = 1U, .else_idx = 2U },
+            { .kind = MIR_EXPR_TERNARY, .expr_ty_kind = MIR_TY_ARRAY, .base_idx = SC_LOCAL_NONE, .then_idx = SC_LOCAL_NONE, .else_idx = SC_LOCAL_NONE },
+            { .kind = MIR_EXPR_TERNARY, .expr_ty_kind = MIR_TY_ARRAY, .base_idx = SC_LOCAL_NONE, .then_idx = SC_LOCAL_NONE, .else_idx = SC_LOCAL_NONE },
+        };
+        uint32_t f23_wl[3] = {}, f23_sel[3] = {};
+        const size_t f23_cnt = mir_collect_selects_plan(
+            (sc_slice_c_struct_MirSelectNode){ .ptr = f23_n, .len = 3U }, 0U,
+            (sc_slice_uint32_t){ .ptr = f23_wl, .len = 3U },
+            (sc_slice_uint32_t){ .ptr = f23_sel, .len = 3U });
+        REQUIRE(f23_cnt == 3U && f23_sel[0] == 0U && f23_sel[1] == 1U && f23_sel[2] == 2U);
+        ++faults;
+
+        /* Fault 24 (Rank #3): mir_borrow_selected_plan claiming known_arm when spans match */
+        const struct MirBorrowBlockDesc f24_b[1] = { { .block_id = 1U, .stmt_start = 0U, .stmt_count = 1U } };
+        const struct MirSpanCore f24_sp = { 1U, 10U, 2U };
+        const struct MirBorrowStmtDesc f24_s[1] = {
+            { .is_ref_address = true, .dst_local = 3U, .src_local = 1U, .span = f24_sp },
+        };
+        struct MirBorrowEmitPlan f24_e[1] = {};
+        const size_t f24_n = mir_borrow_selected_plan(
+            (sc_slice_c_struct_MirBorrowBlockDesc){ .ptr = f24_b, .len = 1U },
+            (sc_slice_c_struct_MirBorrowStmtDesc){ .ptr = f24_s, .len = 1U },
+            3U, 5U, f24_sp, f24_sp,
+            (sc_slice_struct_MirBorrowEmitPlan){ .ptr = f24_e, .len = 1U });
+        REQUIRE(f24_n == 1U && !f24_e[0].known_arm);
+        ++faults;
+
+        /* Fault 25 (Rank #4): mir_hold_owners_plan accepting owned struct (not ptr/slice) */
+        const struct MirHoldOwnerCand f25_c[1] = {
+            { .ty_kind = MIR_TY_STRUCT, .is_owned = true, .value_may_rewrite = true, .place_extracted = true },
+        };
+        uint32_t f25_o[1] = {};
+        REQUIRE(mir_hold_owners_plan((sc_slice_c_struct_MirHoldOwnerCand){ .ptr = f25_c, .len = 1U },
+                                     (sc_slice_uint32_t){ .ptr = f25_o, .len = 1U }) == 0U);
+        ++faults;
+
+        /* Fault 26 (Rank #4): mir_finish_value_plan inverting skip_variant_checks polarity */
+        const struct MirFinishMemberCand f26_c[1] = { { .kind = MIR_EXPR_MEMBER, .rhs_may_rewrite_root = true } };
+        uint32_t f26_o[1] = {};
+        const struct MirFinishValueOut f26_r = mir_finish_value_plan(
+            true, true, (sc_slice_c_struct_MirFinishMemberCand){ .ptr = f26_c, .len = 1U },
+            (sc_slice_uint32_t){ .ptr = f26_o, .len = 1U });
+        REQUIRE(f26_r.retarget && !f26_r.skip_variant_checks);
+        ++faults;
+
+        /* Fault 27 (Rank #4): mir_check_evaluated_plan dropping READ_PLACE when select also fires */
+        const struct MirCheckEvalOut f27_r = mir_check_evaluated_plan((struct MirCheckEvalIn){
+            .expr_kind = MIR_EXPR_INDEX, .base_ty_kind = MIR_TY_ARRAY,
+            .index_has_effects = true, .base_place_extracted = true,
+            .has_select = true, .select_place_extracted = true,
+        });
+        REQUIRE(f27_r.emit_read_place && f27_r.select_emit == MIR_EVAL_SEL_DEREF_READ);
+        ++faults;
+
+        /* Fault 28 (Rank #5): mir_lower_expr_entry_plan retargeting when lhs has effects */
+        const struct MirLowerExprEntryOut f28_r = mir_lower_expr_entry_plan((struct MirLowerExprEntryIn){
+            .expr_kind = MIR_EXPR_BINARY, .op = MIR_TOK_EQ, .lhs_kind = MIR_EXPR_INDEX,
+            .lhs_has_select = true, .lhs_has_effects = true,
+        });
+        REQUIRE(f28_r.set_assign && !f28_r.assign_retarget && f28_r.expect_lhs_mut);
+        ++faults;
+
+        /* Fault 29 (Rank #5): mir_lower_expr_exit_plan emitting retarget ref store on compound += */
+        const struct MirLowerExprExitOut f29_r = mir_lower_expr_exit_plan((struct MirLowerExprExitIn){
+            .expr_kind = MIR_EXPR_BINARY, .op = MIR_TOK_PLUS_EQ,
+            .assign_retarget = true, .lhs_contains_ref = true, .expr_depth_after = 1U,
+        });
+        REQUIRE(!f29_r.emit_retarget_ref_store && !f29_r.end_full_expr);
+        ++faults;
+
+        /* Fault 30 (Rank #6): mir_plan_tu_funcs marking static main as is_complete or missing forward address_taken */
+        const struct MirDeclDesc f30_d[3] = {
+            { .kind = MIR_DECL_FUNC, .has_body = false, .sig_address_taken = true, .emitted_name = 5U },
+            { .kind = MIR_DECL_FUNC, .has_body = true, .sig_address_taken = false, .emitted_name = 5U },
+            { .kind = MIR_DECL_FUNC, .has_body = true, .is_static = true, .is_main_name = true, .emitted_name = 6U },
+        };
+        struct MirFuncPlanOut f30_p[3] = {};
+        const struct MirTuPlanSummary f30_s = mir_plan_tu_funcs(
+            (sc_slice_c_struct_MirDeclDesc){ .ptr = f30_d, .len = 3U },
+            (sc_slice_struct_MirFuncPlanOut){ .ptr = f30_p, .len = 3U });
+        REQUIRE(f30_s.func_count == 2U && !f30_s.is_complete && f30_p[0].address_taken);
         ++faults;
     }
 

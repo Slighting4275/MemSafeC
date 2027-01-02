@@ -1,5 +1,6 @@
 /*
- * Pure Safe C23 MIR lowerer core (Stage 18a):
+ * Pure Safe C23 MIR lowerer core (Stages 18a + 18b):
+ *   Stage 18a (22 exports):
  *   - CFG reachability BFS for switch fallthrough checking (sc_check_fallthrough)
  *   - Null-comparison and tagged-union narrowing plans, enum discriminant lookup,
  *     and tagged-union variant lookup (sc_match_null_cmp, sc_tag_test_subject,
@@ -14,6 +15,20 @@
  *   - Selection mutability & rewrite plans (sc_expect_selects, sc_rewrites_place)
  *   - Checked Safe C23 mirrors of src/mir/mir.h inline helpers
  *     (sc_place_conflicts, sc_loan_object)
+ *
+ *   Stage 18b Tier 2 Ranks #1-#6 (14 new exports, 36 total, 100% iterative):
+ *   - Rank #1: Iterative rewrite & root-variable worklist analysis
+ *     (mir_root_variable_idx, mir_may_rewrite_worklist)
+ *   - Rank #2: Iterative drop-beside & temporary-owner helpers
+ *     (mir_selected_owner_idx, mir_keep_owner_ok, mir_drop_beside_plan)
+ *   - Rank #3: Iterative array-selection & arm-borrow planning
+ *     (mir_place_select_idx, mir_collect_selects_plan, mir_borrow_selected_plan)
+ *   - Rank #4: Owner holds, value-finish & evaluated-operand plans
+ *     (mir_hold_owners_plan, mir_finish_value_plan, mir_check_evaluated_plan)
+ *   - Rank #5: sc_lower_expr entry/exit routing predicates
+ *     (mir_lower_expr_entry_plan, mir_lower_expr_exit_plan)
+ *   - Rank #6: sc_lower_to_mir TU function pre-pass
+ *     (mir_plan_tu_funcs)
  *
  * Emitted as a standalone library unit (`lower_sc.{c,h}`) by Stage 0 and
  * wrapped by `src/mir/lower_host.c` to preserve the exact `src/mir/lower.h`
@@ -141,6 +156,28 @@ enum MirLockAction : uint8_t {
     MIR_LOCK_ACT_CALL = 5U,
     MIR_LOCK_ACT_LEND_UNARY = 6U,
     MIR_LOCK_ACT_NEED_UNARY = 7U,
+};
+
+/* Matches ScDeclKind in src/front/ast.h. */
+enum MirDeclKind : uint8_t {
+    MIR_DECL_FUNC = 0U,
+    MIR_DECL_STRUCT = 1U,
+    MIR_DECL_ENUM = 2U,
+    MIR_DECL_TYPEDEF = 3U,
+    MIR_DECL_GLOBAL = 4U,
+    MIR_DECL_STATIC_ASSERT = 5U,
+};
+
+enum MirEvalSelectKind : uint8_t {
+    MIR_EVAL_SEL_NONE = 0U,
+    MIR_EVAL_SEL_COPY_BORROW = 1U,
+    MIR_EVAL_SEL_DEREF_READ = 2U,
+};
+
+enum MirExprEntryMode : uint8_t {
+    MIR_ENTRY_SELECTS = 0U,
+    MIR_ENTRY_CALL_PTR = 1U,
+    MIR_ENTRY_ASSIGN = 2U,
 };
 
 /* ---- CFG reachability & switch fallthrough ------------------------------ */
@@ -657,4 +694,640 @@ bool mir_place_conflicts_core(struct MirPlaceCore a, struct MirPlaceCore b) {
 
 uint32_t mir_loan_object_core(uint32_t local, bool earlier) {
     return 1U + 2U * local + (earlier ? 1U : 0U);
+}
+
+/* =========================================================================
+ * Stage 18b Tier 2 Ranks #1-#6 (100% iterative, pure Safe C23)
+ * ========================================================================= */
+
+/* ---- Rank #1: Iterative rewrite & root-variable analysis ---------------- */
+
+struct MirRewriteNode {
+    enum MirExprKind kind;
+    enum MirTokKind op;
+    uint32_t ident_sym;
+    bool amp_inner_const;
+    uint32_t place_base_idx;
+    uint32_t child_start;
+    uint32_t child_count;
+    uint32_t aux_idx;
+};
+
+struct MirRewriteArg {
+    uint32_t node_idx;
+    bool is_mut_borrow;
+    bool is_shared_borrow;
+};
+
+/* Iterative walk along place_base_idx to locate the root MIR_EXPR_IDENT node.
+ * Bounded by nodes.len steps so cyclic inputs terminate cleanly. */
+uint32_t mir_root_variable_idx(const struct MirRewriteNode[_Slice] nodes,
+                               uint32_t start_idx) {
+    if (nodes.len == 0U || start_idx == MIR_NONE_VAL || (size_t)start_idx >= nodes.len) {
+        return MIR_NONE_VAL;
+    }
+    uint32_t cur = start_idx;
+    for (size_t steps = 0U; steps < nodes.len; ++steps) {
+        const struct MirRewriteNode n = nodes[(size_t)cur];
+        if (n.kind == MIR_EXPR_IDENT) return cur;
+        if (n.place_base_idx == MIR_NONE_VAL || (size_t)n.place_base_idx >= nodes.len) {
+            return MIR_NONE_VAL;
+        }
+        cur = n.place_base_idx;
+    }
+    return MIR_NONE_VAL;
+}
+
+static bool mir_node_rewrites_place(const struct MirRewriteNode[_Slice] nodes,
+                                    uint32_t place_idx,
+                                    uint32_t target_root_sym,
+                                    bool whole) {
+    if (place_idx == MIR_NONE_VAL || (size_t)place_idx >= nodes.len) return false;
+    const struct MirRewriteNode p = nodes[(size_t)place_idx];
+    uint32_t root_sym = 0U;
+    if (!whole) {
+        const uint32_t ridx = mir_root_variable_idx(nodes, place_idx);
+        if (ridx != MIR_NONE_VAL) root_sym = nodes[(size_t)ridx].ident_sym;
+    }
+    return mir_rewrites_place_plan(p.kind, p.kind == MIR_EXPR_IDENT ? p.ident_sym : 0U,
+                                   root_sym, target_root_sym, whole);
+}
+
+/* Iterative worklist replacement for mutually recursive sc_may_rewrite <->
+ * sc_call_may_rewrite. Zeroes visited[0..nodes.len] and tracks enqueued nodes
+ * in worklist[0..]. Undersized visited or worklist slices trap via checked
+ * slice bounds. */
+bool mir_may_rewrite_worklist(const struct MirRewriteNode[_Slice] nodes,
+                              const struct MirRewriteArg[_Slice] args,
+                              uint32_t root_idx,
+                              uint32_t target_root_sym,
+                              bool whole,
+                              uint32_t[_Slice] worklist,
+                              uint8_t[_Slice] visited) {
+    if (nodes.len == 0U || root_idx == MIR_NONE_VAL || (size_t)root_idx >= nodes.len) {
+        return false;
+    }
+    for (size_t i = 0U; i < nodes.len; ++i) {
+        visited[i] = 0U;
+    }
+    visited[(size_t)root_idx] = 1U;
+    worklist[0U] = root_idx;
+    size_t tail = 1U;
+    for (size_t head = 0U; head < tail; ++head) {
+        const uint32_t cur = worklist[head];
+        const struct MirRewriteNode n = nodes[(size_t)cur];
+        if (n.kind == MIR_EXPR_CALL) {
+            const size_t start = (size_t)n.child_start;
+            const size_t count = (size_t)n.child_count;
+            for (size_t i = 0U; i < count; ++i) {
+                const struct MirRewriteArg a = args[start + i];
+                if (a.node_idx == MIR_NONE_VAL || (size_t)a.node_idx >= nodes.len) continue;
+                if (!whole && a.is_mut_borrow) {
+                    const uint32_t ridx = mir_root_variable_idx(nodes, a.node_idx);
+                    const uint32_t rsym = ridx != MIR_NONE_VAL ? nodes[(size_t)ridx].ident_sym : 0U;
+                    if (rsym == target_root_sym) return true;
+                }
+                const struct MirRewriteNode an = nodes[(size_t)a.node_idx];
+                uint32_t next_idx = a.node_idx;
+                if (a.is_shared_borrow && an.kind == MIR_EXPR_UNARY && an.op == MIR_TOK_AMP) {
+                    next_idx = an.aux_idx;
+                }
+                if (next_idx != MIR_NONE_VAL && (size_t)next_idx < nodes.len &&
+                    visited[(size_t)next_idx] == 0U) {
+                    visited[(size_t)next_idx] = 1U;
+                    worklist[tail] = next_idx;
+                    ++tail;
+                }
+            }
+            if (n.aux_idx != MIR_NONE_VAL && (size_t)n.aux_idx < nodes.len &&
+                visited[(size_t)n.aux_idx] == 0U) {
+                visited[(size_t)n.aux_idx] = 1U;
+                worklist[tail] = n.aux_idx;
+                ++tail;
+            }
+            continue;
+        }
+        if (n.kind == MIR_EXPR_BINARY && mir_is_assign_op(n.op) &&
+            mir_node_rewrites_place(nodes, n.aux_idx, target_root_sym, whole)) {
+            return true;
+        }
+        if (n.kind == MIR_EXPR_UNARY && n.op == MIR_TOK_AMP && !n.amp_inner_const &&
+            mir_node_rewrites_place(nodes, n.aux_idx, target_root_sym, whole)) {
+            return true;
+        }
+        if (n.kind == MIR_EXPR_TAKE &&
+            mir_node_rewrites_place(nodes, n.aux_idx, target_root_sym, whole)) {
+            return true;
+        }
+        const size_t start = (size_t)n.child_start;
+        const size_t count = (size_t)n.child_count;
+        for (size_t i = 0U; i < count; ++i) {
+            const uint32_t cidx = args[start + i].node_idx;
+            if (cidx != MIR_NONE_VAL && (size_t)cidx < nodes.len &&
+                visited[(size_t)cidx] == 0U) {
+                visited[(size_t)cidx] = 1U;
+                worklist[tail] = cidx;
+                ++tail;
+            }
+        }
+    }
+    return false;
+}
+
+/* ---- Rank #2: Iterative drop-beside & temporary-owner helpers ----------- */
+
+struct MirOwnerNode {
+    enum MirExprKind kind;
+    bool has_temporary;
+    uint32_t first_idx;
+    uint32_t second_idx;
+};
+
+/* Iterative pre-order DFS matching sc_selected_owner over casts and ternaries
+ * (then_expr searched before else_expr). Undersized stack traps via slice bounds. */
+uint32_t mir_selected_owner_idx(const struct MirOwnerNode[_Slice] nodes,
+                                uint32_t root_idx,
+                                uint32_t[_Slice] stack) {
+    if (nodes.len == 0U || root_idx == MIR_NONE_VAL || (size_t)root_idx >= nodes.len) {
+        return MIR_NONE_VAL;
+    }
+    stack[0U] = root_idx;
+    size_t sp = 1U;
+    size_t budget = nodes.len;
+    while (sp > 0U && budget > 0U) {
+        --sp;
+        --budget;
+        const uint32_t cur = stack[sp];
+        if ((size_t)cur >= nodes.len) continue;
+        const struct MirOwnerNode n = nodes[(size_t)cur];
+        if (n.has_temporary) return cur;
+        if (n.kind == MIR_EXPR_CAST || n.kind == MIR_EXPR_BIT_CAST) {
+            if (n.first_idx != MIR_NONE_VAL && (size_t)n.first_idx < nodes.len) {
+                stack[sp] = n.first_idx;
+                ++sp;
+            }
+        } else if (n.kind == MIR_EXPR_TERNARY) {
+            if (n.second_idx != MIR_NONE_VAL && (size_t)n.second_idx < nodes.len) {
+                stack[sp] = n.second_idx;
+                ++sp;
+            }
+            if (n.first_idx != MIR_NONE_VAL && (size_t)n.first_idx < nodes.len) {
+                stack[sp] = n.first_idx;
+                ++sp;
+            }
+        }
+    }
+    return MIR_NONE_VAL;
+}
+
+bool mir_keep_owner_ok(uint32_t local, bool has_type, bool is_owned, bool has_plan) {
+    return local != MIR_NONE_VAL && has_type && is_owned && has_plan;
+}
+
+struct MirDropLevel {
+    uint32_t field_start;
+    uint32_t field_count;
+    uint32_t moved_sym;
+};
+
+struct MirDropField {
+    uint32_t name_sym;
+    bool is_owned;
+};
+
+struct MirDropStep {
+    uint8_t level;
+    uint32_t field_idx;
+    uint32_t flat_idx;
+};
+
+/* Iterative reverse field drop-plan generation up to moved_depth bounded by
+ * MIR_PLACE_DEPTH_MAX (8U). Produces drops in exact recursive sc_drop_beside
+ * order. Undersized drop_steps traps via checked slice bounds. */
+size_t mir_drop_beside_plan(const struct MirDropLevel[_Slice] levels,
+                            const struct MirDropField[_Slice] fields,
+                            struct MirDropStep[_Slice] drop_steps) {
+    if (levels.len == 0U) return 0U;
+    const size_t max_depth = levels.len <= (size_t)MIR_PLACE_DEPTH_MAX
+        ? levels.len : (size_t)MIR_PLACE_DEPTH_MAX;
+    uint32_t cursors[8] = {};
+    cursors[0U] = levels[0U].field_count;
+    size_t sp = 1U;
+    size_t out_count = 0U;
+    while (sp > 0U) {
+        const size_t lvl = sp - 1U;
+        if (cursors[lvl] == 0U) {
+            --sp;
+            continue;
+        }
+        --cursors[lvl];
+        const uint32_t fidx = cursors[lvl];
+        const size_t flat = (size_t)levels[lvl].field_start + (size_t)fidx;
+        const struct MirDropField fd = fields[flat];
+        if (!fd.is_owned) continue;
+        if (fd.name_sym == levels[lvl].moved_sym) {
+            if (lvl + 1U < max_depth) {
+                cursors[lvl + 1U] = levels[lvl + 1U].field_count;
+                ++sp;
+            }
+            continue;
+        }
+        drop_steps[out_count] = (struct MirDropStep){
+            .level = (uint8_t)lvl,
+            .field_idx = fidx,
+            .flat_idx = (uint32_t)flat,
+        };
+        ++out_count;
+    }
+    return out_count;
+}
+
+/* ---- Rank #3: Iterative array-selection & arm-borrow planning ----------- */
+
+struct MirSelectNode {
+    enum MirExprKind kind;
+    bool is_arrow;
+    enum MirTypeKind expr_ty_kind;
+    enum MirTypeKind base_ty_kind;
+    uint32_t base_idx;
+    uint32_t then_idx;
+    uint32_t else_idx;
+};
+
+/* Iterative peeling of array index & non-arrow member projections to locate an
+ * underlying array-typed ternary selection. */
+uint32_t mir_place_select_idx(const struct MirSelectNode[_Slice] nodes,
+                              uint32_t start_idx) {
+    if (nodes.len == 0U || start_idx == MIR_NONE_VAL || (size_t)start_idx >= nodes.len) {
+        return MIR_NONE_VAL;
+    }
+    uint32_t cur = start_idx;
+    for (size_t steps = 0U; steps < nodes.len; ++steps) {
+        const struct MirSelectNode n = nodes[(size_t)cur];
+        if (n.kind == MIR_EXPR_INDEX && n.base_ty_kind == MIR_TY_ARRAY) {
+            if (n.base_idx == MIR_NONE_VAL || (size_t)n.base_idx >= nodes.len) {
+                return MIR_NONE_VAL;
+            }
+            cur = n.base_idx;
+        } else if (n.kind == MIR_EXPR_MEMBER && !n.is_arrow) {
+            if (n.base_idx == MIR_NONE_VAL || (size_t)n.base_idx >= nodes.len) {
+                return MIR_NONE_VAL;
+            }
+            cur = n.base_idx;
+        } else {
+            return (n.kind == MIR_EXPR_TERNARY && n.expr_ty_kind == MIR_TY_ARRAY)
+                ? cur : MIR_NONE_VAL;
+        }
+    }
+    return MIR_NONE_VAL;
+}
+
+/* Iterative pre-order collection of nested array-selection ternaries replacing
+ * recursive sc_expect_select. Undersized worklist or selected_indices trap via
+ * checked slice bounds. */
+size_t mir_collect_selects_plan(const struct MirSelectNode[_Slice] nodes,
+                                uint32_t root_idx,
+                                uint32_t[_Slice] worklist,
+                                uint32_t[_Slice] selected_indices) {
+    if (nodes.len == 0U || root_idx == MIR_NONE_VAL || (size_t)root_idx >= nodes.len) {
+        return 0U;
+    }
+    worklist[0U] = root_idx;
+    size_t sp = 1U;
+    size_t out_count = 0U;
+    size_t budget = nodes.len;
+    while (sp > 0U && budget > 0U) {
+        --sp;
+        --budget;
+        const uint32_t start = worklist[sp];
+        const uint32_t hit = mir_place_select_idx(nodes, start);
+        if (hit == MIR_NONE_VAL) continue;
+        selected_indices[out_count] = hit;
+        ++out_count;
+        const struct MirSelectNode n = nodes[(size_t)hit];
+        if (n.else_idx != MIR_NONE_VAL && (size_t)n.else_idx < nodes.len) {
+            worklist[sp] = n.else_idx;
+            ++sp;
+        }
+        if (n.then_idx != MIR_NONE_VAL && (size_t)n.then_idx < nodes.len) {
+            worklist[sp] = n.then_idx;
+            ++sp;
+        }
+    }
+    return out_count;
+}
+
+struct MirBorrowBlockDesc {
+    uint32_t block_id;
+    uint32_t stmt_start;
+    uint32_t stmt_count;
+};
+
+struct MirBorrowStmtDesc {
+    bool is_ref_address;
+    uint32_t dst_local;
+    uint32_t src_local;
+    bool src_has_deref;
+    bool src_has_index;
+    struct MirSpanCore span;
+};
+
+struct MirBorrowEmitPlan {
+    uint32_t block_id;
+    uint32_t storage_local;
+    bool storage_has_deref;
+    bool storage_has_index;
+    struct MirSpanCore span;
+    bool known_arm;
+    bool is_then;
+};
+
+/* Block-scan and known_arm/is_then span resolution for sc_borrow_selected.
+ * Undersized out_emits traps via checked slice bounds. */
+size_t mir_borrow_selected_plan(const struct MirBorrowBlockDesc[_Slice] blocks,
+                                const struct MirBorrowStmtDesc[_Slice] stmts,
+                                uint32_t result_local,
+                                uint32_t local_count,
+                                struct MirSpanCore then_span,
+                                struct MirSpanCore else_span,
+                                struct MirBorrowEmitPlan[_Slice] out_emits) {
+    const bool known_arm = !mir_same_span(then_span, else_span);
+    size_t emit_count = 0U;
+    for (size_t bi = 0U; bi < blocks.len; ++bi) {
+        const struct MirBorrowBlockDesc blk = blocks[bi];
+        uint32_t storage_local = MIR_NONE_VAL;
+        bool storage_has_deref = false;
+        bool storage_has_index = false;
+        struct MirSpanCore span = {};
+        const size_t start = (size_t)blk.stmt_start;
+        const size_t count = (size_t)blk.stmt_count;
+        for (size_t si = 0U; si < count; ++si) {
+            const struct MirBorrowStmtDesc st = stmts[start + si];
+            if (!st.is_ref_address || st.dst_local != result_local) continue;
+            storage_local = st.src_local;
+            storage_has_deref = st.src_has_deref;
+            storage_has_index = st.src_has_index;
+            span = st.span;
+        }
+        if (storage_local >= local_count) continue;
+        const bool is_then = mir_same_span(span, then_span);
+        out_emits[emit_count] = (struct MirBorrowEmitPlan){
+            .block_id = blk.block_id,
+            .storage_local = storage_local,
+            .storage_has_deref = storage_has_deref,
+            .storage_has_index = storage_has_index,
+            .span = span,
+            .known_arm = known_arm,
+            .is_then = is_then,
+        };
+        ++emit_count;
+    }
+    return emit_count;
+}
+
+/* ---- Rank #4: Owner holds, value-finish & evaluated-operand plans ------- */
+
+struct MirHoldOwnerCand {
+    enum MirTypeKind ty_kind;
+    bool is_owned;
+    bool value_may_rewrite;
+    bool place_extracted;
+};
+
+/* Filters owner candidates along an assignment target chain.
+ * Undersized out_indices traps via checked slice bounds. */
+size_t mir_hold_owners_plan(const struct MirHoldOwnerCand[_Slice] cands,
+                            uint32_t[_Slice] out_indices) {
+    size_t count = 0U;
+    for (size_t i = 0U; i < cands.len; ++i) {
+        const struct MirHoldOwnerCand c = cands[i];
+        if ((c.ty_kind != MIR_TY_PTR && c.ty_kind != MIR_TY_SLICE) || !c.is_owned) continue;
+        if (!c.value_may_rewrite || !c.place_extracted) continue;
+        out_indices[count] = (uint32_t)i;
+        ++count;
+    }
+    return count;
+}
+
+struct MirFinishMemberCand {
+    enum MirExprKind kind;
+    bool rhs_may_rewrite_root;
+};
+
+struct MirFinishValueOut {
+    bool retarget;
+    bool skip_variant_checks;
+    size_t check_count;
+};
+
+/* Computes retarget skip_variant_checks flag or filters member-chain entries
+ * needing variant re-checks after RHS evaluation. */
+struct MirFinishValueOut mir_finish_value_plan(bool retarget,
+                                               bool rhs_may_rewrite_lhs_root,
+                                               const struct MirFinishMemberCand[_Slice] chain,
+                                               uint32_t[_Slice] out_check_indices) {
+    if (retarget) {
+        return (struct MirFinishValueOut){
+            .retarget = true,
+            .skip_variant_checks = !rhs_may_rewrite_lhs_root,
+            .check_count = 0U,
+        };
+    }
+    size_t count = 0U;
+    for (size_t i = 0U; i < chain.len; ++i) {
+        if (chain[i].kind == MIR_EXPR_MEMBER && chain[i].rhs_may_rewrite_root) {
+            out_check_indices[count] = (uint32_t)i;
+            ++count;
+        }
+    }
+    return (struct MirFinishValueOut){
+        .retarget = false,
+        .skip_variant_checks = false,
+        .check_count = count,
+    };
+}
+
+struct MirCheckEvalIn {
+    enum MirExprKind expr_kind;
+    enum MirTypeKind base_ty_kind;
+    bool index_has_effects;
+    bool base_place_extracted;
+    bool has_select;
+    bool select_place_extracted;
+};
+
+struct MirCheckEvalOut {
+    bool emit_read_place;
+    enum MirEvalSelectKind select_emit;
+};
+
+/* 3-way evaluated-operand check classification for sc_check_evaluated. */
+struct MirCheckEvalOut mir_check_evaluated_plan(struct MirCheckEvalIn in) {
+    const bool read_place = (in.expr_kind == MIR_EXPR_INDEX &&
+                             in.base_ty_kind == MIR_TY_ARRAY &&
+                             in.index_has_effects &&
+                             in.base_place_extracted);
+    enum MirEvalSelectKind sel = MIR_EVAL_SEL_NONE;
+    if (in.has_select && in.select_place_extracted) {
+        if (in.expr_kind == MIR_EXPR_SUBSLICE && in.base_ty_kind == MIR_TY_ARRAY) {
+            sel = MIR_EVAL_SEL_COPY_BORROW;
+        } else if (in.expr_kind == MIR_EXPR_INDEX || in.expr_kind == MIR_EXPR_MEMBER) {
+            sel = MIR_EVAL_SEL_DEREF_READ;
+        }
+    }
+    return (struct MirCheckEvalOut){
+        .emit_read_place = read_place,
+        .select_emit = sel,
+    };
+}
+
+/* ---- Rank #5: sc_lower_expr entry/exit routing predicates --------------- */
+
+struct MirLowerExprEntryIn {
+    bool is_value;
+    bool outer_retarget;
+    enum MirExprKind outer_expr_kind;
+    enum MirTokKind outer_op;
+    enum MirExprKind expr_kind;
+    enum MirTokKind op;
+    enum MirExprKind lhs_kind;
+    bool call_through_pointer;
+    bool has_overwrite;
+    bool lhs_has_select;
+    bool lhs_has_effects;
+    bool assign_value_first;
+};
+
+struct MirLowerExprEntryOut {
+    bool hold_outer_owners;
+    bool lock_need_outer_lhs;
+    bool lock_need_self_lhs;
+    enum MirExprEntryMode mode;
+    bool set_assign;
+    bool assign_retarget;
+    bool expect_lhs_mut;
+};
+
+struct MirLowerExprEntryOut mir_lower_expr_entry_plan(struct MirLowerExprEntryIn in) {
+    const bool hold_outer = in.is_value && !in.outer_retarget;
+    const bool lock_outer = hold_outer && in.outer_expr_kind == MIR_EXPR_BINARY &&
+                            mir_is_compound_assign(in.outer_op);
+    const bool lock_self = in.expr_kind == MIR_EXPR_BINARY && mir_is_compound_assign(in.op) &&
+                           in.lhs_kind == MIR_EXPR_IDENT;
+    enum MirExprEntryMode mode = MIR_ENTRY_SELECTS;
+    bool set_assign = false;
+    bool assign_retarget = false;
+    bool expect_lhs_mut = false;
+    if (in.expr_kind == MIR_EXPR_CALL && in.call_through_pointer) {
+        mode = MIR_ENTRY_CALL_PTR;
+    } else if (in.expr_kind == MIR_EXPR_BINARY && mir_is_assign_op(in.op)) {
+        mode = MIR_ENTRY_ASSIGN;
+        if (!in.has_overwrite && in.lhs_kind != MIR_EXPR_IDENT) {
+            assign_retarget = in.assign_value_first || (in.lhs_has_select && !in.lhs_has_effects);
+            set_assign = true;
+        }
+        expect_lhs_mut = !assign_retarget;
+    }
+    return (struct MirLowerExprEntryOut){
+        .hold_outer_owners = hold_outer,
+        .lock_need_outer_lhs = lock_outer,
+        .lock_need_self_lhs = lock_self,
+        .mode = mode,
+        .set_assign = set_assign,
+        .assign_retarget = assign_retarget,
+        .expect_lhs_mut = expect_lhs_mut,
+    };
+}
+
+struct MirLowerExprExitIn {
+    enum MirExprKind expr_kind;
+    enum MirTokKind op;
+    bool has_type;
+    enum MirTypeKind ty_kind;
+    bool is_callee;
+    uint32_t result_local;
+    bool is_value;
+    bool assign_retarget;
+    bool lhs_contains_ref;
+    bool index_has_crt_argc;
+    uint32_t expr_depth_after;
+};
+
+struct MirLowerExprExitOut {
+    bool borrow_selected;
+    bool emit_callee_null_check;
+    bool finish_outer_value;
+    bool emit_retarget_ref_store;
+    bool clear_selects;
+    bool emit_argv_ref_addr;
+    bool end_full_expr;
+};
+
+struct MirLowerExprExitOut mir_lower_expr_exit_plan(struct MirLowerExprExitIn in) {
+    const bool at_root = (in.expr_depth_after == 0U);
+    return (struct MirLowerExprExitOut){
+        .borrow_selected = (in.expr_kind == MIR_EXPR_TERNARY && in.has_type && in.ty_kind == MIR_TY_ARRAY),
+        .emit_callee_null_check = (in.is_callee && in.result_local != MIR_NONE_VAL),
+        .finish_outer_value = in.is_value,
+        .emit_retarget_ref_store = (in.assign_retarget && in.op == MIR_TOK_EQ && in.lhs_contains_ref),
+        .clear_selects = at_root,
+        .emit_argv_ref_addr = (in.expr_kind == MIR_EXPR_INDEX && in.index_has_crt_argc &&
+                               in.has_type && in.ty_kind == MIR_TY_SLICE),
+        .end_full_expr = at_root,
+    };
+}
+
+/* ---- Rank #6: sc_lower_to_mir TU function pre-pass ---------------------- */
+
+struct MirDeclDesc {
+    enum MirDeclKind kind;
+    bool has_body;
+    bool is_static;
+    bool is_main_name;
+    bool sig_address_taken;
+    uint32_t emitted_name;
+};
+
+struct MirFuncPlanOut {
+    uint32_t decl_index;
+    uint32_t emitted_name;
+    bool address_taken;
+};
+
+struct MirTuPlanSummary {
+    size_t func_count;
+    bool is_complete;
+};
+
+/* Pre-pass over flat TU declarations computing function list, is_complete, and
+ * cross-declaration address_taken propagation. Undersized out_plans traps via
+ * checked slice bounds. */
+struct MirTuPlanSummary mir_plan_tu_funcs(const struct MirDeclDesc[_Slice] decls,
+                                          struct MirFuncPlanOut[_Slice] out_plans) {
+    size_t count = 0U;
+    bool is_complete = false;
+    for (size_t i = 0U; i < decls.len; ++i) {
+        const struct MirDeclDesc d = decls[i];
+        if (d.kind != MIR_DECL_FUNC || !d.has_body) continue;
+        if (!d.is_static && d.is_main_name) is_complete = true;
+        bool addr_taken = false;
+        for (size_t j = 0U; j < decls.len; ++j) {
+            const struct MirDeclDesc other = decls[j];
+            if (other.kind == MIR_DECL_FUNC && other.emitted_name == d.emitted_name &&
+                other.sig_address_taken) {
+                addr_taken = true;
+                break;
+            }
+        }
+        out_plans[count] = (struct MirFuncPlanOut){
+            .decl_index = (uint32_t)i,
+            .emitted_name = d.emitted_name,
+            .address_taken = addr_taken,
+        };
+        ++count;
+    }
+    return (struct MirTuPlanSummary){
+        .func_count = count,
+        .is_complete = is_complete,
+    };
 }

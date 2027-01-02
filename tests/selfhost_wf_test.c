@@ -2057,6 +2057,11 @@ static void test_lower(const Setup *s) {
         "borrow_short_place", "borrow_short_out",
         "enum_short_slice", "variant_short_slice",
         "move_short_steps",
+        "rewrite_short_visited", "rewrite_short_worklist",
+        "owner_short_stack", "drop_short_steps",
+        "collect_short_out", "borrow_sel_short_out",
+        "hold_short_out", "finish_short_out",
+        "tu_short_plans",
     };
     for (size_t i = 0; i < 2; ++i) {
         require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,

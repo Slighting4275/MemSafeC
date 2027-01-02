@@ -83,6 +83,18 @@ static_assert((unsigned)SC_BI_MUTEX_LOCK == (unsigned)MIR_BI_MUTEX_LOCK);
 static_assert((unsigned)SC_BI_MUTEX_UNLOCK == (unsigned)MIR_BI_MUTEX_UNLOCK);
 static_assert((unsigned)SC_BI_NONE == (unsigned)MIR_BI_NONE);
 
+static_assert((unsigned)SC_DECL_FUNC == (unsigned)MIR_DECL_FUNC);
+static_assert((unsigned)SC_DECL_STRUCT == (unsigned)MIR_DECL_STRUCT);
+static_assert((unsigned)SC_DECL_ENUM == (unsigned)MIR_DECL_ENUM);
+static_assert((unsigned)SC_DECL_TYPEDEF == (unsigned)MIR_DECL_TYPEDEF);
+static_assert((unsigned)SC_DECL_GLOBAL == (unsigned)MIR_DECL_GLOBAL);
+static_assert((unsigned)SC_DECL_STATIC_ASSERT == (unsigned)MIR_DECL_STATIC_ASSERT);
+
+static_assert(sizeof(struct MirLowerExprEntryIn) <= 32U);
+static_assert(sizeof(struct MirLowerExprEntryOut) <= 32U);
+static_assert(sizeof(struct MirLowerExprExitIn) <= 32U);
+static_assert(sizeof(struct MirLowerExprExitOut) <= 32U);
+
 typedef struct ScScopeVar {
     ScSymId name;
     uint32_t local_id;
@@ -720,37 +732,141 @@ static void sc_mir_ref(ScLowerCtx *lc, ScMirRefKind kind, ScSpan span,
 
 /* The array selection a place expression reads its element of, if any. */
 static const ScExpr *sc_place_select(const ScExpr *e) {
-    while (true) {
-        if (e->kind == SC_EXPR_INDEX && e->index.base->ty->kind == SC_TY_ARRAY) {
-            e = e->index.base;
-        } else if (e->kind == SC_EXPR_MEMBER && !e->member.is_arrow) {
-            e = e->member.base;
+    if (e == nullptr) return nullptr;
+    size_t count = 0;
+    for (const ScExpr *cur = e; cur != nullptr;) {
+        ++count;
+        if (cur->kind == SC_EXPR_INDEX && cur->index.base->ty->kind == SC_TY_ARRAY) {
+            cur = cur->index.base;
+        } else if (cur->kind == SC_EXPR_MEMBER && !cur->member.is_arrow) {
+            cur = cur->member.base;
         } else {
-            return e->kind == SC_EXPR_TERNARY && e->ty->kind == SC_TY_ARRAY ? e : nullptr;
+            break;
         }
     }
+    struct MirSelectNode stack_nodes[32];
+    const ScExpr *stack_exprs[32];
+    struct MirSelectNode *nodes = stack_nodes;
+    const ScExpr **exprs = stack_exprs;
+    if (count > 32U) {
+        nodes = malloc(count * sizeof(*nodes));
+        exprs = malloc(count * sizeof(*exprs));
+        if (nodes == nullptr || exprs == nullptr) abort();
+    }
+    size_t idx = 0;
+    for (const ScExpr *cur = e; cur != nullptr && idx < count; ++idx) {
+        exprs[idx] = cur;
+        const bool is_idx = cur->kind == SC_EXPR_INDEX && cur->index.base->ty->kind == SC_TY_ARRAY;
+        const bool is_mem = cur->kind == SC_EXPR_MEMBER && !cur->member.is_arrow;
+        nodes[idx] = (struct MirSelectNode){
+            .kind = (enum MirExprKind)cur->kind,
+            .is_arrow = cur->kind == SC_EXPR_MEMBER && cur->member.is_arrow,
+            .expr_ty_kind = cur->ty != nullptr ? (enum MirTypeKind)cur->ty->kind : MIR_TY_ERROR,
+            .base_ty_kind = cur->kind == SC_EXPR_INDEX ? (enum MirTypeKind)cur->index.base->ty->kind : MIR_TY_ERROR,
+            .base_idx = (is_idx || is_mem) ? (uint32_t)(idx + 1U) : SC_LOCAL_NONE,
+            .then_idx = SC_LOCAL_NONE,
+            .else_idx = SC_LOCAL_NONE,
+        };
+        if (is_idx) cur = cur->index.base;
+        else if (is_mem) cur = cur->member.base;
+        else break;
+    }
+    const uint32_t hit = mir_place_select_idx(
+        (sc_slice_c_struct_MirSelectNode){ .ptr = nodes, .len = count }, 0U);
+    const ScExpr *res = hit != SC_LOCAL_NONE ? exprs[hit] : nullptr;
+    if (nodes != stack_nodes) free(nodes);
+    if (exprs != stack_exprs) free(exprs);
+    return res;
 }
 
 /* Say how the selection under a place will be borrowed once it is evaluated. */
 static void sc_expect_select(ScLowerCtx *lc, const ScExpr *place, bool is_mut) {
-    const ScExpr *e = sc_place_select(place);
-    if (e == nullptr) return;
-    ScArraySelect *select = sc_find_select(lc, e);
-    if (select == nullptr) {
-        select = sc_arena_alloc(lc->arena, ScArraySelect);
-        *select = (ScArraySelect){ .expr = e, .next = lc->selects };
-        lc->selects = select;
+    if (place == nullptr) return;
+    struct MirSelectNode stack_nodes[32];
+    const ScExpr *stack_exprs[32];
+    uint32_t stack_wl[32];
+    uint32_t stack_sel[32];
+    size_t cap = 32U;
+    struct MirSelectNode *nodes = stack_nodes;
+    const ScExpr **exprs = stack_exprs;
+    size_t node_count = 1U;
+    exprs[0] = place;
+    for (size_t q = 0; q < node_count; ++q) {
+        const ScExpr *cur = exprs[q];
+        const bool is_idx = cur->kind == SC_EXPR_INDEX && cur->index.base->ty->kind == SC_TY_ARRAY;
+        const bool is_mem = cur->kind == SC_EXPR_MEMBER && !cur->member.is_arrow;
+        const bool is_arr_tern = cur->kind == SC_EXPR_TERNARY && cur->ty != nullptr && cur->ty->kind == SC_TY_ARRAY;
+        const size_t need = node_count + (is_idx || is_mem ? 1U : 0U) + (is_arr_tern ? 2U : 0U);
+        if (need > cap) {
+            size_t ncap = cap;
+            while (ncap < need) ncap *= 2U;
+            struct MirSelectNode *nn = malloc(ncap * sizeof(*nn));
+            const ScExpr **ne = malloc(ncap * sizeof(*ne));
+            if (nn == nullptr || ne == nullptr) abort();
+            memcpy(nn, nodes, node_count * sizeof(*nn));
+            memcpy(ne, exprs, node_count * sizeof(*ne));
+            if (nodes != stack_nodes) free(nodes);
+            if (exprs != stack_exprs) free(exprs);
+            nodes = nn;
+            exprs = ne;
+            cap = ncap;
+        }
+        uint32_t base_idx = SC_LOCAL_NONE;
+        uint32_t then_idx = SC_LOCAL_NONE;
+        uint32_t else_idx = SC_LOCAL_NONE;
+        if (is_idx) {
+            base_idx = (uint32_t)node_count;
+            exprs[node_count++] = cur->index.base;
+        } else if (is_mem) {
+            base_idx = (uint32_t)node_count;
+            exprs[node_count++] = cur->member.base;
+        } else if (is_arr_tern) {
+            if (cur->ternary.then_expr != nullptr) {
+                then_idx = (uint32_t)node_count;
+                exprs[node_count++] = cur->ternary.then_expr;
+            }
+            if (cur->ternary.else_expr != nullptr) {
+                else_idx = (uint32_t)node_count;
+                exprs[node_count++] = cur->ternary.else_expr;
+            }
+        }
+        nodes[q] = (struct MirSelectNode){
+            .kind = (enum MirExprKind)cur->kind,
+            .is_arrow = cur->kind == SC_EXPR_MEMBER && cur->member.is_arrow,
+            .expr_ty_kind = cur->ty != nullptr ? (enum MirTypeKind)cur->ty->kind : MIR_TY_ERROR,
+            .base_ty_kind = cur->kind == SC_EXPR_INDEX ? (enum MirTypeKind)cur->index.base->ty->kind : MIR_TY_ERROR,
+            .base_idx = base_idx,
+            .then_idx = then_idx,
+            .else_idx = else_idx,
+        };
     }
-    select->view = SC_LOCAL_NONE;
-    select->is_mut = is_mut;
-    sc_expect_select(lc, e->ternary.then_expr, is_mut);
-    sc_expect_select(lc, e->ternary.else_expr, is_mut);
-}
-
-static bool sc_same_span(ScSpan a, ScSpan b) {
-    return mir_same_span(
-        (struct MirSpanCore){ .file_id = a.file_id, .offset = a.offset, .len = a.len },
-        (struct MirSpanCore){ .file_id = b.file_id, .offset = b.offset, .len = b.len });
+    uint32_t *wl = stack_wl;
+    uint32_t *sel = stack_sel;
+    if (node_count > 32U) {
+        wl = malloc(node_count * sizeof(*wl));
+        sel = malloc(node_count * sizeof(*sel));
+        if (wl == nullptr || sel == nullptr) abort();
+    }
+    const size_t hit_count = mir_collect_selects_plan(
+        (sc_slice_c_struct_MirSelectNode){ .ptr = nodes, .len = node_count },
+        0U,
+        (sc_slice_uint32_t){ .ptr = wl, .len = node_count },
+        (sc_slice_uint32_t){ .ptr = sel, .len = node_count });
+    for (size_t i = 0; i < hit_count; ++i) {
+        const ScExpr *e = exprs[sel[i]];
+        ScArraySelect *select = sc_find_select(lc, e);
+        if (select == nullptr) {
+            select = sc_arena_alloc(lc->arena, ScArraySelect);
+            *select = (ScArraySelect){ .expr = e, .next = lc->selects };
+            lc->selects = select;
+        }
+        select->view = SC_LOCAL_NONE;
+        select->is_mut = is_mut;
+    }
+    if (wl != stack_wl) free(wl);
+    if (sel != stack_sel) free(sel);
+    if (nodes != stack_nodes) free(nodes);
+    if (exprs != stack_exprs) free(exprs);
 }
 
 /* Borrow the selected arm where the arm was evaluated: the lowered `?:` gave
@@ -765,41 +881,109 @@ static void sc_borrow_selected(ScLowerCtx *lc, const ScExpr *e, uint32_t result,
     *type = (ScType){ .kind = SC_TY_PTR, .ptr.inner = e->ty->array.elem };
     uint32_t view = sc_mir_add_local(lc, SC_SYM_NONE, type, e->span, false, true);
     ScSpan then_span = e->ternary.then_expr->span, else_span = e->ternary.else_expr->span;
-    bool known_arm = !sc_same_span(then_span, else_span);
     uint32_t join = lc->cur_block;
-    for (uint32_t b = first_block; b < lc->fn->block_count; ++b) {
-        ScMirPlace storage = sc_place_local(SC_LOCAL_NONE);
-        ScSpan span = {};
+    const size_t blk_count = first_block < lc->fn->block_count ? (size_t)(lc->fn->block_count - first_block) : 0U;
+    size_t stmt_total = 0;
+    for (uint32_t b = first_block; b < lc->fn->block_count; ++b) stmt_total += lc->fn->blocks[b].stmt_count;
+
+    struct MirBorrowBlockDesc stack_blks[32];
+    struct MirBorrowStmtDesc stack_stmts[64];
+    struct MirBorrowEmitPlan stack_emits[32];
+    struct MirBorrowBlockDesc *blks = stack_blks;
+    struct MirBorrowStmtDesc *stmts = stack_stmts;
+    struct MirBorrowEmitPlan *emits = stack_emits;
+    if (blk_count > 32U) {
+        blks = malloc(blk_count * sizeof(*blks));
+        emits = malloc(blk_count * sizeof(*emits));
+        if (blks == nullptr || emits == nullptr) abort();
+    }
+    if (stmt_total > 64U) {
+        stmts = malloc(stmt_total * sizeof(*stmts));
+        if (stmts == nullptr) abort();
+    }
+    size_t s_pos = 0;
+    for (size_t bi = 0; bi < blk_count; ++bi) {
+        const uint32_t b = first_block + (uint32_t)bi;
         const ScMirBlock *bb = &lc->fn->blocks[b];
-        for (size_t i = 0; i < bb->stmt_count; ++i) {
-            const ScMirStmt *s = &bb->stmts[i];
-            if (s->kind != SC_MIR_REF || s->ref_kind != SC_REF_ADDRESS || s->dst.local != result) continue;
-            storage = s->src;
-            span = s->span;
+        blks[bi] = (struct MirBorrowBlockDesc){
+            .block_id = b,
+            .stmt_start = (uint32_t)s_pos,
+            .stmt_count = (uint32_t)bb->stmt_count,
+        };
+        for (size_t si = 0; si < bb->stmt_count; ++si) {
+            const ScMirStmt *s = &bb->stmts[si];
+            stmts[s_pos++] = (struct MirBorrowStmtDesc){
+                .is_ref_address = s->kind == SC_MIR_REF && s->ref_kind == SC_REF_ADDRESS,
+                .dst_local = s->dst.local,
+                .src_local = s->src.local,
+                .src_has_deref = s->src.has_deref,
+                .src_has_index = s->src.has_index,
+                .span = { .file_id = s->span.file_id, .offset = s->span.offset, .len = s->span.len },
+            };
         }
-        if (storage.local >= lc->fn->local_count) continue;
-        bool is_then = sc_same_span(span, then_span);
+    }
+    const size_t emit_count = mir_borrow_selected_plan(
+        (sc_slice_c_struct_MirBorrowBlockDesc){ .ptr = blks, .len = blk_count },
+        (sc_slice_c_struct_MirBorrowStmtDesc){ .ptr = stmts, .len = stmt_total },
+        result,
+        lc->fn->local_count,
+        (struct MirSpanCore){ .file_id = then_span.file_id, .offset = then_span.offset, .len = then_span.len },
+        (struct MirSpanCore){ .file_id = else_span.file_id, .offset = else_span.offset, .len = else_span.len },
+        (sc_slice_struct_MirBorrowEmitPlan){ .ptr = emits, .len = blk_count });
+    for (size_t ei = 0; ei < emit_count; ++ei) {
+        const struct MirBorrowEmitPlan ep = emits[ei];
         ScMirPlace arm = {};
-        if (!known_arm || !sc_extract_place(lc, is_then ? e->ternary.then_expr : e->ternary.else_expr, &arm)) {
+        if (!ep.known_arm || !sc_extract_place(lc, ep.is_then ? e->ternary.then_expr : e->ternary.else_expr, &arm)) {
             /* No name for the arm: borrow all of the object it is in. */
-            arm = sc_place_local(storage.local);
-            arm.has_deref = storage.has_deref;
-            arm.has_index = storage.has_index;
+            arm = sc_place_local(ep.storage_local);
+            arm.has_deref = ep.storage_has_deref;
+            arm.has_index = ep.storage_has_index;
         }
-        lc->cur_block = b;
-        ScMirTerm term = lc->fn->blocks[b].term;
-        lc->fn->blocks[b].term = (ScMirTerm){};
+        const ScSpan span = { .file_id = ep.span.file_id, .offset = ep.span.offset, .len = ep.span.len };
+        lc->cur_block = ep.block_id;
+        ScMirTerm term = lc->fn->blocks[ep.block_id].term;
+        lc->fn->blocks[ep.block_id].term = (ScMirTerm){};
         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BORROW, .span = span, .dst = sc_place_local(view),
                                      .src = arm, .is_mut = select->is_mut });
-        lc->fn->blocks[b].term = term;
+        lc->fn->blocks[ep.block_id].term = term;
     }
+    if (blks != stack_blks) free(blks);
+    if (emits != stack_emits) free(emits);
+    if (stmts != stack_stmts) free(stmts);
     lc->cur_block = join;
     select->view = view;
 }
 
 static ScSymId sc_root_variable(const ScExpr *place) {
-    while (place != nullptr && place->kind != SC_EXPR_IDENT) place = sc_place_base(place);
-    return place != nullptr ? place->ident : SC_SYM_NONE;
+    if (place == nullptr) return SC_SYM_NONE;
+    size_t count = 0;
+    for (const ScExpr *p = place; p != nullptr; p = sc_place_base(p)) {
+        ++count;
+        if (p->kind == SC_EXPR_IDENT) break;
+    }
+    struct MirRewriteNode stack_nodes[32];
+    struct MirRewriteNode *nodes = stack_nodes;
+    if (count > 32U) {
+        nodes = malloc(count * sizeof(*nodes));
+        if (nodes == nullptr) abort();
+    }
+    size_t idx = 0;
+    for (const ScExpr *p = place; p != nullptr && idx < count; p = sc_place_base(p), ++idx) {
+        const ScExpr *base = p->kind == SC_EXPR_IDENT ? nullptr : sc_place_base(p);
+        nodes[idx] = (struct MirRewriteNode){
+            .kind = (enum MirExprKind)p->kind,
+            .op = MIR_TOK_EOF,
+            .ident_sym = p->kind == SC_EXPR_IDENT ? p->ident : SC_SYM_NONE,
+            .place_base_idx = base != nullptr ? (uint32_t)(idx + 1U) : SC_LOCAL_NONE,
+            .aux_idx = SC_LOCAL_NONE,
+        };
+        if (p->kind == SC_EXPR_IDENT) break;
+    }
+    const uint32_t hit = mir_root_variable_idx(
+        (sc_slice_c_struct_MirRewriteNode){ .ptr = nodes, .len = count }, 0U);
+    const ScSymId sym = hit != SC_LOCAL_NONE ? nodes[hit].ident_sym : SC_SYM_NONE;
+    if (nodes != stack_nodes) free(nodes);
+    return sym;
 }
 
 typedef struct ScRewrite {
@@ -807,42 +991,135 @@ typedef struct ScRewrite {
     bool whole; /* only the variable itself, not what it points to */
 } ScRewrite;
 
-static bool sc_rewrites_place(const ScExpr *place, ScRewrite what) {
-    const ScSymId ident_sym = place->kind == SC_EXPR_IDENT ? place->ident : SC_SYM_NONE;
-    const ScSymId root_sym = what.whole ? SC_SYM_NONE : sc_root_variable(place);
-    return mir_rewrites_place_plan((enum MirExprKind)place->kind, ident_sym, root_sym, what.root, what.whole);
-}
-
-static bool sc_may_rewrite(const ScExpr *e, ScRewrite what);
-
-static bool sc_call_may_rewrite(const ScExpr *e, ScRewrite what) {
-    for (size_t i = 0; i < e->call.arg_count; ++i) {
-        const ScExpr *arg = e->call.args[i];
-        const ScType *param = sc_call_param(e, i);
-        if (param == nullptr) param = arg->ty;
-        if (!what.whole && sc_type_is_mut_borrow(param) && sc_root_variable(arg) == what.root) return true;
-        if (sc_type_is_shared_borrow(param) && arg->kind == SC_EXPR_UNARY && arg->unary.op == SC_TOK_AMP) {
-            if (sc_may_rewrite(arg->unary.operand, what)) return true;
-        } else if (sc_may_rewrite(arg, what)) {
-            return true;
-        }
-    }
-    return sc_may_rewrite(e->call.callee, what);
-}
-
 /* Evaluating `e` could store to the variable, or to something reached through
  * it: by assignment, or by a callee it gives a mutable pointer to. */
 static bool sc_may_rewrite(const ScExpr *e, ScRewrite what) {
     if (e == nullptr) return false;
-    if (e->kind == SC_EXPR_CALL) return sc_call_may_rewrite(e, what);
-    if (e->kind == SC_EXPR_BINARY && sc_is_assign_tok(e->binary.op) && sc_rewrites_place(e->binary.lhs, what)) return true;
-    if (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_AMP &&
-        !(e->ty->kind == SC_TY_PTR && e->ty->ptr.inner->is_const) && sc_rewrites_place(e->unary.operand, what)) return true;
-    if (e->kind == SC_EXPR_TAKE && sc_rewrites_place(e->take.place, what)) return true;
-    for (size_t i = 0; i < sc_operand_count(e); ++i) {
-        if (sc_may_rewrite(sc_operand(e, i), what)) return true;
+    struct MirRewriteNode stack_nodes[32];
+    struct MirRewriteArg stack_args[64];
+    const ScExpr *stack_queue[32];
+    uint32_t stack_wl[32];
+    uint8_t stack_vis[32];
+
+    size_t node_cap = 32U;
+    size_t arg_cap = 64U;
+    struct MirRewriteNode *nodes = stack_nodes;
+    struct MirRewriteArg *args = stack_args;
+    const ScExpr **queue = stack_queue;
+    size_t node_count = 1U;
+    size_t arg_count = 0U;
+    queue[0] = e;
+
+    for (size_t q = 0; q < node_count; ++q) {
+        const ScExpr *cur = queue[q];
+        const size_t add_nodes = cur->kind == SC_EXPR_CALL
+            ? (1U + cur->call.arg_count) : sc_operand_count(cur);
+        if (node_count + add_nodes > node_cap) {
+            size_t ncap = node_cap;
+            while (ncap < node_count + add_nodes) ncap *= 2U;
+            struct MirRewriteNode *nn = malloc(ncap * sizeof(*nn));
+            const ScExpr **nq = malloc(ncap * sizeof(*nq));
+            if (nn == nullptr || nq == nullptr) abort();
+            memcpy(nn, nodes, node_count * sizeof(*nn));
+            memcpy(nq, queue, node_count * sizeof(*nq));
+            if (nodes != stack_nodes) free(nodes);
+            if (queue != stack_queue) free(queue);
+            nodes = nn;
+            queue = nq;
+            node_cap = ncap;
+        }
+        const size_t add_args = cur->kind == SC_EXPR_CALL ? cur->call.arg_count : sc_operand_count(cur);
+        if (arg_count + add_args > arg_cap) {
+            size_t acap = arg_cap;
+            while (acap < arg_count + add_args) acap *= 2U;
+            struct MirRewriteArg *na = malloc(acap * sizeof(*na));
+            if (na == nullptr) abort();
+            memcpy(na, args, arg_count * sizeof(*na));
+            if (args != stack_args) free(args);
+            args = na;
+            arg_cap = acap;
+        }
+        const uint32_t child_start = (uint32_t)arg_count;
+        uint32_t place_base_idx = SC_LOCAL_NONE;
+        uint32_t aux_idx = SC_LOCAL_NONE;
+        if (cur->kind == SC_EXPR_CALL) {
+            if (cur->call.callee != nullptr) {
+                aux_idx = (uint32_t)node_count;
+                queue[node_count++] = cur->call.callee;
+            }
+            for (size_t i = 0; i < cur->call.arg_count; ++i) {
+                const ScExpr *arg = cur->call.args[i];
+                const ScType *param = sc_call_param(cur, i);
+                if (param == nullptr && arg != nullptr) param = arg->ty;
+                uint32_t aidx = SC_LOCAL_NONE;
+                if (arg != nullptr) {
+                    aidx = (uint32_t)node_count;
+                    queue[node_count++] = arg;
+                }
+                args[arg_count++] = (struct MirRewriteArg){
+                    .node_idx = aidx,
+                    .is_mut_borrow = param != nullptr && sc_type_is_mut_borrow(param),
+                    .is_shared_borrow = param != nullptr && sc_type_is_shared_borrow(param),
+                };
+            }
+        } else {
+            const size_t oc = sc_operand_count(cur);
+            for (size_t i = 0; i < oc; ++i) {
+                const ScExpr *child = sc_operand(cur, i);
+                uint32_t cidx = SC_LOCAL_NONE;
+                if (child != nullptr) {
+                    cidx = (uint32_t)node_count;
+                    queue[node_count++] = child;
+                }
+                args[arg_count++] = (struct MirRewriteArg){ .node_idx = cidx };
+                if (i == 0) {
+                    if (cur->kind == SC_EXPR_MEMBER || cur->kind == SC_EXPR_INDEX ||
+                        (cur->kind == SC_EXPR_UNARY && cur->unary.op == SC_TOK_STAR)) {
+                        place_base_idx = cidx;
+                    }
+                    if (cur->kind == SC_EXPR_BINARY || cur->kind == SC_EXPR_UNARY || cur->kind == SC_EXPR_TAKE) {
+                        aux_idx = cidx;
+                    }
+                }
+            }
+        }
+        enum MirTokKind op = MIR_TOK_EOF;
+        if (cur->kind == SC_EXPR_BINARY) op = (enum MirTokKind)cur->binary.op;
+        else if (cur->kind == SC_EXPR_UNARY) op = (enum MirTokKind)cur->unary.op;
+        nodes[q] = (struct MirRewriteNode){
+            .kind = (enum MirExprKind)cur->kind,
+            .op = op,
+            .ident_sym = cur->kind == SC_EXPR_IDENT ? cur->ident : SC_SYM_NONE,
+            .amp_inner_const = cur->kind == SC_EXPR_UNARY && cur->unary.op == SC_TOK_AMP &&
+                               cur->ty != nullptr && cur->ty->kind == SC_TY_PTR && cur->ty->ptr.inner->is_const,
+            .place_base_idx = place_base_idx,
+            .child_start = child_start,
+            .child_count = (uint32_t)add_args,
+            .aux_idx = aux_idx,
+        };
     }
-    return false;
+
+    uint32_t *wl = stack_wl;
+    uint8_t *vis = stack_vis;
+    if (node_count > 32U) {
+        wl = malloc(node_count * sizeof(*wl));
+        vis = malloc(node_count * sizeof(*vis));
+        if (wl == nullptr || vis == nullptr) abort();
+    }
+    const bool hit = mir_may_rewrite_worklist(
+        (sc_slice_c_struct_MirRewriteNode){ .ptr = nodes, .len = node_count },
+        (sc_slice_c_struct_MirRewriteArg){ .ptr = args, .len = arg_count },
+        0U,
+        what.root,
+        what.whole,
+        (sc_slice_uint32_t){ .ptr = wl, .len = node_count },
+        (sc_slice_uint8_t){ .ptr = vis, .len = node_count });
+    if (wl != stack_wl) free(wl);
+    if (vis != stack_vis) free(vis);
+    if (nodes != stack_nodes) free(nodes);
+    if (args != stack_args) free(args);
+    if (queue != stack_queue) free(queue);
+    return hit;
 }
 
 /* The target is evaluated before the value: the value must not free or
@@ -850,48 +1127,120 @@ static bool sc_may_rewrite(const ScExpr *e, ScRewrite what) {
  * until the value is evaluated. */
 static void sc_hold_owners(ScLowerCtx *lc, ScPendingAssign *assign) {
     const ScExpr *value = assign->expr->binary.rhs;
-    for (int pass = 0; pass < 2; ++pass) {
-        uint32_t count = 0;
-        for (const ScExpr *e = assign->expr->binary.lhs; e != nullptr; e = sc_place_base(e)) {
-            const ScExpr *owner = sc_place_base(e);
-            if (owner == nullptr || !(owner->ty->kind == SC_TY_PTR || owner->ty->kind == SC_TY_SLICE) ||
-                !sc_type_is_owned(owner->ty)) continue;
-            ScMirPlace place = {};
-            if (!sc_may_rewrite(value, (ScRewrite){ sc_root_variable(owner), owner->kind == SC_EXPR_IDENT }) ||
-                !sc_extract_place(lc, owner, &place)) continue;
-            if (pass != 0) {
-                uint32_t hold = sc_mir_add_local(lc, SC_SYM_NONE, owner->ty, owner->span, false, true);
-                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BORROW, .span = owner->span,
-                                             .dst = sc_place_local(hold), .src = place });
-                assign->holds[count] = hold;
-            }
-            ++count;
-        }
-        if (count == 0) return;
-        if (pass == 0) assign->holds = sc_arena_alloc_array(lc->arena, uint32_t, count);
-        assign->hold_count = count;
+    size_t cand_count = 0;
+    for (const ScExpr *e = assign->expr->binary.lhs; e != nullptr; e = sc_place_base(e)) {
+        if (sc_place_base(e) != nullptr) ++cand_count;
     }
+    if (cand_count == 0) return;
+    struct MirHoldOwnerCand stack_cands[32];
+    const ScExpr *stack_owners[32];
+    ScMirPlace stack_places[32];
+    uint32_t stack_out[32];
+    struct MirHoldOwnerCand *cands = stack_cands;
+    const ScExpr **owners = stack_owners;
+    ScMirPlace *places = stack_places;
+    uint32_t *out_idx = stack_out;
+    if (cand_count > 32U) {
+        cands = malloc(cand_count * sizeof(*cands));
+        owners = malloc(cand_count * sizeof(*owners));
+        places = malloc(cand_count * sizeof(*places));
+        out_idx = malloc(cand_count * sizeof(*out_idx));
+        if (cands == nullptr || owners == nullptr || places == nullptr || out_idx == nullptr) abort();
+    }
+    size_t ci = 0;
+    for (const ScExpr *e = assign->expr->binary.lhs; e != nullptr; e = sc_place_base(e)) {
+        const ScExpr *owner = sc_place_base(e);
+        if (owner == nullptr) continue;
+        owners[ci] = owner;
+        const bool is_ptr_or_slice = owner->ty->kind == SC_TY_PTR || owner->ty->kind == SC_TY_SLICE;
+        const bool owned = is_ptr_or_slice && sc_type_is_owned(owner->ty);
+        const bool rewrites = owned &&
+            sc_may_rewrite(value, (ScRewrite){ sc_root_variable(owner), owner->kind == SC_EXPR_IDENT });
+        places[ci] = (ScMirPlace){};
+        const bool extracted = rewrites && sc_extract_place(lc, owner, &places[ci]);
+        cands[ci] = (struct MirHoldOwnerCand){
+            .ty_kind = (enum MirTypeKind)owner->ty->kind,
+            .is_owned = owned,
+            .value_may_rewrite = rewrites,
+            .place_extracted = extracted,
+        };
+        ++ci;
+    }
+    const size_t count = mir_hold_owners_plan(
+        (sc_slice_c_struct_MirHoldOwnerCand){ .ptr = cands, .len = cand_count },
+        (sc_slice_uint32_t){ .ptr = out_idx, .len = cand_count });
+    if (count > 0) {
+        assign->holds = sc_arena_alloc_array(lc->arena, uint32_t, count);
+        assign->hold_count = (uint32_t)count;
+        for (size_t i = 0; i < count; ++i) {
+            const uint32_t k = out_idx[i];
+            const ScExpr *owner = owners[k];
+            uint32_t hold = sc_mir_add_local(lc, SC_SYM_NONE, owner->ty, owner->span, false, true);
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BORROW, .span = owner->span,
+                                         .dst = sc_place_local(hold), .src = places[k] });
+            assign->holds[i] = hold;
+        }
+    }
+    if (cands != stack_cands) free(cands);
+    if (owners != stack_owners) free(owners);
+    if (places != stack_places) free(places);
+    if (out_idx != stack_out) free(out_idx);
 }
 
 /* The value has been evaluated: evaluate the target now, or confirm that the
  * target evaluated earlier is still there. */
 static void sc_finish_value(ScLowerCtx *lc, ScPendingAssign *assign) {
     const ScExpr *lhs = assign->expr->binary.lhs;
+    const ScExpr *rhs = assign->expr->binary.rhs;
+    size_t chain_len = 0;
+    if (!assign->retarget) {
+        for (const ScExpr *e = lhs; e != nullptr; e = sc_place_base(e)) ++chain_len;
+    }
+    struct MirFinishMemberCand stack_chain[32];
+    const ScExpr *stack_exprs[32];
+    uint32_t stack_checks[32];
+    struct MirFinishMemberCand *chain = stack_chain;
+    const ScExpr **exprs = stack_exprs;
+    uint32_t *checks = stack_checks;
+    if (chain_len > 32U) {
+        chain = malloc(chain_len * sizeof(*chain));
+        exprs = malloc(chain_len * sizeof(*exprs));
+        checks = malloc(chain_len * sizeof(*checks));
+        if (chain == nullptr || exprs == nullptr || checks == nullptr) abort();
+    }
+    bool rhs_rewrites_lhs = false;
     if (assign->retarget) {
+        rhs_rewrites_lhs = sc_may_rewrite(rhs, (ScRewrite){ .root = sc_root_variable(lhs) });
+    } else {
+        size_t idx = 0;
+        for (const ScExpr *e = lhs; e != nullptr; e = sc_place_base(e), ++idx) {
+            exprs[idx] = e;
+            chain[idx] = (struct MirFinishMemberCand){
+                .kind = (enum MirExprKind)e->kind,
+                .rhs_may_rewrite_root = e->kind == SC_EXPR_MEMBER &&
+                    sc_may_rewrite(rhs, (ScRewrite){ .root = sc_root_variable(e) }),
+            };
+        }
+    }
+    const struct MirFinishValueOut plan = mir_finish_value_plan(
+        assign->retarget,
+        rhs_rewrites_lhs,
+        (sc_slice_c_struct_MirFinishMemberCand){ .ptr = chain, .len = chain_len },
+        (sc_slice_uint32_t){ .ptr = checks, .len = chain_len });
+    if (plan.retarget) {
         sc_expect_select(lc, lhs, true);
         bool outer = lc->skip_variant_checks;
-        lc->skip_variant_checks =
-            !sc_may_rewrite(assign->expr->binary.rhs, (ScRewrite){ .root = sc_root_variable(lhs) });
+        lc->skip_variant_checks = plan.skip_variant_checks;
         assign->storage = sc_ref_place(lc, lhs);
         lc->skip_variant_checks = outer;
     } else {
-        for (const ScExpr *e = lhs; e != nullptr; e = sc_place_base(e)) {
-            if (e->kind == SC_EXPR_MEMBER &&
-                sc_may_rewrite(assign->expr->binary.rhs, (ScRewrite){ .root = sc_root_variable(e) })) {
-                sc_check_variant(lc, e);
-            }
+        for (size_t i = 0; i < plan.check_count; ++i) {
+            sc_check_variant(lc, exprs[checks[i]]);
         }
     }
+    if (chain != stack_chain) free(chain);
+    if (exprs != stack_exprs) free(exprs);
+    if (checks != stack_checks) free(checks);
     for (uint32_t i = 0; i < assign->hold_count; ++i) {
         ScMirPlace held = sc_place_local(assign->holds[i]);
         held.has_deref = true;
@@ -937,22 +1286,42 @@ static void sc_expect_selects(ScLowerCtx *lc, const ScExpr *e, const ScType *exp
 
 /* Checks that need the expression's operands evaluated. */
 static void sc_check_evaluated(ScLowerCtx *lc, const ScExpr *e, uint32_t result) {
-    ScMirPlace place = {};
-    if (e->kind == SC_EXPR_INDEX && e->index.base->ty->kind == SC_TY_ARRAY && sc_has_effects(e->index.index) &&
-        sc_extract_place(lc, e->index.base, &place)) {
-        /* The element is read after the index, which may have moved the array. */
-        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->index.base->span, .src = place });
+    ScMirPlace base_place = {};
+    ScMirPlace select_place = {};
+    enum MirTypeKind base_ty_kind = MIR_TY_ERROR;
+    bool index_has_effects = false;
+    bool base_extracted = false;
+    if (e->kind == SC_EXPR_INDEX) {
+        base_ty_kind = (enum MirTypeKind)e->index.base->ty->kind;
+        if (base_ty_kind == MIR_TY_ARRAY) {
+            index_has_effects = sc_has_effects(e->index.index);
+            if (index_has_effects) base_extracted = sc_extract_place(lc, e->index.base, &base_place);
+        }
+    } else if (e->kind == SC_EXPR_SUBSLICE) {
+        base_ty_kind = (enum MirTypeKind)e->subslice.base->ty->kind;
     }
     const ScExpr *select = nullptr;
     if (e->kind == SC_EXPR_INDEX || e->kind == SC_EXPR_MEMBER) select = sc_place_select(e);
-    if (e->kind == SC_EXPR_SUBSLICE && e->subslice.base->ty->kind == SC_TY_ARRAY) select = sc_place_select(e->subslice.base);
-    if (select == nullptr || !sc_extract_place(lc, select, &place)) return;
-    if (e->kind == SC_EXPR_SUBSLICE) {
+    if (e->kind == SC_EXPR_SUBSLICE && base_ty_kind == MIR_TY_ARRAY) select = sc_place_select(e->subslice.base);
+    const bool select_extracted = select != nullptr && sc_extract_place(lc, select, &select_place);
+    const struct MirCheckEvalOut plan = mir_check_evaluated_plan((struct MirCheckEvalIn){
+        .expr_kind = (enum MirExprKind)e->kind,
+        .base_ty_kind = base_ty_kind,
+        .index_has_effects = index_has_effects,
+        .base_place_extracted = base_extracted,
+        .has_select = select != nullptr,
+        .select_place_extracted = select_extracted,
+    });
+    if (plan.emit_read_place) {
+        /* The element is read after the index, which may have moved the array. */
+        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->index.base->span, .src = base_place });
+    }
+    if (plan.select_emit == MIR_EVAL_SEL_COPY_BORROW) {
         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_COPY_BORROW, .span = e->span, .dst = sc_place_local(result),
-                                     .src = sc_place_local(place.local) });
-    } else {
-        place.has_index = true;
-        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_READ, .span = e->span, .src = place });
+                                     .src = sc_place_local(select_place.local) });
+    } else if (plan.select_emit == MIR_EVAL_SEL_DEREF_READ) {
+        select_place.has_index = true;
+        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_READ, .span = e->span, .src = select_place });
     }
 }
 
@@ -961,17 +1330,78 @@ static ScMirPlace sc_ref_project(ScLowerCtx *lc, ScMirPlace place, uint32_t fiel
 /* The temporaries an owned `?:` may select, when only some of its arms create
  * one. Its value then stands for each of them. */
 static const ScTemporaryDrop *sc_selected_owner(const ScExpr *e) {
-    if (e->capture_temporary != nullptr) return e->capture_temporary;
-    if (e->kind == SC_EXPR_CAST || e->kind == SC_EXPR_BIT_CAST) return sc_selected_owner(e->cast.expr);
-    if (e->kind != SC_EXPR_TERNARY) return nullptr;
-    const ScTemporaryDrop *plan = sc_selected_owner(e->ternary.then_expr);
-    return plan != nullptr ? plan : sc_selected_owner(e->ternary.else_expr);
+    if (e == nullptr) return nullptr;
+    struct MirOwnerNode stack_nodes[32];
+    const ScExpr *stack_exprs[32];
+    uint32_t stack_wl[32];
+    size_t cap = 32U;
+    struct MirOwnerNode *nodes = stack_nodes;
+    const ScExpr **exprs = stack_exprs;
+    size_t node_count = 1U;
+    exprs[0] = e;
+    for (size_t q = 0; q < node_count; ++q) {
+        const ScExpr *cur = exprs[q];
+        const bool has_temp = cur->capture_temporary != nullptr;
+        const bool is_cast = !has_temp && (cur->kind == SC_EXPR_CAST || cur->kind == SC_EXPR_BIT_CAST);
+        const bool is_tern = !has_temp && cur->kind == SC_EXPR_TERNARY;
+        const size_t need = node_count + (is_cast ? 1U : 0U) + (is_tern ? 2U : 0U);
+        if (need > cap) {
+            size_t ncap = cap;
+            while (ncap < need) ncap *= 2U;
+            struct MirOwnerNode *nn = malloc(ncap * sizeof(*nn));
+            const ScExpr **ne = malloc(ncap * sizeof(*ne));
+            if (nn == nullptr || ne == nullptr) abort();
+            memcpy(nn, nodes, node_count * sizeof(*nn));
+            memcpy(ne, exprs, node_count * sizeof(*ne));
+            if (nodes != stack_nodes) free(nodes);
+            if (exprs != stack_exprs) free(exprs);
+            nodes = nn;
+            exprs = ne;
+            cap = ncap;
+        }
+        uint32_t first_idx = SC_LOCAL_NONE;
+        uint32_t second_idx = SC_LOCAL_NONE;
+        if (is_cast && cur->cast.expr != nullptr) {
+            first_idx = (uint32_t)node_count;
+            exprs[node_count++] = cur->cast.expr;
+        } else if (is_tern) {
+            if (cur->ternary.then_expr != nullptr) {
+                first_idx = (uint32_t)node_count;
+                exprs[node_count++] = cur->ternary.then_expr;
+            }
+            if (cur->ternary.else_expr != nullptr) {
+                second_idx = (uint32_t)node_count;
+                exprs[node_count++] = cur->ternary.else_expr;
+            }
+        }
+        nodes[q] = (struct MirOwnerNode){
+            .kind = (enum MirExprKind)cur->kind,
+            .has_temporary = has_temp,
+            .first_idx = first_idx,
+            .second_idx = second_idx,
+        };
+    }
+    uint32_t *wl = stack_wl;
+    if (node_count > 32U) {
+        wl = malloc(node_count * sizeof(*wl));
+        if (wl == nullptr) abort();
+    }
+    const uint32_t hit = mir_selected_owner_idx(
+        (sc_slice_c_struct_MirOwnerNode){ .ptr = nodes, .len = node_count },
+        0U,
+        (sc_slice_uint32_t){ .ptr = wl, .len = node_count });
+    const ScTemporaryDrop *plan = hit != SC_LOCAL_NONE ? exprs[hit]->capture_temporary : nullptr;
+    if (wl != stack_wl) free(wl);
+    if (nodes != stack_nodes) free(nodes);
+    if (exprs != stack_exprs) free(exprs);
+    return plan;
 }
 
 static void sc_keep_owner(ScLowerCtx *lc, const ScExpr *e, uint32_t local) {
-    if (local == SC_LOCAL_NONE || e->ty == nullptr || !sc_type_is_owned(e->ty)) return;
-    const ScTemporaryDrop *plan = sc_selected_owner(e);
-    if (plan == nullptr) return;
+    const bool has_type = e->ty != nullptr;
+    const bool is_owned = has_type && sc_type_is_owned(e->ty);
+    const ScTemporaryDrop *plan = (local != SC_LOCAL_NONE && is_owned) ? sc_selected_owner(e) : nullptr;
+    if (!mir_keep_owner_ok(local, has_type, is_owned, plan != nullptr)) return;
     ScOwnerTemp *temp = sc_arena_alloc(lc->arena, ScOwnerTemp);
     *temp = (ScOwnerTemp){ .plan = plan, .local = local, .next = lc->owners };
     lc->owners = temp;
@@ -980,19 +1410,93 @@ static void sc_keep_owner(ScLowerCtx *lc, const ScExpr *e, uint32_t local) {
 /* Drop the fields beside the one that moved out of a temporary record. */
 static void sc_drop_beside(ScLowerCtx *lc, const ScTemporaryDrop *plan, ScMirPlace place, const ScType *type,
                            size_t depth, ScSpan span) {
-    const ScStructInfo *record = type->record;
-    for (size_t i = record->field_count; i-- > 0;) {
-        const ScStructField *field = &record->fields[i];
-        if (!sc_type_is_owned(field->type)) continue;
-        ScMirPlace member = sc_ref_project(lc, place, (uint32_t)i);
-        if (field->name == plan->moved[depth - 1]) {
-            if (depth > 1) sc_drop_beside(lc, plan, member, field->type, depth - 1, span);
-            continue;
+    if (depth == 0) return;
+    const size_t max_depth = depth <= SC_MAX_PLACE_DEPTH ? depth : SC_MAX_PLACE_DEPTH;
+    size_t total_fields = 0;
+    const ScType *scan_ty = type;
+    for (size_t lvl = 0; lvl < max_depth && scan_ty != nullptr && scan_ty->kind == SC_TY_STRUCT; ++lvl) {
+        const ScStructInfo *rec = scan_ty->record;
+        total_fields += rec->field_count;
+        const ScSymId moved_sym = plan->moved[depth - 1 - lvl];
+        const ScType *next_ty = nullptr;
+        for (size_t i = 0; i < rec->field_count; ++i) {
+            if (sc_type_is_owned(rec->fields[i].type) && rec->fields[i].name == moved_sym) {
+                next_ty = rec->fields[i].type;
+                break;
+            }
         }
+        scan_ty = next_ty;
+    }
+    if (total_fields == 0) return;
+
+    struct MirDropLevel levels[SC_MAX_PLACE_DEPTH] = {};
+    ScMirPlace level_places[SC_MAX_PLACE_DEPTH] = {};
+    level_places[0] = place;
+
+    struct MirDropField stack_fields[64];
+    ScType *stack_types[64];
+    struct MirDropStep stack_steps[64];
+    struct MirDropField *fields = stack_fields;
+    ScType **field_types = stack_types;
+    struct MirDropStep *steps = stack_steps;
+    if (total_fields > 64U) {
+        fields = malloc(total_fields * sizeof(*fields));
+        field_types = malloc(total_fields * sizeof(*field_types));
+        steps = malloc(total_fields * sizeof(*steps));
+        if (fields == nullptr || field_types == nullptr || steps == nullptr) abort();
+    }
+
+    size_t built_levels = 0;
+    size_t fpos = 0;
+    const ScType *cur_ty = type;
+    for (size_t lvl = 0; lvl < max_depth && cur_ty != nullptr && cur_ty->kind == SC_TY_STRUCT; ++lvl) {
+        const ScStructInfo *rec = cur_ty->record;
+        const ScSymId moved_sym = plan->moved[depth - 1 - lvl];
+        levels[lvl] = (struct MirDropLevel){
+            .field_start = (uint32_t)fpos,
+            .field_count = (uint32_t)rec->field_count,
+            .moved_sym = moved_sym,
+        };
+        const ScType *next_ty = nullptr;
+        uint32_t moved_fidx = 0;
+        for (size_t i = 0; i < rec->field_count; ++i) {
+            const ScStructField *field = &rec->fields[i];
+            const bool owned = sc_type_is_owned(field->type);
+            fields[fpos] = (struct MirDropField){
+                .name_sym = field->name,
+                .is_owned = owned,
+            };
+            field_types[fpos] = field->type;
+            ++fpos;
+            if (owned && field->name == moved_sym && next_ty == nullptr) {
+                next_ty = field->type;
+                moved_fidx = (uint32_t)i;
+            }
+        }
+        ++built_levels;
+        if (lvl + 1 < max_depth && next_ty != nullptr) {
+            level_places[lvl + 1] = sc_ref_project(lc, level_places[lvl], moved_fidx);
+            cur_ty = next_ty;
+        } else {
+            break;
+        }
+    }
+
+    const size_t step_count = mir_drop_beside_plan(
+        (sc_slice_c_struct_MirDropLevel){ .ptr = levels, .len = built_levels },
+        (sc_slice_c_struct_MirDropField){ .ptr = fields, .len = fpos },
+        (sc_slice_struct_MirDropStep){ .ptr = steps, .len = total_fields });
+    for (size_t s = 0; s < step_count; ++s) {
+        const struct MirDropStep st = steps[s];
+        ScMirPlace member = sc_ref_project(lc, level_places[st.level], st.field_idx);
         ScExitAction *action = sc_arena_alloc(lc->arena, ScExitAction);
-        *action = (ScExitAction){ .kind = SC_EXIT_DROP, .name = plan->storage, .type = field->type };
+        *action = (ScExitAction){ .kind = SC_EXIT_DROP, .name = plan->storage, .type = field_types[st.flat_idx] };
         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DROP, .span = span, .dst = member, .exit_action = action });
     }
+
+    if (fields != stack_fields) free(fields);
+    if (field_types != stack_types) free(field_types);
+    if (steps != stack_steps) free(steps);
 }
 
 /* The full expression ends here: drop its temporaries, last created first. A
@@ -1043,10 +1547,6 @@ static void sc_lock_lend(ScLowerCtx *lc, const ScExpr *place, uint32_t reference
 static void sc_lock_give(ScLowerCtx *lc, uint32_t value, const ScType *type, ScSpan span) {
     const bool is_guard = type != nullptr && type->kind == SC_TY_STRUCT && type->record->is_lock_guard;
     if (is_guard) sc_mir_lock(lc, SC_LOCK_GIVE, span, value, SC_SYM_NONE);
-}
-
-static bool sc_is_compound_assign(const ScExpr *e) {
-    return e->kind == SC_EXPR_BINARY && mir_is_compound_assign((enum MirTokKind)e->binary.op);
 }
 
 /* An assignment writes its target, and may put a guard where it is not followed. */
@@ -1139,22 +1639,42 @@ static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_
     bool is_value = outer_assign != nullptr && outer_assign->expr->binary.rhs == e;
     lc->callee = nullptr;
     lc->assign = nullptr;
-    if (is_value && !outer_assign->retarget) {
+
+    const bool is_assign_expr = e->kind == SC_EXPR_BINARY && sc_is_assign_tok(e->binary.op);
+    const ScExpr *assign_lhs = is_assign_expr ? e->binary.lhs : nullptr;
+    const bool check_retarget = is_assign_expr && e->binary.overwrite == nullptr &&
+                                assign_lhs->kind != SC_EXPR_IDENT;
+    const bool assign_vf = check_retarget && sc_assign_value_first(e);
+    const bool lhs_has_sel = check_retarget && !assign_vf && sc_place_select(assign_lhs) != nullptr;
+    const struct MirLowerExprEntryOut entry = mir_lower_expr_entry_plan((struct MirLowerExprEntryIn){
+        .is_value = is_value,
+        .outer_retarget = outer_assign != nullptr && outer_assign->retarget,
+        .outer_expr_kind = outer_assign != nullptr ? (enum MirExprKind)outer_assign->expr->kind : MIR_EXPR_INT,
+        .outer_op = (outer_assign != nullptr && outer_assign->expr->kind == SC_EXPR_BINARY)
+            ? (enum MirTokKind)outer_assign->expr->binary.op : MIR_TOK_EOF,
+        .expr_kind = (enum MirExprKind)e->kind,
+        .op = e->kind == SC_EXPR_BINARY ? (enum MirTokKind)e->binary.op : MIR_TOK_EOF,
+        .lhs_kind = is_assign_expr ? (enum MirExprKind)assign_lhs->kind : MIR_EXPR_INT,
+        .call_through_pointer = e->kind == SC_EXPR_CALL && sc_call_plan(e).through_pointer,
+        .has_overwrite = is_assign_expr && e->binary.overwrite != nullptr,
+        .lhs_has_select = lhs_has_sel,
+        .lhs_has_effects = lhs_has_sel && sc_has_effects(assign_lhs),
+        .assign_value_first = assign_vf,
+    });
+    if (entry.hold_outer_owners) {
         sc_hold_owners(lc, outer_assign);
         /* `place += value` reads the place before the value and writes it after. */
-        if (sc_is_compound_assign(outer_assign->expr)) sc_lock_need(lc, outer_assign->expr->binary.lhs);
+        if (entry.lock_need_outer_lhs) sc_lock_need(lc, outer_assign->expr->binary.lhs);
     }
-    if (sc_is_compound_assign(e) && e->binary.lhs->kind == SC_EXPR_IDENT) sc_lock_need(lc, e->binary.lhs);
-    if (e->kind == SC_EXPR_CALL && sc_call_plan(e).through_pointer) {
+    if (entry.lock_need_self_lhs) sc_lock_need(lc, e->binary.lhs);
+    if (entry.mode == MIR_ENTRY_CALL_PTR) {
         lc->callee = e->call.callee;
-    } else if (e->kind == SC_EXPR_BINARY && sc_is_assign_tok(e->binary.op)) {
-        const ScExpr *lhs = e->binary.lhs;
-        bool has_select = sc_place_select(lhs) != nullptr;
-        if (e->binary.overwrite == nullptr && lhs->kind != SC_EXPR_IDENT) {
-            assign.retarget = sc_assign_value_first(e) || (has_select && !sc_has_effects(lhs));
+    } else if (entry.mode == MIR_ENTRY_ASSIGN) {
+        if (entry.set_assign) {
+            assign.retarget = entry.assign_retarget;
             lc->assign = &assign;
         }
-        sc_expect_select(lc, lhs, !assign.retarget);
+        sc_expect_select(lc, assign_lhs, entry.expect_lhs_mut);
     } else {
         sc_expect_selects(lc, e, expected_ty);
     }
@@ -1164,25 +1684,40 @@ static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_
     --lc->expr_depth;
     lc->callee = outer_callee;
     lc->assign = outer_assign;
-    if (e->kind == SC_EXPR_TERNARY && e->ty != nullptr && e->ty->kind == SC_TY_ARRAY) {
+
+    const struct MirLowerExprExitOut exit_plan = mir_lower_expr_exit_plan((struct MirLowerExprExitIn){
+        .expr_kind = (enum MirExprKind)e->kind,
+        .op = e->kind == SC_EXPR_BINARY ? (enum MirTokKind)e->binary.op : MIR_TOK_EOF,
+        .has_type = e->ty != nullptr,
+        .ty_kind = e->ty != nullptr ? (enum MirTypeKind)e->ty->kind : MIR_TY_ERROR,
+        .is_callee = is_callee,
+        .result_local = result,
+        .is_value = is_value,
+        .assign_retarget = assign.retarget,
+        .lhs_contains_ref = assign.retarget && e->kind == SC_EXPR_BINARY && e->binary.op == SC_TOK_EQ &&
+                            sc_type_contains_reference(e->binary.lhs->ty),
+        .index_has_crt_argc = e->kind == SC_EXPR_INDEX && e->index.crt_argc != nullptr,
+        .expr_depth_after = lc->expr_depth,
+    });
+    if (exit_plan.borrow_selected) {
         sc_borrow_selected(lc, e, result, first_block);
     }
     sc_check_evaluated(lc, e, result);
     sc_lock_steps(lc, e, result);
-    if (is_callee && result != SC_LOCAL_NONE) {
+    if (exit_plan.emit_callee_null_check) {
         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(result) });
     }
     sc_keep_owner(lc, e, result);
-    if (is_value) sc_finish_value(lc, outer_assign);
-    if (assign.retarget && e->binary.op == SC_TOK_EQ && sc_type_contains_reference(e->binary.lhs->ty)) {
+    if (exit_plan.finish_outer_value) sc_finish_value(lc, outer_assign);
+    if (exit_plan.emit_retarget_ref_store) {
         sc_mir_ref(lc, SC_REF_STORE, e->span, assign.storage, sc_place_local(result));
     }
-    if (lc->expr_depth == 0) lc->selects = nullptr;
+    if (exit_plan.clear_selects) lc->selects = nullptr;
     /* `argv[i]` read as bytes views storage that lives as long as the program. */
-    if (e->kind == SC_EXPR_INDEX && e->index.crt_argc != nullptr && e->ty != nullptr && e->ty->kind == SC_TY_SLICE) {
+    if (exit_plan.emit_argv_ref_addr) {
         sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(result), sc_place_local(SC_LOCAL_NONE));
     }
-    if (lc->expr_depth == 0) sc_end_full_expr(lc, e->span);
+    if (exit_plan.end_full_expr) sc_end_full_expr(lc, e->span);
 #ifdef SC_VERIFY_CONDITION
     sc_verify_expression(lc->fn, lc->cur_block, e, result);
 #endif
@@ -2510,38 +3045,50 @@ bool sc_lower_to_mir(ScArena *arena,
                      const ScSemaContext *sema,
                      const ScTranslationUnit *tu,
                      ScMirProgram *out_prog) {
-    size_t fn_count = 0;
-    for (size_t i = 0; i < tu->decl_count; ++i) {
-        if (tu->decls[i]->kind == SC_DECL_FUNC && tu->decls[i]->func.body != nullptr) {
-            fn_count++;
-        }
+    struct MirDeclDesc stack_decls[64];
+    struct MirFuncPlanOut stack_plans[64];
+    struct MirDeclDesc *decls = stack_decls;
+    struct MirFuncPlanOut *plans = stack_plans;
+    if (tu->decl_count > 64U) {
+        decls = malloc(tu->decl_count * sizeof(*decls));
+        plans = malloc(tu->decl_count * sizeof(*plans));
+        if (decls == nullptr || plans == nullptr) abort();
     }
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        const bool is_func = d->kind == SC_DECL_FUNC;
+        decls[i] = (struct MirDeclDesc){
+            .kind = (enum MirDeclKind)d->kind,
+            .has_body = is_func && d->func.body != nullptr,
+            .is_static = is_func && d->func.is_static,
+            .is_main_name = is_func && d->func.body != nullptr && !d->func.is_static &&
+                            intern != nullptr && strcmp(sc_intern_str(intern, d->name), "main") == 0,
+            .sig_address_taken = is_func && d->func.resolved_signature != nullptr &&
+                                 d->func.resolved_signature->func.address_taken,
+            .emitted_name = is_func ? sc_decl_emitted_name(d) : SC_SYM_NONE,
+        };
+    }
+    const struct MirTuPlanSummary summary = mir_plan_tu_funcs(
+        (sc_slice_c_struct_MirDeclDesc){ .ptr = decls, .len = tu->decl_count },
+        (sc_slice_struct_MirFuncPlanOut){ .ptr = plans, .len = tu->decl_count });
+    size_t fn_count = summary.func_count;
     ScMirFunc *funcs = fn_count > 0 ? calloc(fn_count, sizeof(ScMirFunc)) : nullptr;
     if (fn_count > 0 && funcs == nullptr) abort();
     out_prog->func_count = fn_count;
-    out_prog->is_complete = false;
+    out_prog->is_complete = summary.is_complete;
     out_prog->funcs = funcs;
 
-    size_t fi = 0;
-    for (size_t i = 0; i < tu->decl_count; ++i) {
-        const ScDecl *d = tu->decls[i];
-        if (d->kind != SC_DECL_FUNC || d->func.body == nullptr) {
-            continue;
-        }
-        ScMirFunc *fn = &out_prog->funcs[fi++];
-        fn->name = sc_decl_emitted_name(d);
-        if (!d->func.is_static && strcmp(sc_intern_str(intern, d->name), "main") == 0) out_prog->is_complete = true;
+    for (size_t fi = 0; fi < fn_count; ++fi) {
+        const ScDecl *d = tu->decls[plans[fi].decl_index];
+        ScMirFunc *fn = &out_prog->funcs[fi];
+        fn->name = plans[fi].emitted_name;
         fn->span = d->span;
         fn->ret_type = d->func.resolved_ret_type;
         fn->is_unsafe = d->func.is_unsafe;
         fn->is_static = d->func.is_static;
         fn->requires_locks = d->func.requires_locks;
         fn->requires_lock_count = d->func.requires_lock_count;
-        for (size_t i = 0; i < tu->decl_count; ++i) {
-            const ScDecl *decl = tu->decls[i];
-            if (decl->kind == SC_DECL_FUNC && sc_decl_emitted_name(decl) == fn->name && decl->func.resolved_signature != nullptr &&
-                decl->func.resolved_signature->func.address_taken) fn->address_taken = true;
-        }
+        fn->address_taken = plans[fi].address_taken;
 
         ScLowerCtx lc = {
             .arena = arena,
@@ -2585,6 +3132,8 @@ bool sc_lower_to_mir(ScArena *arena,
         if (diag->recursion_limit_exceeded) break;
     }
 
+    if (decls != stack_decls) free(decls);
+    if (plans != stack_plans) free(plans);
     return !sc_diag_has_errors(diag);
 }
 
