@@ -32,6 +32,7 @@
 #include "selfhost_ctype.h"
 #include "selfhost_diag.h"
 #include "selfhost_exits.h"
+#include "selfhost_flowck.h"
 #include "selfhost_index.h"
 #include "selfhost_intern.h"
 #include "selfhost_layout.h"
@@ -81,6 +82,7 @@
 #define EXITS_HARNESS "tests/selfhost/exits_harness.sc"
 #define TYPECK_HARNESS "tests/selfhost/typeck_harness.sc"
 #define LOWER_HARNESS "tests/selfhost/lower_harness.sc"
+#define FLOWCK_HARNESS "tests/selfhost/flowck_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -115,7 +117,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query, test_checks, test_exits, test_typeck, test_lower;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query, test_checks, test_exits, test_typeck, test_lower, test_flowck;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -445,6 +447,28 @@ static const Module MODULES[] = {
       "           mir_same_span((struct MirSpanCore){ 1U, 2U, 3U }, (struct MirSpanCore){ 1U, 2U, 3U }) &&\n"
       "           mir_place_conflicts_core(p, p) && mir_loan_object_core(0U, false) == 1U;\n"
       "}\n" },
+    { "src/check/flowck.sc", "flowck_sc.c", "flowck_sc.h",
+      test_flowck,
+      { "enum FlowNullState : uint8_t {", "enum FlowStmtKind : uint8_t {",
+        "enum FlowTypeKind : uint8_t {", "enum FlowDiagKind : uint8_t {",
+        "struct FlowSlot {", "struct FlowLocalDesc {", "struct FlowPlaceDesc {",
+        "struct FlowStmtDesc {", "struct FlowBlockDesc {", "struct FlowDiagEvent {",
+        "} sc_slice_struct_FlowSlot;" },
+      { "flow_slot_equal", "ScNullState", "ScFlowSlot", "ScMirFunc", "sync.h" },
+      "size_t use_flowck(sc_slice_c_struct_FlowLocalDesc locals, sc_slice_c_struct_FlowBlockDesc blocks,\n"
+      "                  sc_slice_c_uint32_t preds, sc_slice_c_struct_FlowStmtDesc stmts,\n"
+      "                  sc_slice_struct_FlowSlot in_st, sc_slice_struct_FlowSlot out_st,\n"
+      "                  sc_slice_struct_FlowSlot tmp, sc_slice_struct_FlowDiagEvent diags) {\n"
+      "    const struct FlowSlot a = { .null_st = FLOW_NULL_NONNULL, .has_tag = true, .known_tag = 1 };\n"
+      "    const struct FlowSlot b = flow_join(a, (struct FlowSlot){ .null_st = FLOW_NULL_NULL });\n"
+      "    const struct FlowLocalDesc d = { .has_type = true, .type_kind = FLOW_TY_PTR, .ptr_is_nullable = true };\n"
+      "    const struct FlowPlaceDesc p = { .local = 0U };\n"
+      "    if (locals.len <= tmp.len) flow_forget_pointer_tags(locals, tmp);\n"
+      "    const size_t n = (blocks.len == 0U || locals.len == 0U)\n"
+      "        ? flow_solve_func(locals, blocks, preds, stmts, in_st, out_st, tmp, false, diags)\n"
+      "        : (stmts.len == 0U ? flow_transfer_block(locals, stmts, 0U, 0U, 0U, tmp, false, diags, 0U) : 0U);\n"
+      "    return b.null_st == flow_initial_null_state(d) && flow_whole_local(1U, p) && flow_local_forgets_tag(d) ? n : 1U;\n"
+      "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
 
@@ -563,6 +587,8 @@ static size_t check_fixed_point(const Setup *s, const Library *lib, const Emitte
     return others;
 }
 
+static size_t shared_header_workers(void);
+
 static size_t test_fixed_point(const Setup *s, const Module *m) {
     char unit[PATH_SIZE], header[PATH_SIZE];
     path_in(unit, s->generated, m->unit);
@@ -572,6 +598,170 @@ static size_t test_fixed_point(const Setup *s, const Module *m) {
     size_t others = check_fixed_point(s, &lib, &linked);
     free_emitted(linked);
     return others;
+}
+
+typedef struct FixedPointWorker {
+    pid_t pid;
+    size_t module_index;
+    char dir_path[PATH_SIZE];
+    char out_path[PATH_SIZE];
+    char err_path[PATH_SIZE];
+    char res_path[PATH_SIZE];
+} FixedPointWorker;
+
+static bool reap_fixed_point_worker(FixedPointWorker *workers, size_t worker_count,
+                                    Blob *outs, Blob *errs, size_t *others_arr, size_t *active) {
+    int status = 0;
+    pid_t done;
+    do {
+        done = waitpid(-1, &status, 0);
+    } while (done < 0 && errno == EINTR);
+    REQUIRE(done > 0);
+    size_t slot = worker_count;
+    for (size_t i = 0; i < worker_count; ++i) {
+        if (workers[i].pid == done) {
+            slot = i;
+            break;
+        }
+    }
+    REQUIRE(slot < worker_count);
+    FixedPointWorker *w = &workers[slot];
+    const size_t idx = w->module_index;
+    w->pid = 0;
+    --*active;
+
+    FILE *of = fopen(w->out_path, "rb");
+    if (of != nullptr) {
+        outs[idx] = read_stream(of);
+        REQUIRE(fclose(of) == 0);
+    }
+    FILE *ef = fopen(w->err_path, "rb");
+    if (ef != nullptr) {
+        errs[idx] = read_stream(ef);
+        REQUIRE(fclose(ef) == 0);
+    }
+    bool parsed_res = false;
+    FILE *rf = fopen(w->res_path, "rb");
+    if (rf != nullptr) {
+        size_t val = 0;
+        if (fscanf(rf, "%zu", &val) == 1) {
+            others_arr[idx] = val;
+            parsed_res = true;
+        }
+        REQUIRE(fclose(rf) == 0);
+    }
+
+    /* Clean up isolated temp directory and worker sidecars on both pass and fail. */
+    char leftover[PATH_SIZE];
+    path_in(leftover, w->dir_path, MODULES[idx].unit);
+    (void)unlink(leftover);
+    path_in(leftover, w->dir_path, MODULES[idx].header);
+    (void)unlink(leftover);
+    const int rm_dir = rmdir(w->dir_path);
+    const int rm_out = unlink(w->out_path);
+    const int rm_err = unlink(w->err_path);
+    const int rm_res = unlink(w->res_path);
+
+    const bool ok = of != nullptr && ef != nullptr && parsed_res &&
+                    WIFEXITED(status) && WEXITSTATUS(status) == 0 && errs[idx].size == 0;
+    if (!ok) {
+        fprintf(stderr, "FAIL self-host fixed point [%s]", MODULES[idx].source);
+        if (WIFEXITED(status)) fprintf(stderr, ": exit %d\n", WEXITSTATUS(status));
+        else if (WIFSIGNALED(status)) fprintf(stderr, ": signal %d\n", WTERMSIG(status));
+        else fprintf(stderr, ": status %d\n", status);
+        if (errs[idx].size > 0) fwrite(errs[idx].data, 1, errs[idx].size, stderr);
+        if (outs[idx].size > 0) fwrite(outs[idx].data, 1, outs[idx].size, stderr);
+    }
+    REQUIRE(rm_dir == 0 && (rm_out == 0 || errno == ENOENT) &&
+            (rm_err == 0 || errno == ENOENT) && (rm_res == 0 || errno == ENOENT));
+    return ok;
+}
+
+/* Bounded worker pool for per-module Stage 0/1 x (host + 5 targets) fixed-point checks.
+ * Each worker uses an isolated temp directory; PASS lines print in deterministic module order. */
+static size_t run_fixed_point_modules(const Setup *s) {
+    const size_t worker_count = shared_header_workers();
+    FixedPointWorker *workers = calloc(worker_count, sizeof *workers);
+    Blob *outs = calloc(MODULE_COUNT, sizeof *outs);
+    Blob *errs = calloc(MODULE_COUNT, sizeof *errs);
+    size_t *others_arr = calloc(MODULE_COUNT, sizeof *others_arr);
+    REQUIRE(workers != nullptr && outs != nullptr && errs != nullptr && others_arr != nullptr);
+    const long parent_pid = (long)getpid();
+
+    size_t next_mod = 0, active = 0;
+    bool failed = false;
+    while ((next_mod < MODULE_COUNT && !failed) || active > 0) {
+        while (next_mod < MODULE_COUNT && !failed && active < worker_count) {
+            size_t slot = worker_count;
+            for (size_t i = 0; i < worker_count; ++i) {
+                if (workers[i].pid == 0) {
+                    slot = i;
+                    break;
+                }
+            }
+            REQUIRE(slot < worker_count);
+            FixedPointWorker *w = &workers[slot];
+            char name[64];
+            snprintf(name, sizeof name, "fp_%ld_%zu_%zu", parent_pid, slot, next_mod);
+            path_in(w->dir_path, s->work, name);
+            snprintf(name, sizeof name, "fp_%ld_%zu_%zu.out", parent_pid, slot, next_mod);
+            path_in(w->out_path, s->work, name);
+            snprintf(name, sizeof name, "fp_%ld_%zu_%zu.err", parent_pid, slot, next_mod);
+            path_in(w->err_path, s->work, name);
+            snprintf(name, sizeof name, "fp_%ld_%zu_%zu.res", parent_pid, slot, next_mod);
+            path_in(w->res_path, s->work, name);
+            REQUIRE(mkdir(w->dir_path, 0700) == 0);
+            w->module_index = next_mod;
+
+            fflush(stdout);
+            fflush(stderr);
+            const pid_t pid = fork();
+            if (pid < 0) {
+                (void)rmdir(w->dir_path);
+                REQUIRE(pid >= 0);
+            }
+            if (pid == 0) {
+                const int out_fd = open(w->out_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+                const int err_fd = open(w->err_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+                if (out_fd < 0 || err_fd < 0 ||
+                    dup2(out_fd, STDOUT_FILENO) < 0 || dup2(err_fd, STDERR_FILENO) < 0) {
+                    _exit(126);
+                }
+                if (out_fd != STDOUT_FILENO && out_fd != STDERR_FILENO) close(out_fd);
+                if (err_fd != STDOUT_FILENO && err_fd != STDERR_FILENO) close(err_fd);
+                Setup sub = *s;
+                snprintf(sub.work, sizeof sub.work, "%s", w->dir_path);
+                const size_t others = test_fixed_point(&sub, &MODULES[w->module_index]);
+                fflush(stdout);
+                fflush(stderr);
+                FILE *rf = fopen(w->res_path, "wb");
+                if (rf == nullptr || fprintf(rf, "%zu\n", others) <= 0 || fclose(rf) != 0) _exit(125);
+                _exit(0);
+            }
+            w->pid = pid;
+            ++active;
+            ++next_mod;
+        }
+        if (active > 0) {
+            if (!reap_fixed_point_worker(workers, worker_count, outs, errs, others_arr, &active)) {
+                failed = true;
+            }
+        }
+    }
+
+    size_t total_others = 0;
+    for (size_t i = 0; i < MODULE_COUNT; ++i) {
+        if (!failed && outs[i].size > 0) fwrite(outs[i].data, 1, outs[i].size, stdout);
+        total_others += others_arr[i];
+        free(outs[i].data);
+        free(errs[i].data);
+    }
+    free(workers);
+    free(outs);
+    free(errs);
+    free(others_arr);
+    REQUIRE(!failed);
+    return total_others;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -2081,6 +2271,44 @@ static void test_lower(const Setup *s) {
     remove_file(s, "lower_queries");
     printf("PASS self-host lower: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
            "alike in stage 0's lower.c and the shipped lower.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.families, counts.comparisons, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
+}
+
+static void test_flowck(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "flowck_queries");
+    path_in(binary, s->work, "flowck");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    FlowckCounts counts;
+    selfhost_flowck_cases(queries, answers, &counts);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = {
+        "forget_short_st", "transfer_short_stmts", "transfer_short_st", "transfer_short_diags",
+        "solve_short_in_st", "solve_short_out_st", "solve_short_preds", "solve_short_diags",
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               FLOWCK_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong flowck answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "flowck");
+    }
+    free(expected.data);
+    remove_file(s, "flowck_queries");
+    printf("PASS self-host flowck: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
+           "alike in stage 0's flowck.c and the shipped flowck.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
            counts.families, counts.comparisons, counts.faults, counts.queries,
            sizeof PAST / sizeof *PAST);
 }
@@ -4054,8 +4282,7 @@ int main(int argc, char **argv) {
     test_intern_harness(&s);
 
     test_every_module();
-    size_t others = 0;
-    for (size_t i = 0; i < MODULE_COUNT; ++i) others += test_fixed_point(&s, &MODULES[i]);
+    const size_t others = run_fixed_point_modules(&s);
     REQUIRE(others > 0); /* Otherwise the targets show nothing that the host does not. */
     for (size_t i = 0; i < MODULE_COUNT; ++i) MODULES[i].test(&s);
     test_library_link(&s);
