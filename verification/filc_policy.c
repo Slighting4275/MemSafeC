@@ -38,7 +38,7 @@ int main(void){
     static const struct{const char *dir,*name;}modules[]={
         {"pkg","semver"},{"backend","sha256"},{"pkg","toml"},{"pkg","index"},{"pkg","resolve"},
         {"common","target"},{"common","bitset"},{"front","lex"},{"front","pp_eval"},{"front","pp_expand"},
-        {"common","span"},{"common","diag"},{"front","pp"},{"front","parse"},{"sema","layout"},{"sema","ctype"},{"sema","ast_query"},{"sema","checks"},{"sema","exits"},{"sema","typeck"}};
+        {"common","span"},{"common","diag"},{"front","pp"},{"front","parse"},{"sema","layout"},{"sema","ctype"},{"sema","ast_query"},{"sema","checks"},{"sema","exits"},{"sema","typeck"},{"mir","lower"}};
     static constexpr unsigned UNITS=sizeof modules/sizeof *modules;
     static char emitted[UNITS][512];
     for(unsigned i=0;i<UNITS;i++){
@@ -59,7 +59,8 @@ int main(void){
         " -c -o build/obj-release/sema/checks_host.o build/obj-release/sema/checks_host.i",
         " -c -o build/obj-release/selfhost/exits_sc.o build/obj-release/selfhost/exits_sc.i",
         " -c -o build/obj-release/sema/exits_host.o build/obj-release/sema/exits_host.i",
-        " -c -o build/obj-release/sema/typeck_host.o build/obj-release/sema/typeck_host.i"};
+        " -c -o build/obj-release/sema/typeck_host.o build/obj-release/sema/typeck_host.i",
+        " -c -o build/obj-release/mir/lower_host.o build/obj-release/mir/lower_host.i"};
     static const char *const proved_obj[]={
         " -o build/obj-release/selfhost/bitset_sc.o ",
         " -o build/obj-release/common/bitset_host.o ",
@@ -69,8 +70,9 @@ int main(void){
         " -o build/obj-release/sema/checks_host.o ",
         " -o build/obj-release/selfhost/exits_sc.o ",
         " -o build/obj-release/sema/exits_host.o ",
-        " -o build/obj-release/sema/typeck_host.o "};
-    unsigned compiled[9]={},linked=0,span_debug=0,diag_debug=0,pp_debug=0,parse_debug=0,layout_debug=0,ctype_debug=0,ast_query_debug=0,checks_debug=0,exits_debug=0,typeck_debug=0,layout_tests=0,ctype_tests=0,ast_query_tests=0,checks_tests=0,exits_tests=0,typeck_tests=0,ownership_tests=0,preprocessors=0,parsers=0;
+        " -o build/obj-release/sema/typeck_host.o ",
+        " -o build/obj-release/mir/lower_host.o "};
+    unsigned compiled[10]={},linked=0,span_debug=0,diag_debug=0,pp_debug=0,parse_debug=0,layout_debug=0,ctype_debug=0,ast_query_debug=0,checks_debug=0,exits_debug=0,typeck_debug=0,lower_debug=0,layout_tests=0,ctype_tests=0,ast_query_tests=0,checks_tests=0,exits_tests=0,typeck_tests=0,ownership_tests=0,preprocessors=0,parsers=0;
     static const struct { const char *stem,*src; } storage[]={
         {"common/arena_host","src/common/arena_host.c"},
         {"common/intern_host","src/common/intern_host.c"},
@@ -120,7 +122,8 @@ int main(void){
                     strstr(p," build/obj-release/sema/ast_query.o ")&&
                     strstr(p," build/obj-release/sema/checks.o ")&&
                     strstr(p," build/obj-release/sema/exits.o ")&&
-                    strstr(p," build/obj-release/sema/typeck.o ")&&!strstr(p,"/selfhost/")&&!strstr(p,"_host.o "));
+                    strstr(p," build/obj-release/sema/typeck.o ")&&
+                    strstr(p," build/obj-release/mir/lower.o ")&&!strstr(p,"/selfhost/")&&!strstr(p,"_host.o "));
             stage0++;
         }else if(strstr(p,".new.$$ ")&&!strstr(p," emit-c ")){
             REQUIRE(!strstr(p,"/common/arena.o ")&&!strstr(p,"/common/intern.o ")&&
@@ -134,7 +137,8 @@ int main(void){
                     !strstr(p,"/sema/ast_query.o ")&&!strstr(p,"/sema/ast_query.c ")&&
                     !strstr(p,"/sema/checks.o ")&&!strstr(p,"/sema/checks.c ")&&
                     !strstr(p,"/sema/exits.o ")&&!strstr(p,"/sema/exits.c ")&&
-                    !strstr(p,"/sema/typeck.o ")&&!strstr(p,"/sema/typeck.c "));
+                    !strstr(p,"/sema/typeck.o ")&&!strstr(p,"/sema/typeck.c ")&&
+                    !strstr(p,"/mir/lower.o ")&&!strstr(p,"/mir/lower.c "));
         }
         if(production)links++;
         for(unsigned i=0;i<4;i++){
@@ -160,7 +164,7 @@ int main(void){
                 REQUIRE(found&&!strstr(found+1,path));
             }
         }
-        for(unsigned i=0;i<9;i++){
+        for(unsigned i=0;i<10;i++){
             const size_t all=strlen(p),tail=strlen(proved[i]);
             if(all>tail&&!strcmp(p+all-tail,proved[i]))compiled[i]++;
             else REQUIRE(!strstr(p,proved_obj[i]));
@@ -191,6 +195,8 @@ int main(void){
                     !strstr(p," build/obj-release/sema/exits.o "));
             REQUIRE(strstr(p," build/obj-release/selfhost/typeck_sc.o ")&&strstr(p," build/obj-release/sema/typeck_host.o ")&&
                     !strstr(p," build/obj-release/sema/typeck.o "));
+            REQUIRE(strstr(p," build/obj-release/selfhost/lower_sc.o ")&&strstr(p," build/obj-release/mir/lower_host.o ")&&
+                    !strstr(p," build/obj-release/mir/lower.o "));
             linked++;
         }
         if(debug_link){
@@ -224,6 +230,9 @@ int main(void){
             REQUIRE(strstr(p," build/obj-debug/selfhost/typeck_sc.o ")&&strstr(p," build/obj-debug/sema/typeck_host.o ")&&
                     !strstr(p," build/obj-debug/sema/typeck.o ")&&!strstr(p," build/obj-release/sema/typeck.o "));
             typeck_debug++;
+            REQUIRE(strstr(p," build/obj-debug/selfhost/lower_sc.o ")&&strstr(p," build/obj-debug/mir/lower_host.o ")&&
+                    !strstr(p," build/obj-debug/mir/lower.o ")&&!strstr(p," build/obj-release/mir/lower.o "));
+            lower_debug++;
         }
         /* Stage 0's layout engine is not linked into m1_5_target_layout_test either. */
         if(strstr(p," -o build/tests/m1_5_target_layout_test.new.$$ ")){
@@ -319,7 +328,7 @@ int main(void){
     REQUIRE(split==1&&stage0==1&&links==6);
     for(unsigned i=0;i<4;i++)REQUIRE(prepared[i]==1&&objects[i]==1);
     for(unsigned i=0;i<UNITS;i++)REQUIRE(bootstraps[i]==1);
-    REQUIRE(compiled[0]==1&&compiled[1]==1&&compiled[2]==1&&compiled[3]==1&&compiled[4]==1&&compiled[5]==1&&compiled[6]==1&&compiled[7]==1&&compiled[8]==1&&linked==1&&span_debug==1&&diag_debug==1&&pp_debug==1&&parse_debug==1&&layout_debug==1&&ctype_debug==1&&ast_query_debug==1&&checks_debug==1&&exits_debug==1&&typeck_debug==1&&layout_tests==1&&ctype_tests==1&&ast_query_tests==1&&checks_tests==3&&exits_tests==5&&typeck_tests==2&&ownership_tests==1&&preprocessors==2&&parsers==2);
+    REQUIRE(compiled[0]==1&&compiled[1]==1&&compiled[2]==1&&compiled[3]==1&&compiled[4]==1&&compiled[5]==1&&compiled[6]==1&&compiled[7]==1&&compiled[8]==1&&compiled[9]==1&&linked==1&&span_debug==1&&diag_debug==1&&pp_debug==1&&parse_debug==1&&layout_debug==1&&ctype_debug==1&&ast_query_debug==1&&checks_debug==1&&exits_debug==1&&typeck_debug==1&&lower_debug==1&&layout_tests==1&&ctype_tests==1&&ast_query_tests==1&&checks_tests==3&&exits_tests==5&&typeck_tests==2&&ownership_tests==1&&preprocessors==2&&parsers==2);
     Blob source=read_file("Makefile");
     REQUIRE(strstr(source.data,"override MAKEFLAGS += -rR")&&strstr(source.data,".SUFFIXES:"));
     for(char *p=strtok(source.data,"\n");p;p=strtok(nullptr,"\n")){
@@ -331,5 +340,5 @@ int main(void){
     }
     free(source.data);
     printf("PASS Fil-C policy: %u dry-run commands, %zu overrides and 2 implicit rules rejected\n",count,sizeof bad/sizeof *bad);
-    puts("PASS storage policy: 20 standalone, 1 split, 10 proof routes, Stage 0 twins and 6 production links");
+    puts("PASS storage policy: 21 standalone, 1 split, 11 proof routes, Stage 0 twins and 6 production links");
 }

@@ -520,7 +520,7 @@ static void record_refinement_inputs(const char *dir) {
         "build/tests/arena_lifecycle_scalar",
         "build/obj-release/backend/lir.i", "build/obj-release/backend/lir.o",
         "build/obj-release/check/regionck.i", "build/obj-release/check/regionck.o",
-        "build/obj-release/mir/lower.i", "build/obj-release/mir/lower.o",
+        "build/obj-release/mir/lower_host.i", "build/obj-release/mir/lower_host.o",
         "build/obj-release/sema/exits_host.i", "build/obj-release/sema/exits_host.o",
         "build/obj-release/selfhost/exits_sc.i", "build/obj-release/selfhost/exits_sc.o",
         "build/obj-release/sema/exits.i", "build/obj-release/sema/exits.o",

@@ -36,6 +36,7 @@
 #include "selfhost_intern.h"
 #include "selfhost_layout.h"
 #include "selfhost_lex.h"
+#include "selfhost_lower.h"
 #include "selfhost_parse.h"
 #include "selfhost_pp.h"
 #include "selfhost_pp_eval.h"
@@ -79,6 +80,7 @@
 #define CHECKS_HARNESS "tests/selfhost/checks_harness.sc"
 #define EXITS_HARNESS "tests/selfhost/exits_harness.sc"
 #define TYPECK_HARNESS "tests/selfhost/typeck_harness.sc"
+#define LOWER_HARNESS "tests/selfhost/lower_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -113,7 +115,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query, test_checks, test_exits, test_typeck;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query, test_checks, test_exits, test_typeck, test_lower;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -411,6 +413,37 @@ static const Module MODULES[] = {
       "           tc_check_truth_rule(TC_TY_PRIM, true) == TC_TRUTH_OK && tc_check_equality_rule(eq) == TC_EQ_OK &&\n"
       "           !tc_check_switch_dup(cases, (struct TcSwitchCase){ .valid_value = true, .value = 1 }) &&\n"
       "           tc_check_nesting_depth(1U, 64U) && tc_array_bytes_fit(4U, 4U) && g.ok;\n"
+      "}\n" },
+    { "src/mir/lower.sc", "lower_sc.c", "lower_sc.h",
+      test_lower,
+      { "enum MirTermKind : uint8_t {", "enum MirLockKind : uint8_t {", "enum MirExprKind : uint8_t {",
+        "enum MirTypeKind : uint8_t {", "enum MirTokKind : uint16_t {", "enum MirBuiltinKind : uint8_t {",
+        "enum MirMoveReject : uint8_t {", "struct MirTermDesc {", "struct MirPlaceCore {",
+        "struct MirBorrowThroughIn {", "} sc_slice_c_struct_MirTermDesc;" },
+      { "MIR_NONE_VAL", "MIR_PLACE_DEPTH_MAX", "mir_is_assign_op", "ScLowerCtx", "sync.h" },
+      "bool use_lower(sc_slice_c_struct_MirTermDesc terms, sc_slice_uint8_t seen, sc_slice_uint32_t queue,\n"
+      "               sc_slice_c_struct_MirEnumValDesc evals, sc_slice_c_struct_MirVariantDesc vfields,\n"
+      "               sc_slice_c_struct_MirPlaceStep steps, sc_slice_c_uint32_t pf, sc_slice_uint32_t of) {\n"
+      "    const size_t n = (terms.len <= seen.len && terms.len <= queue.len)\n"
+      "        ? mir_check_fallthrough_bfs(terms, 0U, seen, queue) : 0U;\n"
+      "    const struct MirNullCmpOut nc = mir_match_null_cmp_plan((struct MirNullCmpIn){ .has_cond = true });\n"
+      "    const struct MirTagCmpOut tc = mir_match_tag_cmp_plan((struct MirTagCmpIn){ .has_cond = true }, evals, evals.len);\n"
+      "    const struct MirBorrowThroughOut bt = (pf.len >= 8U && of.len >= 8U)\n"
+      "        ? mir_borrow_through_project((struct MirBorrowThroughIn){ .local_count = 1U }, pf, of)\n"
+      "        : (struct MirBorrowThroughOut){};\n"
+      "    const struct MirPlaceCore p = mir_computed_place((struct MirPlaceCore){ .local = 1U });\n"
+      "    const struct MirLockCallOut lc = mir_lock_call_plan((struct MirLockCallIn){ .builtin = MIR_BI_NONE });\n"
+      "    const struct MirLockStepsOut ls = mir_lock_steps_plan((struct MirLockStepsIn){ .expr_kind = MIR_EXPR_INT });\n"
+      "    return n <= terms.len && !nc.matched && !tc.matched && !bt.valid && !lc.emit &&\n"
+      "           ls.action == MIR_LOCK_ACT_NONE && mir_is_compound_assign(MIR_TOK_PLUS_EQ) &&\n"
+      "           mir_guarded_root_peel(MIR_EXPR_INDEX, false, MIR_TY_ARRAY) &&\n"
+      "           mir_guarded_root_ok(MIR_EXPR_IDENT, 1U, 4294967295U) &&\n"
+      "           mir_find_variant_idx(vfields, vfields.len, 1U) <= 4294967295U &&\n"
+      "           mir_reject_move_plan(false, false, false, false, steps, steps.len) == MIR_MOVE_OK &&\n"
+      "           mir_expect_selects_plan((struct MirExpectSelectsIn){ .expr_kind = MIR_EXPR_TAKE }) == MIR_EXPECT_TAKE_PLACE &&\n"
+      "           mir_rewrites_place_plan(MIR_EXPR_IDENT, 1U, 1U, 1U, true) &&\n"
+      "           mir_same_span((struct MirSpanCore){ 1U, 2U, 3U }, (struct MirSpanCore){ 1U, 2U, 3U }) &&\n"
+      "           mir_place_conflicts_core(p, p) && mir_loan_object_core(0U, false) == 1U;\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -2003,6 +2036,46 @@ static void test_typeck(const Setup *s) {
     remove_file(s, "typeck_queries");
     printf("PASS self-host typeck: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
            "alike in stage 0's typeck.c and the shipped typeck.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.families, counts.comparisons, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
+}
+
+static void test_lower(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "lower_queries");
+    path_in(binary, s->work, "lower");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    LowerCounts counts;
+    selfhost_lower_cases(queries, answers, &counts);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = {
+        "bfs_short_seen", "bfs_short_queue",
+        "borrow_short_place", "borrow_short_out",
+        "enum_short_slice", "variant_short_slice",
+        "move_short_steps",
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               LOWER_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong lower answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "lower");
+    }
+    free(expected.data);
+    remove_file(s, "lower_queries");
+    printf("PASS self-host lower: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
+           "alike in stage 0's lower.c and the shipped lower.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
            counts.families, counts.comparisons, counts.faults, counts.queries,
            sizeof PAST / sizeof *PAST);
 }

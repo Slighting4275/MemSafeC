@@ -1,4 +1,4 @@
-GD19_INPUTS := $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/common/arena_host.i $(OBJ_REL_DIR)/selfhost/storage/arena_sc.i verification/primitive_registry.tsv $(OBJ_REL_DIR)/driver/frontend.i $(OBJ_REL_DIR)/check/regionck.i
+GD19_INPUTS := $(OBJ_REL_DIR)/mir/lower_host.i $(OBJ_REL_DIR)/common/arena_host.i $(OBJ_REL_DIR)/selfhost/storage/arena_sc.i verification/primitive_registry.tsv $(OBJ_REL_DIR)/driver/frontend.i $(OBJ_REL_DIR)/check/regionck.i
 $(TEST_DIR)/gd19_check $(TEST_DIR)/gd19_generate: $(TEST_DIR)/%: verification/%.c $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(SHA256_OBJS) && mv -f $@.new.$$$$ $@
