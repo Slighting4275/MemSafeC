@@ -95,7 +95,7 @@ SEMA_SRCS := \
 	src/sema/checks_host.c \
 	src/sema/exits_host.c \
 	src/sema/ctype_host.c \
-	src/sema/typeck.c
+	src/sema/typeck_host.c
 
 MIR_SRCS := \
 	src/mir/lower.c
@@ -172,7 +172,7 @@ COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_S
 # as NAME_sc.c and NAME_sc.h. A NAME_host.c is not in stage 0, which has src/DIR/NAME.c. The
 # list that must also have a new module is MODULES in tests/selfhost_wf_test.c, and
 # verification/filc_policy.c keeps its own to check this one.
-SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host common/span_host common/diag_host front/pp_host front/parse_host sema/layout_host sema/ctype_host sema/ast_query_host sema/checks_host sema/exits_host
+SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host common/span_host common/diag_host front/pp_host front/parse_host sema/layout_host sema/ctype_host sema/ast_query_host sema/checks_host sema/exits_host sema/typeck_host
 SELFHOST_UNITS := $(patsubst %,%_sc,$(notdir $(SELFHOST_HOSTS:_host=)))
 SELFHOST_HEADERS = $(SELFHOST_UNITS:%=$(SELFHOST_DIR)/%.h)
 
@@ -351,7 +351,7 @@ $(STORAGE_PARTS:%=$(OBJ_DBG_DIR)/selfhost/storage/%.o): $(OBJ_DBG_DIR)/selfhost/
 
 # The headers must exist before the first compile. After it, the .d files say which object
 # needs which header.
-$(SELFHOST_HOSTS:%=$(OBJ_REL_DIR)/%.o) $(SELFHOST_HOSTS:%=$(OBJ_DBG_DIR)/%.o) $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_REL_DIR)/front/parse_host.i $(OBJ_REL_DIR)/sema/ctype_host.i $(OBJ_REL_DIR)/sema/ast_query_host.i $(OBJ_REL_DIR)/sema/checks_host.i $(OBJ_REL_DIR)/sema/exits_host.i: | $(SELFHOST_HEADERS)
+$(SELFHOST_HOSTS:%=$(OBJ_REL_DIR)/%.o) $(SELFHOST_HOSTS:%=$(OBJ_DBG_DIR)/%.o) $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_REL_DIR)/front/parse_host.i $(OBJ_REL_DIR)/sema/ctype_host.i $(OBJ_REL_DIR)/sema/ast_query_host.i $(OBJ_REL_DIR)/sema/checks_host.i $(OBJ_REL_DIR)/sema/exits_host.i $(OBJ_REL_DIR)/sema/typeck_host.i: | $(SELFHOST_HEADERS)
 
 $(OBJ_REL_DIR)/selfhost/%.o: $(SELFHOST_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -436,11 +436,11 @@ $(OBJ_REL_DIR)/codegen/emit_c23.i: src/codegen/emit_c23.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/codegen/emit_c23.d -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/common/span.i $(OBJ_REL_DIR)/common/diag.i $(OBJ_REL_DIR)/front/lex.i $(OBJ_REL_DIR)/front/pp.i $(OBJ_REL_DIR)/tools/bindgen.i $(OBJ_REL_DIR)/driver/frontend.i $(OBJ_REL_DIR)/common/arena.i $(OBJ_REL_DIR)/sema/checks_host.i $(OBJ_REL_DIR)/sema/exits_host.i $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/front/parse_host.i $(OBJ_REL_DIR)/common/intern.i $(OBJ_REL_DIR)/sema/ast_query_host.i $(OBJ_REL_DIR)/sema/ctype_host.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
+$(OBJ_REL_DIR)/common/span.i $(OBJ_REL_DIR)/common/diag.i $(OBJ_REL_DIR)/front/lex.i $(OBJ_REL_DIR)/front/pp.i $(OBJ_REL_DIR)/tools/bindgen.i $(OBJ_REL_DIR)/driver/frontend.i $(OBJ_REL_DIR)/common/arena.i $(OBJ_REL_DIR)/sema/checks_host.i $(OBJ_REL_DIR)/sema/exits_host.i $(OBJ_REL_DIR)/sema/typeck_host.i $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/front/parse_host.i $(OBJ_REL_DIR)/common/intern.i $(OBJ_REL_DIR)/sema/ast_query_host.i $(OBJ_REL_DIR)/sema/ctype_host.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(@:.i=.d) -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/common/span.o $(OBJ_REL_DIR)/common/diag.o $(OBJ_REL_DIR)/front/lex.o $(OBJ_REL_DIR)/front/pp.o $(OBJ_REL_DIR)/tools/bindgen.o $(OBJ_REL_DIR)/driver/frontend.o $(OBJ_REL_DIR)/common/arena.o $(OBJ_REL_DIR)/sema/checks_host.o $(OBJ_REL_DIR)/sema/exits_host.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/common/bitset_host.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/front/parse_host.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o $(OBJ_REL_DIR)/sema/ast_query_host.o $(OBJ_REL_DIR)/sema/ctype_host.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
+$(OBJ_REL_DIR)/common/span.o $(OBJ_REL_DIR)/common/diag.o $(OBJ_REL_DIR)/front/lex.o $(OBJ_REL_DIR)/front/pp.o $(OBJ_REL_DIR)/tools/bindgen.o $(OBJ_REL_DIR)/driver/frontend.o $(OBJ_REL_DIR)/common/arena.o $(OBJ_REL_DIR)/sema/checks_host.o $(OBJ_REL_DIR)/sema/exits_host.o $(OBJ_REL_DIR)/sema/typeck_host.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/common/bitset_host.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/front/parse_host.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o $(OBJ_REL_DIR)/sema/ast_query_host.o $(OBJ_REL_DIR)/sema/ctype_host.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
 	$(FILCC) $(filter-out $(CPP_ONLY),$(CFLAGS_RELEASE)) -c -o $@ $<
 
 # ---------------------------------------------------------------------------
@@ -901,8 +901,8 @@ $(TEST_DIR)/produce_refinement: verification/produce_refinement.c verification/r
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 # Exercise the private transfer and glue constructors in a separate test.
-OWNERSHIP_UNITS := check/borrowck check/regionck check/moveck sema/typeck
-$(TEST_DIR)/ownership_test: verification/ownership_test.c verification/borrow_decisions.h verification/authority_rules.h verification/frame_reference.h verification/semantic_rules.h verification/lifetime_production.h verification/lifetime_model.h verification/lifetime_cfg.h $(addprefix src/,$(addsuffix .c,$(OWNERSHIP_UNITS))) $(LIB_REL_OBJS) verification/storage_collect.h verification/origin_collect.h verification/root_collect.h verification/call_collect.h verification/surviving_collect.h verification/scaling_model.h verification/validated_closure.h verification/summary_scaling.h
+OWNERSHIP_UNITS := check/borrowck check/regionck check/moveck sema/typeck_host
+$(TEST_DIR)/ownership_test: verification/ownership_test.c verification/borrow_decisions.h verification/authority_rules.h verification/frame_reference.h verification/semantic_rules.h verification/lifetime_production.h verification/lifetime_model.h verification/lifetime_cfg.h $(addprefix src/,$(addsuffix .c,$(OWNERSHIP_UNITS))) $(LIB_REL_OBJS) verification/storage_collect.h verification/origin_collect.h verification/root_collect.h verification/call_collect.h verification/surviving_collect.h verification/scaling_model.h verification/validated_closure.h verification/summary_scaling.h | $(SELFHOST_HEADERS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(filter-out $(addprefix $(OBJ_REL_DIR)/,$(addsuffix .o,$(OWNERSHIP_UNITS))),$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
 
@@ -926,22 +926,22 @@ verify-proofs: verify-arena-rebuild pp-wf-test parse-wf-test thread-wf-test buil
 	./$(TEST_DIR)/check_validator_input --native-storage $(OBJ_REL_DIR)/backend/native_storage.i
 	./$(TEST_DIR)/check_validator_input --arena $(TEST_DIR)/arena_lifecycle.i $(OBJ_REL_DIR)/backend/lir.i
 	./$(TEST_DIR)/check_validator_input --arena-frontend $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/mir/lower.i
-	./$(TEST_DIR)/check_validator_input --cleanup $(EXITS_UNITS) $(OBJ_REL_DIR)/check/moveck.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i
-	./$(TEST_DIR)/check_validator_input --drop-flags $(EXITS_UNITS) $(OBJ_REL_DIR)/check/moveck.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --cleanup $(EXITS_UNITS) $(OBJ_REL_DIR)/check/moveck.i $(OBJ_REL_DIR)/sema/typeck_host.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i
+	./$(TEST_DIR)/check_validator_input --drop-flags $(EXITS_UNITS) $(OBJ_REL_DIR)/check/moveck.i $(OBJ_REL_DIR)/sema/typeck_host.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --borrow-projection $(OBJ_REL_DIR)/check/borrowck.i
 	./$(TEST_DIR)/check_validator_input --ownership $(GD17_UNITS)
 	./$(TEST_DIR)/check_validator_input --bitset $(BITSET_UNITS)
 	./$(TEST_DIR)/check_validator_input --loan-state $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i
 	./$(TEST_DIR)/check_validator_input --borrow-transfer $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/check/regionck.i
 	./$(TEST_DIR)/check_validator_input --storage $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/sema/ast_query_host.i
-	./$(TEST_DIR)/check_validator_input --destructor $(EXITS_UNITS) $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
-	./$(TEST_DIR)/check_validator_input --surviving $(OBJ_REL_DIR)/sema/exits_host.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
-	./$(TEST_DIR)/check_validator_input --scaling $(OBJ_REL_DIR)/sema/exits_host.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
-	./$(TEST_DIR)/check_validator_input --frontend $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/typeck.i $(TEST_DIR)/frontend.tsv
+	./$(TEST_DIR)/check_validator_input --destructor $(EXITS_UNITS) $(OBJ_REL_DIR)/sema/typeck_host.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --surviving $(OBJ_REL_DIR)/sema/exits_host.i $(OBJ_REL_DIR)/sema/typeck_host.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --scaling $(OBJ_REL_DIR)/sema/exits_host.i $(OBJ_REL_DIR)/sema/typeck_host.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --frontend $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/typeck_host.i $(TEST_DIR)/frontend.tsv
 	./$(TEST_DIR)/check_validator_input --expressions $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/checks_host.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(TEST_DIR)/expression-routes.tsv
-	./$(TEST_DIR)/check_validator_input --statements $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/typeck.i $(TEST_DIR)/statement-routes.tsv
+	./$(TEST_DIR)/check_validator_input --statements $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/typeck_host.i $(TEST_DIR)/statement-routes.tsv
 	./$(TEST_DIR)/check_validator_input --derive-simulation $(TEST_DIR)/frontend.cert
-	./$(TEST_DIR)/check_validator_input --check-simulation $(TEST_DIR)/frontend.cert $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --check-simulation $(TEST_DIR)/frontend.cert $(OBJ_REL_DIR)/sema/typeck_host.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --derive-atoms $(TEST_DIR)/primitive.rules
 	./$(TEST_DIR)/check_validator_input --check-atoms $(TEST_DIR)/primitive.rules $(OBJ_REL_DIR)/mir/lower.i verification/primitive_registry.tsv $(TEST_DIR)/primitive.tsv
 	./$(TEST_DIR)/ownership_test
@@ -1151,7 +1151,7 @@ verify-frontend-simulation: verify-statement-semantics
 
 verify-frontend-certificates: $(BIN_RELEASE) $(TEST_DIR)/check_validator_input
 	./$(TEST_DIR)/check_validator_input --derive-simulation $(TEST_DIR)/frontend.cert
-	./$(TEST_DIR)/check_validator_input --check-simulation $(TEST_DIR)/frontend.cert $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --check-simulation $(TEST_DIR)/frontend.cert $(OBJ_REL_DIR)/sema/typeck_host.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --derive-atoms $(TEST_DIR)/primitive.rules
 	./$(TEST_DIR)/check_validator_input --check-atoms $(TEST_DIR)/primitive.rules $(OBJ_REL_DIR)/mir/lower.i verification/primitive_registry.tsv $(TEST_DIR)/primitive.tsv
 
@@ -1188,14 +1188,14 @@ verify-alias-correspondence: $(BIN_RELEASE) $(BITSET_UNITS) $(EXITS_UNITS) $(TES
 	./$(TEST_DIR)/check_validator_input --loan-state $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i
 	./$(TEST_DIR)/check_validator_input --borrow-transfer $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/check/regionck.i
 	./$(TEST_DIR)/check_validator_input --storage $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/sema/ast_query_host.i
-	./$(TEST_DIR)/check_validator_input --destructor $(EXITS_UNITS) $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
-	./$(TEST_DIR)/check_validator_input --surviving $(OBJ_REL_DIR)/sema/exits_host.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
-	./$(TEST_DIR)/check_validator_input --scaling $(OBJ_REL_DIR)/sema/exits_host.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
-	./$(TEST_DIR)/check_validator_input --frontend $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/typeck.i $(TEST_DIR)/frontend.tsv
+	./$(TEST_DIR)/check_validator_input --destructor $(EXITS_UNITS) $(OBJ_REL_DIR)/sema/typeck_host.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --surviving $(OBJ_REL_DIR)/sema/exits_host.i $(OBJ_REL_DIR)/sema/typeck_host.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --scaling $(OBJ_REL_DIR)/sema/exits_host.i $(OBJ_REL_DIR)/sema/typeck_host.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --frontend $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/typeck_host.i $(TEST_DIR)/frontend.tsv
 	./$(TEST_DIR)/check_validator_input --expressions $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/checks_host.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(TEST_DIR)/expression-routes.tsv
-	./$(TEST_DIR)/check_validator_input --statements $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/typeck.i $(TEST_DIR)/statement-routes.tsv
+	./$(TEST_DIR)/check_validator_input --statements $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/typeck_host.i $(TEST_DIR)/statement-routes.tsv
 	./$(TEST_DIR)/check_validator_input --derive-simulation $(TEST_DIR)/frontend.cert
-	./$(TEST_DIR)/check_validator_input --check-simulation $(TEST_DIR)/frontend.cert $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --check-simulation $(TEST_DIR)/frontend.cert $(OBJ_REL_DIR)/sema/typeck_host.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --derive-atoms $(TEST_DIR)/primitive.rules
 	./$(TEST_DIR)/check_validator_input --check-atoms $(TEST_DIR)/primitive.rules $(OBJ_REL_DIR)/mir/lower.i verification/primitive_registry.tsv $(TEST_DIR)/primitive.tsv
 	./$(TEST_DIR)/ownership_test

@@ -3,7 +3,7 @@
 #include "check/moveck.c"
 #include "check/borrowck.c"
 #include "check/regionck.c"
-#include "sema/typeck.c"
+#include "sema/typeck_host.c"
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr,"ownership test line %d: %s\n",__LINE__,#expr); exit(1); } } while (0)
 

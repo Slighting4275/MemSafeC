@@ -43,6 +43,7 @@
 #include "selfhost_resolve.h"
 #include "selfhost_span.h"
 #include "selfhost_target.h"
+#include "selfhost_typeck.h"
 #include "target_sc.h" /* For enum TgTarget. */
 #include "test_process.h"
 #include "toml_sc.h" /* For enum TmStatus. */
@@ -77,6 +78,7 @@
 #define AST_QUERY_HARNESS "tests/selfhost/ast_query_harness.sc"
 #define CHECKS_HARNESS "tests/selfhost/checks_harness.sc"
 #define EXITS_HARNESS "tests/selfhost/exits_harness.sc"
+#define TYPECK_HARNESS "tests/selfhost/typeck_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -111,7 +113,7 @@ static void remove_file(const Setup *s, const char *name) {
 /* ------------------------------------------------------------------------- */
 
 typedef void ModuleTest(const Setup *s);
-static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query, test_checks, test_exits;
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand, test_span, test_diag, test_pp, test_parse, test_layout, test_ctype, test_ast_query, test_checks, test_exits, test_typeck;
 
 /* One row holds everything this file needs to know about a module. */
 typedef struct Module {
@@ -379,6 +381,36 @@ static const Module MODULES[] = {
       "    uint32_t n = 0U;\n"
       "    if (entries.len - first <= out.len) n = ex_plan_order(entries, first, true, out);\n"
       "    return lp.ok && d.guard == EX_GUARD_ALWAYS && g.ok && keep <= entries.len && n <= entries.len;\n"
+      "}\n" },
+    { "src/sema/typeck.sc", "typeck_sc.c", "typeck_sc.h",
+      test_typeck,
+      { "enum TcCKind : uint8_t {", "enum TcPrimKind : uint8_t {", "enum TcTypeKind : uint8_t {",
+        "enum TcFoldMode : uint8_t {", "enum TcBitfieldErr : uint8_t {", "struct TcLenPlan {",
+        "struct TcScalar {", "struct TcIntVal {", "struct TcFoldOut {", "struct TcGrowPlan {",
+        "} sc_slice_c_struct_TcSwitchCase;" },
+      { "TC_SIZE_MAX", "tc_s64_lt", "ScTypeChecker", "SC_FOLD_", "sync.h" },
+      "bool use_typeck(sc_slice_c_uint8_t mod, sc_slice_c_uint8_t raw, sc_slice_uint8_t dst,\n"
+      "                sc_slice_c_struct_TcSwitchCase cases) {\n"
+      "    const struct TcLenPlan mp = tc_mangle_mod_len(mod.len, raw.len);\n"
+      "    if (mp.ok && mp.len <= dst.len) (void)tc_format_mangle_mod(mod, raw, dst);\n"
+      "    const struct TcLenPlan tp = tc_mangle_tu_len(1U, raw.len);\n"
+      "    if (tp.ok && tp.len <= dst.len) (void)tc_format_mangle_tu(1U, raw, dst);\n"
+      "    const struct TcScalar i32 = { .kind = TC_C_INT, .bits = 32U };\n"
+      "    const struct TcIntVal v = { .v = 1U, .t = i32 };\n"
+      "    const struct TcFoldOut u = tc_fold_unary_int(TC_UOP_MINUS, v, i32, TC_FOLD_INTEGER_CONSTANT);\n"
+      "    const struct TcFoldOut b = tc_fold_binary_int(TC_BOP_PLUS, v, v, i32, TC_FOLD_INTEGER_CONSTANT);\n"
+      "    const struct TcGrowPlan g = tc_plan_grow(0U, 0U, 16U, 8U);\n"
+      "    const struct TcBitfieldIn bf = { .type_bits = 32U, .width_is_const_int = true, .width = 4, .has_name = true };\n"
+      "    const struct TcEqIn eq = { .a_kind = TC_TY_PRIM, .b_kind = TC_TY_PRIM, .a_arith = true, .b_arith = true };\n"
+      "    return mp.ok && tp.ok && tc_fold_strict(TC_FOLD_INTEGER_CONSTANT) && !tc_fold_is_min(0U, i32) &&\n"
+      "           !tc_fold_narrows_int(v, v) && u.ok && b.ok && !tc_is_banned_unsafe_libc(raw) &&\n"
+      "           tc_is_stdckdint_prim(TC_PRIM_I32) && tc_bitfield_type_bits(TC_TY_PRIM, TC_PRIM_I32, 0U, 4U) == 32U &&\n"
+      "           tc_check_bitfield_decl(bf) == TC_BF_OK && tc_int_literal_prim(1U, false, 0U, true, true) == TC_PRIM_I32 &&\n"
+      "           tc_check_cast_rule(TC_TY_PRIM, false, true, TC_TY_PRIM, true) == TC_CAST_OK &&\n"
+      "           tc_check_operand_rule(TC_BOP_PLUS, TC_TY_PRIM, TC_C_INT) == TC_OP_OK &&\n"
+      "           tc_check_truth_rule(TC_TY_PRIM, true) == TC_TRUTH_OK && tc_check_equality_rule(eq) == TC_EQ_OK &&\n"
+      "           !tc_check_switch_dup(cases, (struct TcSwitchCase){ .valid_value = true, .value = 1 }) &&\n"
+      "           tc_check_nesting_depth(1U, 64U) && tc_array_bytes_fit(4U, 4U) && g.ok;\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1930,6 +1962,44 @@ static void test_exits(const Setup *s) {
     remove_file(s, "exits_queries");
     printf("PASS self-host exits: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
            "alike in stage 0's exits.c and the shipped exits.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
+           counts.families, counts.comparisons, counts.faults, counts.queries,
+           sizeof PAST / sizeof *PAST);
+}
+
+static void test_typeck(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "typeck_queries");
+    path_in(binary, s->work, "typeck");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    TypeckCounts counts;
+    selfhost_typeck_cases(queries, answers, &counts);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = {
+        "mangle_mod_short_prefix", "mangle_mod_short_body",
+        "mangle_tu_short_prefix", "mangle_tu_short_body",
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               TYPECK_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong typeck answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "typeck");
+    }
+    free(expected.data);
+    remove_file(s, "typeck_queries");
+    printf("PASS self-host typeck: %zu edge-case families (%zu comparisons, %zu planted faults detected) "
+           "alike in stage 0's typeck.c and the shipped typeck.sc, %zu harness queries alike on filcc and native, and %zu traps\n",
            counts.families, counts.comparisons, counts.faults, counts.queries,
            sizeof PAST / sizeof *PAST);
 }

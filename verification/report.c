@@ -526,7 +526,7 @@ static void record_refinement_inputs(const char *dir) {
         "build/obj-release/sema/exits.i", "build/obj-release/sema/exits.o",
         "build/obj-release/check/moveck.i", "build/obj-release/check/moveck.o",
         "build/obj-release/check/borrowck.i", "build/obj-release/check/borrowck.o",
-        "build/obj-release/sema/typeck.i", "build/obj-release/sema/typeck.o",
+        "build/obj-release/sema/typeck_host.i", "build/obj-release/sema/typeck_host.o",
         "build/obj-release/codegen/emit_c23.i", "build/obj-release/codegen/emit_c23.o",
         "build/tests/check_arena_lir", "build/tests/produce_arena_lir",
         "build/tests/check_regalloc", "build/tests/produce_regalloc",
